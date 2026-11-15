@@ -1868,6 +1868,8 @@ boot(
         d: '按住 ↑ / W 能到几倍速；巡航速度记为 1×' },
       { k: 'throttleHold', label: '到顶用时', min: 0.5, max: 4, step: 0.1, unit: 's', g: '速度',
         d: '油门从 1× 涨满到上限要按多久' },
+      { k: 'throttleDrop', label: '松油回落', min: 0.15, max: 3, step: 0.1, unit: 's', g: '速度',
+        d: '松开油门后掉速的快慢。读数＝超出巡航的那部分速度减半要几秒：调大 = 滑翔更久（缓缓减速），调小 = 一松手就回到巡航' },
       { k: 'boostMul', label: '点鸟加速', min: 0, max: 4, step: 0.1, unit: '×', g: '速度',
         d: '点一下 / 按住鸟身那阵子的临时加速幅度' },
       { k: 'bank', label: '转向坡度', min: 0.2, max: 1.2, step: 0.02, unit: 'rad', g: '转向',
@@ -1888,6 +1890,8 @@ boot(
         d: '一次俯冲的真实秒数：前一半扎下去、后一半拉回来。角度不变，拉得越长掉得越深、冲得越远' },
       { k: 'diveBoost', label: '俯冲提速', min: 0, max: 3, step: 0.1, unit: '×', g: '俯冲',
         d: '俯冲最深那一刻最多再快几倍。它同时管「视野张开」和「前冲距离」，是速度感的读数' },
+      { k: 'walkSpeed', label: '走路速度', min: 1.5, max: 20, step: 0.5, unit: ' m/s', g: '走路',
+        d: '落地后按方向键走多快（⇧ 快走 ×2）；起飞后不起作用。5 以下像散步，10 以上是快步跑' },
       { k: 'landSpeed', label: '降落速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
         d: '进场航线按这个速度折算时长：调小 = 慢慢绕过去（镜头更长），调大 = 一头扎下来' },
       { k: 'takeoffSpeed', label: '起飞速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
@@ -1913,12 +1917,27 @@ boot(
         d: '点空白脱离跟随后，自由相机能升到多高' },
       { k: 'freeMaxR', label: '机位最远', min: 500, max: 3800, step: 50, unit: 'm', g: '范围',
         d: '点空白脱离跟随后，自由相机能离世界中心多远' },
-      { k: 'ambience', label: '环境音', min: 0, max: 1, step: 0.05, unit: '', g: '声音',
-        d: '风/雨/雪的总音量。风声跟空速走（点鸟、油门越快越响），雨雪跟当前气候走；0 = 只留配乐' },
     ];
+    // 手感页分三个子页，按「多久会去改一次」排：空中操控（最常用）在前，
+    // 起降走路、镜头范围在后。滑杆自己的 g 只在页内做小标题，不兼任分页——
+    // 一个参数到底属于哪一类，在这里按组统一映射，新增滑杆只写 g 就够。
+    const TUNE_CATS = [
+      { k: 'air', label: '空中操控' },
+      { k: 'ground', label: '起降走路' },
+      { k: 'lens', label: '镜头范围' },
+    ];
+    const TUNE_CAT_OF = {
+      高度: 'air', 速度: 'air', 转向: 'air', 俯冲: 'air',
+      走路: 'ground', 起降: 'ground',
+      镜头: 'lens', 范围: 'lens',
+    };
+    const TUNE_CAT_KEY = 'ghibli-ride.tune.cat';
     const TUNE_DEF = {
       liftUp: 230, liftClear: 55, castleCap: 260,
       throttleMax: 2.2, throttleHold: 1.6, boostMul: 1.7,
+      // 松油回落半衰期（秒）：旧版写死 λ=3.2（半衰 0.22s），满油门一松手
+      // 不到半秒就掉回巡航，读作「急刹」。默认 1.0s，滑翔感明显长一截。
+      throttleDrop: 1.0,
       bank: 0.72, yawRate: 1.15, hold: 2.5, recover: 0.55, wingTurn: 34,
       diveAngle: 15, diveDur: 1.7, diveBoost: 0.55,
       fovMin: 8, fovMax: 88, fovBase: 50, fovThr: 16, aperture: 2.8,
@@ -1926,6 +1945,8 @@ boot(
       // 起飞默认放慢到 80：140 时整段只有 2 秒上下，读起来是「瞬间腾空、
       // 镜头一下拉远」。慢一点才像一只大鸟真的把自己抬起来。
       landSpeed: 130, takeoffSpeed: 80,
+      // 走路 4m/s 对一只翼展 22m 的鸟几乎看不出来在动，默认提到 6；⇧ ×2
+      walkSpeed: 6,
       wheelLift: 0.25, freeMinY: 90, fovBaseLock: 0,
       ambience: 0.55,
     };
@@ -2005,22 +2026,63 @@ boot(
       const pane = document.getElementById('set-pane-tune');
       if (!pane) return;
       tuneBuilt = true;
-      const body = document.createElement('div');
-      body.className = 'tune-body';
+      // 子页：三颗二级 tab，每页一个可滚的 body。滑杆只建一次，切页只改
+      // hidden——重建会丢拖到一半的值，也会让页脚「重置/复制」跟着跳。
+      const catBar = document.createElement('div');
+      catBar.className = 'tune-cats';
+      catBar.setAttribute('role', 'tablist');
+      catBar.setAttribute('aria-label', '手感分类');
+      const bodies = {};
+      const catBtns = {};
+      for (const c of TUNE_CATS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'tune-cat';
+        b.setAttribute('role', 'tab');
+        b.setAttribute('aria-controls', `tune-cat-${c.k}`);
+        b.textContent = c.label;
+        b.addEventListener('click', () => setTuneCat(c.k));
+        catBar.appendChild(b);
+        catBtns[c.k] = b;
+        const body = document.createElement('div');
+        body.className = 'tune-body';
+        body.id = `tune-cat-${c.k}`;
+        body.dataset.cat = c.k;
+        body.setAttribute('role', 'tabpanel');
+        bodies[c.k] = body;
+      }
+      // 上次停在哪一页就还在那一页：常改的是「空中操控」，别每次都从别处翻
+      let tuneCat = 'air';
+      try {
+        const saved = localStorage.getItem(TUNE_CAT_KEY);
+        if (bodies[saved]) tuneCat = saved;
+      } catch { /* 隐私模式：默认第一页 */ }
+      const setTuneCat = (k) => {
+        if (!bodies[k]) return;
+        tuneCat = k;
+        for (const key of Object.keys(bodies)) {
+          bodies[key].hidden = key !== k;
+          catBtns[key].classList.toggle('is-on', key === k);
+          catBtns[key].setAttribute('aria-selected', String(key === k));
+        }
+        try { localStorage.setItem(TUNE_CAT_KEY, k); } catch { }
+      };
       // 每根滑杆管什么，写在面板底部的一行里，而不是塞在标签后面：
       // 标签一长就换行，18 行面板会高到推不动。鼠标悬停和拖动时都更新。
       const note = document.createElement('div');
       note.className = 'tune-note';
       note.textContent = '拖动任意滑杆，这里说明它在管什么';
       const rows = {};
-      let lastG = '';
+      const lastG = {};
       for (const spec of TUNE_SPEC) {
-        if (spec.g !== lastG) {
+        const cat = TUNE_CAT_OF[spec.g] || 'air';
+        const body = bodies[cat];
+        if (spec.g !== lastG[cat]) {
           const g = document.createElement('div');
           g.className = 'tune-grp';
           g.textContent = spec.g;
           body.appendChild(g);
-          lastG = spec.g;
+          lastG[cat] = spec.g;
         }
         const row = document.createElement('label');
         row.className = 'tune-row';
@@ -2080,7 +2142,8 @@ boot(
         }
       });
       foot.append(bReset, bCopy);
-      pane.append(body, note, foot);
+      pane.append(catBar, ...TUNE_CATS.map(c => bodies[c.k]), note, foot);
+      setTuneCat(tuneCat);
     };
     // 建一次就够：设置面板里两个 tab 的切换只改 hidden，不重建 24 根滑杆
     buildTuneInto();
@@ -2150,7 +2213,8 @@ boot(
     let groundStrideW = 0;                     // 步幅权重 0~1
     let groundWalkYaw = 0;                     // 走路时的机头朝向
     const groundPos = new THREE.Vector3();     // 手动走路的脚底锚点
-    const GROUND_WALK_SPEED = 4.0;             // m/s；⇧ 加倍
+    // 走路速度走手感参数（走路速度），不再写死常量：4m/s 对翼展 22m 的鸟
+    // 太慢，默认 6，面板里 1.5~20 随便调；⇧ 仍然 ×2。
     const PAD_WALK_R = 7.4;                    // 台面半宽 10.4，留出鸟身余量
     const GRASS_WALK_R = 26;                   // 就地落脚后能在草坡上走多远
     const _walkF = new THREE.Vector3();
@@ -3363,7 +3427,12 @@ boot(
         const thrKbd = kThr > 0 ? 1 + (TUNING.throttleMax - 1) * _s01(holdThr / TUNING.throttleHold)
                      : kThr < 0 ? 0.4 : 1;
         const thrGoal = THREE.MathUtils.clamp(thrKbd + thrWheel, 0.4, TUNING.throttleMax);
-        driveThr += (thrGoal - driveThr) * (1 - Math.exp(-((kThr || thrWheel) ? 9.0 : 3.2) * dt));
+        // 松油回落的速率由手感参数给（半衰期换算成 λ）：加速那一路保持 9.0，
+        // 松开后按「松油回落」慢慢滑，不再写死 3.2 那种急刹手感。
+        const thrLam = (kThr || thrWheel)
+          ? 9.0
+          : Math.LN2 / Math.max(0.1, TUNING.throttleDrop);
+        driveThr += (thrGoal - driveThr) * (1 - Math.exp(-thrLam * dt));
         // 到顶给一次读数：屏幕上没有速度表，加速的唯一线索是地景流速——
         // 高空那点流速差读不出来，用户只能怀疑「按了半天没反应」。
         if ((kThr > 0 || thrWheel > 0.02) && driveThr >= TUNING.throttleMax - 0.03) {
@@ -3699,7 +3768,7 @@ boot(
           const moving = _walkDir.lengthSq() > 1e-6;
           if (moving) _walkDir.normalize();
           if (dt > 0) {
-            const spd = GROUND_WALK_SPEED * (keys.has('fast') ? 2 : 1);
+            const spd = TUNING.walkSpeed * (keys.has('fast') ? 2 : 1);
             if (moving) {
               groundPos.addScaledVector(_walkDir, spd * dt);
               const wantYaw = Math.atan2(-_walkDir.x, -_walkDir.z);
@@ -4323,7 +4392,7 @@ boot(
 
   const panel = document.getElementById('sound-panel');
   const btn = document.getElementById('settings-btn');
-  // 设置里两页：声音 / 手感。手感那一页的行由上面的 TUNE 块建好塞进来，
+  // 设置里三页（声音 / 视角 / 手感）。手感那一页的行由上面的 TUNE 块建好塞进来，
   // 这里只负责切 hidden——切 tab 不重建 24 根滑杆，也不丢当前拖动。
   const tabs = {
     sound: document.getElementById('set-tab-sound'),

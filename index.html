@@ -93,7 +93,7 @@
     </div>
     <div class="help-grp">
       <div class="help-grp-k">面板</div>
-      <div class="help-row"><span class="help-key">,</span><span class="help-dsc">设置 · 声音 / 手感</span></div>
+      <div class="help-row"><span class="help-key">,</span><span class="help-dsc">设置 · 声音 / 视角 / 手感</span></div>
       <div class="help-row"><span class="help-key">M</span><span class="help-dsc">配乐开关</span></div>
     </div>
     <div class="help-grp">
@@ -123,15 +123,16 @@
     <button data-dim="light" data-value="golden">黄金时刻</button>
   </div>
 </div>
-<!-- 设置：两页。声音（三个开关 + 两根音量）与手感（24 根参数滑杆，
-     原来那颗「手感」按钮独立成面板，现在并进这里当第二页）。
-     全部写在 localStorage 里，进页默认全开——用户关过一次才算「他说不要」。 -->
+<!-- 设置：三页，顺序 声音 / 视角 / 手感——前两页是看一眼就要改的，
+     手感是调参才会翻的。手感那页再分三个二级页（空中操控 / 起降走路 /
+     镜头范围）。全部写在 localStorage 里，进页默认全开——用户关过一次
+     才算「他说不要」。 -->
 <div class="hud sound-panel" id="sound-panel" hidden>
   <div class="tune-head"><b>设置</b><span>自动记住</span></div>
   <div class="set-tabs" role="tablist" aria-label="设置分类">
     <button class="set-tab is-on" id="set-tab-sound" type="button" role="tab" aria-selected="true" aria-controls="set-pane-sound">声音</button>
-    <button class="set-tab" id="set-tab-tune" type="button" role="tab" aria-selected="false" aria-controls="set-pane-tune">手感</button>
     <button class="set-tab" id="set-tab-view" type="button" role="tab" aria-selected="false" aria-controls="set-pane-view">视角</button>
+    <button class="set-tab" id="set-tab-tune" type="button" role="tab" aria-selected="false" aria-controls="set-pane-tune">手感</button>
   </div>
   <div class="set-pane" id="set-pane-sound" role="tabpanel" aria-labelledby="set-tab-sound">
     <div class="sound-body">
@@ -368,8 +369,8 @@
   transition: opacity 0.35s, transform 0.35s;
 }
 .hud-mode.show { opacity: 1; transform: translate(-50%, 0); }
-/* 设置面板（原来只有「声音」，现在是 声音 / 手感 两页）：
-   高度跟视口走，超出时只滚手感页的 .tune-body，标题、tab 和重置页脚常驻。 */
+/* 设置面板（声音 / 视角 / 手感三页，手感页再分三个二级页）：
+   高度跟视口走，超出时只滚当前那个 .tune-body，标题、tab 和重置页脚常驻。 */
 .sound-panel {
   top: 70px;
   right: 24px;
@@ -415,6 +416,24 @@
 .set-pane[hidden] { display: none; }
 .set-pane-tune { overflow: hidden; }
 .set-pane-tune .tune-body { flex: 1 1 auto; min-height: 0; }
+/* 手感页的二级分类：比一级 tab 轻一档（半透明底、无描边），
+   一眼能分出「这是同一页里的分组，不是换页」 */
+.tune-cats { display: flex; gap: 4px; padding: 0 2px 8px; }
+.tune-cat {
+  flex: 1;
+  padding: 5px 0;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255,255,255,0.05);
+  color: rgba(233,230,223,0.62);
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+.tune-cat:hover { background: rgba(255,255,255,0.1); color: rgba(233,230,223,0.85); }
+.tune-cat.is-on { background: rgba(226,207,166,0.18); color: rgba(240,232,214,0.96); }
 /* 视角页：模式和机位都用同一颗按钮，实心暖色 = 当前生效的那一档 */
 .set-pane-view { overflow-y: auto; }
 .view-k {
@@ -640,6 +659,6 @@
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261120l"></script>
+<script type="module" src="./main.js?v=20261120m"></script>
 </body>
 </html>
