@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261120w';
+import { buildWorld } from './world.js?v=20261120z';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -1948,8 +1948,8 @@ boot(
     // 不把常量散在原地，是因为「上限能不能再大点」这类反馈每次都要改代码——
     // 一个 localStorage 记住的面板顶得上十轮改代码。
     const TUNE_SPEC = [
-      { k: 'liftUp', label: '飞升上限', min: 60, max: 700, step: 10, unit: 'm', g: '高度',
-        d: '相对航线还能往上爬多少（E / ⌘+双指上滑）' },
+      { k: 'liftUp', label: '飞升上限', min: 60, max: 2000, step: 10, unit: 'm', g: '高度',
+        d: '相对航线还能往上爬多少（E / ⌘+双指上滑）。航线本身在 330~450m，往上 700m 就越过云顶（520m）；想真的钻到云海上面可以一直拉到 2000' },
       { k: 'liftClear', label: '离地净空', min: 20, max: 220, step: 5, unit: 'm', g: '高度',
         d: '下降时至少离地多高；调小就能贴着谷底飞' },
       { k: 'castleCap', label: '城堡上空', min: 80, max: 700, step: 10, unit: 'm', g: '高度',
@@ -1982,8 +1982,8 @@ boot(
         d: '俯冲最深那一刻最多再快几倍。它同时管「视野张开」和「前冲距离」，是速度感的读数' },
       { k: 'walkSpeed', label: '走路速度', min: 1.5, max: 20, step: 0.5, unit: ' m/s', g: '走路',
         d: '落地后按方向键走多快（⇧ 快走 ×2）；起飞后不起作用。5 以下像散步，10 以上是快步跑' },
-      { k: 'walkRange', label: '草地可走', min: 10, max: 240, step: 5, unit: ' m', g: '走路',
-        d: '就地落脚后，以落点为圆心能走多远；走路速度调高时把它一起放大才跑得开。落地在台面上不受这个限制（可以在城堡院子里绕墙走）' },
+      { k: 'walkRange', label: '草地可走', min: 10, max: 600, step: 10, unit: ' m', g: '走路',
+        d: '就地落脚后，以落点为圆心能走多远；走路速度调高时把它一起放大才跑得开。落在台面上走的是城堡院子里的环形空地（不受这一项管）' },
       { k: 'landSpeed', label: '降落速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
         d: '进场航线按这个速度折算时长：调小 = 慢慢绕过去（镜头更长），调大 = 一头扎下来' },
       { k: 'takeoffSpeed', label: '起飞速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
@@ -2045,8 +2045,9 @@ boot(
       // 镜头一下拉远」。慢一点才像一只大鸟真的把自己抬起来。
       landSpeed: 130, takeoffSpeed: 80,
       // 走路 4m/s 对一只翼展 22m 的鸟几乎看不出来在动，默认提到 6；⇧ ×2
-      // walkRange：就地落脚后的草地活动半径（台面落地走的是院子环带，不受它管）
-      walkSpeed: 6, walkRange: 40,
+      // walkRange：就地落脚后的草地活动半径（台面落地走的是院子环带，不受它管）。
+      // 40 是「只够绕鸟转一圈」的旧默认，落地后一迈腿就撞隐形墙；默认放到 160。
+      walkSpeed: 6, walkRange: 160,
       wheelLift: 0.25, freeMinY: 90, fovBaseLock: 0,
       ambience: 0.55,
     };
@@ -2065,6 +2066,13 @@ boot(
         // 只认已知键：手改过的 localStorage 不该把一个 undefined 塞进物理量
         for (const k of Object.keys(TUNE_DEF)) {
           if (typeof saved[k] === 'number' && Number.isFinite(saved[k])) TUNING[k] = saved[k];
+        }
+        // 草地可走半径的旧默认是 40：老存档里存的就是它，只改 TUNE_DEF 对老
+        // 用户不生效（落地后还是「一迈腿就撞墙」）。40 正好是旧默认值，当作用户
+        // 没选过，迁到新默认；真想要 40 的人再拖一下滑杆就回来了。
+        if (saved.walkRange === 40) {
+          TUNING.walkRange = TUNE_DEF.walkRange;
+          tuningSave();
         }
         if (legacy) {
           const mul = Math.max(TUNING.aperture, 0);
@@ -2327,11 +2335,12 @@ boot(
     // 台面落地后的可走范围是「城堡基座—城墙」之间的环形空地，一圈约 600m：
     // 走路速度拉到 20m/s 时，21m 的台面 0.4 秒就撞边（读起来像没走动），
     // 环形跑道上却能一直跑。
-    // 外圈不能贴到城墙：落地机位是「鸟外侧 24m」的固定挂距，鸟 r=136 时
-    // 相机就顶到墙体内表面（rw 139），实测被迫收到 18m、鸟占满画幅。
-    // 114 + 24 ≈ 138，正好留在墙内。
+    // 外圈以前只到 114，是因为落地机位是「鸟外侧 24m」的固定挂距——鸟再往外
+    // 相机就顶进城墙（占位环 r=[139,161]，描边壳更厚）。现在机位在地面相位
+    // 遇墙会保持挂距绕到墙内侧（见相机段的贴墙扫描），鸟能走到 130，贴墙
+    // 回头走的时候是镜头绕半步，而不是一堵隐形墙把你拦住。
     const YARD_WALK_IN = 76;                    // 城堡基座 r=74，再留 2m
-    const YARD_WALK_OUT = 114;                  // 机位挂距决定的上限，见上
+    const YARD_WALK_OUT = 130;                  // 再往外机位收到贴脸也看不成，见上
     // 不能站的地方：水里、城堡体量上、院子里的井/马厩/草垛。
     const walkBlocked = (x, z) => {
       if (world.heightAt(x, z) < -1.2) return true;
@@ -2802,7 +2811,11 @@ boot(
       recorder.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
       recorder.onstop = () => {
         const blob = new Blob(recChunks, { type: isMp4 ? 'video/mp4' : 'video/webm' });
-        stream.getTracks().forEach((t) => t.stop());
+        // **只停画轨**：画轨是这次 captureStream(60) 现开的，停了不伤人；音轨
+        // 是 __ambience 那张图里那条常驻的 MediaStreamAudioDestinationNode
+        // 轨道——所有录制共用一个对象，第一段录完 stop() 就把它 ended 了，
+        // 第二段再塞进 MediaRecorder 就是一条死轨：文件里没有声音。
+        stream.getTracks().forEach((t) => { if (t.kind === 'video') t.stop(); });
         recorder = null; recChunks = [];
         if (blob.size > 0) {
           const name = saveBlob(blob, isMp4 ? 'mp4' : 'webm');
@@ -4386,6 +4399,44 @@ boot(
         // 侧后方 45°、挂距从 42m 拉到 56m，鸟在画面里一下缩掉三分之一。
         _camGoal.addScaledVector(_right, steer * 0.35 * (1 - restW));
 
+        // ── 地面：机位不许进院墙 / 不许埋进实体 ───────────────────
+        // 院墙占位环 r=[139,161]（描边壳再往外一点），墙顶 191；八座角塔的
+        // 占位圆还往院内伸到 r≈126。地面机位挂在鸟外侧 24m、侧挂 16m，鸟贴
+        // 内圈走、贴外圈回头、或者走到角塔墩旁边，机位就被推进墙里——整屏
+        // 墨紫，或者被下面的实体收法一路收进鸟身上（实测距离塌到 8m）。
+        // 收法：**保持挂距、绕着鸟换方位**。理想机位不合法时，沿「以鸟为
+        // 圆心、水平挂距 L 为半径」的圆左右各扫（2.5° 一步，最多 ±150°），
+        // 找第一个既不进墙带、也不埋进实体的角——镜头绕半步看，比缩成特写
+        // 或者糊屏好。理想位置本来就合法时一个像素都不动（默认构图不变）。
+        // 墙带判据按鸟在哪一侧：鸟在院内 → 机位必须 r≤137；在墙外 → r≥178
+        // （角塔占位最远到 174）。只在 ground 相位做：descend 有 tuck、
+        // ascend 有专门的院墙收法。
+        if (groundW) {
+          const bx = bird.position.x, bz = bird.position.z;
+          const br = Math.hypot(bx, bz);
+          const dx = _camGoal.x - bx, dz = _camGoal.z - bz;
+          const L = Math.hypot(dx, dz);
+          const cy = _camGoal.y;
+          const okAt = (ang) => {
+            const x = bx + Math.sin(ang) * L, z = bz + Math.cos(ang) * L;
+            const r = Math.hypot(x, z);
+            if (br < 136 ? r > 137 : r < 178) return null;
+            if (cy < groundAt(x, z) + 1.2) return null;
+            return [x, z];
+          };
+          const want = Math.atan2(dx, dz);
+          if (L > 0.5 && !okAt(want)) {
+            let hit = null;
+            for (let k = 1; k <= 60 && !hit; k++) {
+              for (const s of [1, -1]) {
+                const p = okAt(want + s * k * (Math.PI / 72));
+                if (p) { hit = p; break; }
+              }
+            }
+            if (hit) { _camGoal.x = hit[0]; _camGoal.z = hit[1]; }
+          }
+        }
+
         // ── 起飞段不许把机位挂到院墙外 ────────────────────────────
         // 鸟的起飞航线是往外走的（r 105→126），机位又是「鸟 + 24~40m 外推」，
         // 两下一加正好抵到院墙。实测 y≈178 那一帧相机离墙只剩 0.57m——而墙的
@@ -4411,7 +4462,10 @@ boot(
         // 机位低于脚下实体（地形/山/建筑，groundAt 已合并三层）就沿
         // 「鸟→机位」连线二分收回来，收到出实体为止。
         if (_camGoal.y < groundAt(_camGoal.x, _camGoal.z) + 1.2) {
-          let lo = 0.12, hi = 1;
+          // lo 从 0 起：鸟站的地方一定不在实体里（walkBlocked 保证的），
+          // 拿 0.12 当起点会在「墙就在鸟背后 1m」时整个二分都落在实体里，
+          // 最后收到 0.12——机位贴到鸟身上，整屏是鸟自己的描边墨紫。
+          let lo = 0, hi = 1;
           for (let i = 0; i < 7; i++) {
             const m = (lo + hi) * 0.5;
             const x = bird.position.x + (_camGoal.x - bird.position.x) * m;
