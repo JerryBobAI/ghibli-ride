@@ -1866,6 +1866,17 @@ boot(
       }
       row.val.textContent = `${spec.k === 'throttleMax' || spec.k === 'boostMul' ? '×' : ''}${(+v).toFixed(spec.step < 0.1 ? 2 : spec.step < 1 ? 1 : 0)}${spec.k === 'throttleMax' || spec.k === 'boostMul' ? '' : spec.unit}`;
     };
+    // 外部入口（右上角「设置」里的环境音量）也改同一份参数：只有一个数，
+    // 两个面板各存一份早晚对不上。改完立刻同步手感面板那一行，并落盘。
+    let tuneRows = {};
+    const applyTune = (k, v) => {
+      if (!(k in TUNE_DEF)) return;
+      TUNING[k] = v;
+      const rec = tuneRows[k];
+      if (rec) syncTuneRow(rec, rec.spec);
+      tuningSave();
+    };
+    window.__tuning = { TUNING, DEF: TUNE_DEF, get: (k) => TUNING[k], set: applyTune };
     const buildTunePanel = () => {
       if (tunePanel) return tunePanel;
       const wrap = document.createElement('div');
@@ -1920,13 +1931,12 @@ boot(
           note.textContent = '拖动任意滑杆，这里说明它在管什么';
         });
         input.addEventListener('input', () => {
-          TUNING[spec.k] = +input.value;
-          syncTuneRow(rec, spec);
+          applyTune(spec.k, +input.value);
           showNote();
-          tuningSave();
         });
         body.appendChild(row);
       }
+      tuneRows = rows;
       const foot = document.createElement('div');
       foot.className = 'tune-foot';
       const bReset = document.createElement('button');
@@ -1965,6 +1975,11 @@ boot(
       if (cp && !p.hidden) {
         cp.hidden = true;
         document.getElementById('climate-btn')?.setAttribute('aria-expanded', 'false');
+      }
+      // 设置面板也在同一个角（70px），同样不能两张叠着
+      if (!p.hidden) {
+        document.getElementById('sound-panel')?.setAttribute('hidden', '');
+        document.getElementById('settings-btn')?.setAttribute('aria-expanded', 'false');
       }
     };
 
@@ -2204,8 +2219,10 @@ boot(
         const up = phase === 'ground';
         landBtn.classList.toggle('is-takeoff', up);
         const lb = landBtn.querySelector('.lbl');
-        if (lb) lb.textContent = up ? '起飞' : '降落休息';
-        landBtn.setAttribute('aria-label', up ? '起飞' : '降落休息');
+        // 两个字：按钮挪到右下角以后，和 i 图标同一行，长文案会把那颗圆图标挤走。
+        // 「降落」已经说清了动作，「休息」是结果，不是这一个按钮在干的事。
+        if (lb) lb.textContent = up ? '起飞' : '降落';
+        landBtn.setAttribute('aria-label', up ? '起飞' : '降落');
       }
       // 驾驶偏置不在相位切换时硬清零：正按着 A 去点降落的话，硬清零会让
       // 机位方位在**一帧**里从 azG+35° 跳回 azG。update 里 `!driving` 分支
@@ -2549,8 +2566,12 @@ boot(
       const open = cliPanel.hidden;
       cliPanel.hidden = !open;
       cliBtn.setAttribute('aria-expanded', String(open));
-      // 两张面板都挂在右上角（手感面板 70px、气候面板 118px），同时开会互盖
-      if (open) toggleTune(false);
+      // 三张面板都挂在右上角（手感 70px、设置 70px、气候 118px），同时开会互盖
+      if (open) {
+        toggleTune(false);
+        document.getElementById('sound-panel')?.setAttribute('hidden', '');
+        document.getElementById('settings-btn')?.setAttribute('aria-expanded', 'false');
+      }
     });
     cliPanel?.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-dim]');
@@ -2683,6 +2704,10 @@ boot(
       // 之前按「自然滚动 deltaY 为负」推过符号，实测在用户的触控板设置下正好相反——
       // 三个轴一起翻，保持同一套「推的方向就是动作的方向」。
       if (e.metaKey) {
+        // 自由视野里 ⌘+双指也是驾驶手势：先跟回，再让这一下接着生效。
+        // 之前这里直接落进 `followCam && ...` 的假分支再 return——键盘有
+        // 「按驾驶键先跟回」、手势没有，触控板用户读作「按什么都不动」。
+        if (!followCam && restPhase === 'air') { setFollow(true); toast('跟随镜头 · 触控板驾驶'); }
         if (followCam && restPhase === 'air') {
           if (e.shiftKey) {
             // ⌘+⇧+双指上下 = 油门加减（W/S 的触控板版，范围由面板的油门上限决定）
@@ -3679,6 +3704,107 @@ boot(
   },
 );
 
+// ── 声音设置：总开关 / 配乐 / 环境音 / 音量 ───────────────────
+// 状态存 localStorage：「关过一次」才算用户不要，进页默认全开。
+// 三个开关各管一段，互不牵连：
+//   master  = 全都静音（配乐与环境音一起停，但各自的开关键状态保留）
+//   bgm     = 背景音乐 + 起降 cue
+//   amb     = 风 / 雨 / 雪
+// 环境音量不单独存——它就是手感参数里的 ambience，两个面板同改一个数。
+// 配乐与环境音的音频实现分属后面两个闭包，这里只做状态 + 面板 + 广播。
+{
+  const KEY = 'ghibli-ride.sound.v1';
+  const DEF = { master: true, bgm: true, amb: true, bgmVol: 1 };
+  const S = { ...DEF };
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const v = JSON.parse(raw);
+      for (const k of Object.keys(DEF)) {
+        if (typeof v[k] === typeof DEF[k]) S[k] = v[k];
+      }
+      S.bgmVol = Math.min(1, Math.max(0, S.bgmVol));
+    }
+  } catch { /* 隐私模式：用默认值 */ }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } };
+
+  const panel = document.getElementById('sound-panel');
+  const btn = document.getElementById('settings-btn');
+  const sws = {
+    master: document.getElementById('sw-master'),
+    bgm: document.getElementById('sw-bgm'),
+    amb: document.getElementById('sw-amb'),
+  };
+  const volBgm = document.getElementById('vol-bgm');
+  const volBgmV = document.getElementById('vol-bgm-v');
+  const volAmb = document.getElementById('vol-amb');
+  const volAmbV = document.getElementById('vol-amb-v');
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  const ambVol = () => window.__tuning?.get('ambience') ?? 0.55;
+
+  const paint = () => {
+    for (const [k, el] of Object.entries(sws)) el?.setAttribute('aria-checked', String(S[k]));
+    if (volBgm) volBgm.value = String(S.bgmVol);
+    if (volBgmV) volBgmV.textContent = pct(S.bgmVol);
+    const av = ambVol();
+    if (volAmb) volAmb.value = String(av);
+    if (volAmbV) volAmbV.textContent = pct(av);
+    // 总开关关掉时把下面两组压暗：还能点，但一眼看出「这一区现在不发声」
+    panel?.classList.toggle('is-muted', !S.master);
+  };
+
+  window.__sound = {
+    get master() { return S.master; },
+    get bgm() { return S.bgm; },
+    get amb() { return S.amb; },
+    get bgmVol() { return S.bgmVol; },
+    get ambVol() { return ambVol(); },
+    // silent = 只同步状态：配乐那一套已经自己改完了音量，不该再回头触发一次动作
+    set(k, v, silent = false) {
+      if (!(k in DEF)) return;
+      if (k === 'bgmVol') v = Math.min(1, Math.max(0, v));
+      S[k] = v;
+      save();
+      paint();
+      if (!silent) window.dispatchEvent(new CustomEvent('ride:sound-change', { detail: { k, v } }));
+    },
+  };
+
+  const toggle = (on) => {
+    if (!panel) return;
+    const open = on === undefined ? panel.hidden : on;
+    panel.hidden = !open;
+    btn?.setAttribute('aria-expanded', String(open));
+    if (open) {
+      paint();
+      // 同一角上只开一张：手感面板与气候面板先收起来
+      document.querySelector('.tune-panel')?.setAttribute('hidden', '');
+      const cp = document.getElementById('climate-panel');
+      if (cp) {
+        cp.hidden = true;
+        document.getElementById('climate-btn')?.setAttribute('aria-expanded', 'false');
+      }
+    }
+  };
+  btn?.addEventListener('click', () => toggle());
+
+  sws.master?.addEventListener('click', () => window.__sound.set('master', !S.master));
+  sws.bgm?.addEventListener('click', () => window.__sound.set('bgm', !S.bgm));
+  sws.amb?.addEventListener('click', () => window.__sound.set('amb', !S.amb));
+  volBgm?.addEventListener('input', () => window.__sound.set('bgmVol', +volBgm.value));
+  volAmb?.addEventListener('input', () => {
+    window.__tuning?.set('ambience', +volAmb.value);
+    paint();
+  });
+
+  addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+    if (e.code === 'Comma') { toggle(); return; }
+    if (e.code === 'Escape' && panel && !panel.hidden) toggle(false);
+  });
+  paint();
+}
+
 // ── 配乐 ────────────────────────────────────────────────────────
 // 默认开——但得知道这条边界在哪：**没有用户手势，Chrome/Safari 一律拒绝
 // 带声的 play()**（实测连 `muted = true` 的 <audio> 也照拒，静音豁免只对
@@ -3705,10 +3831,15 @@ boot(
     const BED = { air: 1, descend: 0.05, ground: 0.16, ascend: 0.06 };
     const CUE_PEAK = 0.5;
     let bed = BED.air;
-    const bedVol = () => PEAK * bed;
+    // 实际峰值 = 基准 × 设置里的音乐音量 × 总开关。乘在这里而不是建图时一次，
+    // 拖滑杆/关总开关就能立刻反映到下一次淡变上，不用重建 <audio>。
+    const peak = () => PEAK
+      * (window.__sound?.bgmVol ?? 1)
+      * (window.__sound?.master === false ? 0 : 1);
+    const bedVol = () => peak() * bed;
     let live = false;      // 真的在出声
     let running = false;   // 带子在走（切后台会暂停）
-    let want = true;       // 用户意图：默认要听
+    let want = window.__sound?.bgm ?? true;   // 用户意图：进页按上次的设置，默认要听
     let starting = false;  // 一次点击会同时发 pointerdown+click，别重复 play
     // 每个 <audio> 一条独立的淡变：BGM 和起降 cue 会同时淡，共用一个 raf
     // 句柄时后启动的会把先启动的 cancel 掉，音量就停在半路。
@@ -3757,8 +3888,10 @@ boot(
       btn.setAttribute('aria-pressed', String(v));
       btn.setAttribute('aria-label', v ? '配乐：开' : (want ? '配乐：还没放行，点一下播放' : '配乐：关'));
       btn.classList.toggle('waiting', !v && want);
-      // 状态直接写在按钮上：实心暖色 + 「开」，暗描边 + 打叉喇叭 + 「关」。
-      if (!btn.disabled) lbl.textContent = v ? '配乐 · 开' : (want ? '点开配乐' : '配乐 · 关');
+      // 按钮上只留「配乐」两个字：开关状态已经写在图标里（实心暖色喇叭 / 暗色打叉），
+      // 再挂「· 开」就是同一句话说两遍，还把动作行撑长。
+      // 没出声时那颗喇叭会呼吸，仍然读得出「点一下就有声」。
+      if (!btn.disabled) lbl.textContent = '配乐';
     };
 
     // 起播。play() 必须在手势的同步调用栈里调用，所以它在第一个 await
@@ -3825,7 +3958,7 @@ boot(
       want = true;
       btn.classList.add('waiting');
       for (let i = 0; i < 13; i++) {
-        if (await startNow(900, PEAK * 0.5)) return true;
+        if (await startNow(900, peak() * 0.5)) return true;
         if (live) return true;
         if (!starting) return false;   // 没有在飞的尝试，就是真被浏览器拒了
         await new Promise(r => setTimeout(r, 100));
@@ -3852,10 +3985,42 @@ boot(
           }
         }, 470);
       }
+      // 设置面板里的「背景音乐」开关跟这里同一个状态。silent：音频已经改完了，
+      // 不需要再广播一次让监听器回头再关/开一遍。
+      window.__sound?.set('bgm', want, true);
     };
     btn.addEventListener('click', toggleBgm);
     // M 键（见上游的 keydown）走同一个入口
     window.addEventListener('ride:bgm-toggle', toggleBgm);
+
+    // 设置面板改了声音状态：这里只执行音频侧，不再回写设置（避免 A→B→A 的回环）。
+    window.addEventListener('ride:sound-change', (e) => {
+      const { k, v } = e.detail || {};
+      if (k === 'bgm') {
+        if (v && !want) {
+          want = true;
+          btn.classList.add('waiting');
+          tryStart();
+        } else if (!v && want) {
+          want = false;
+          setLive(false);
+          fadeTo(0, 450);
+          stopCues(450);
+          say('配乐 · 关');
+          setTimeout(() => {
+            if (!live && !want) { el.pause(); running = false; }
+          }, 470);
+        }
+        return;
+      }
+      if (!live) return;
+      if (k === 'master') {
+        if (v === false) { fadeTo(0, 350); stopCues(350); }
+        else fadeTo(bedVol(), 300);
+      } else if (k === 'bgmVol') {
+        fadeTo(bedVol(), 220);
+      }
+    });
 
     // 切后台就停，回来按用户最后的意图恢复（cue 是一次性的，不补播）
     document.addEventListener('visibilitychange', () => {
@@ -3899,7 +4064,7 @@ boot(
       node.volume = 0;
       // 已经播过 BGM 的页面不再受自动播放限制；还没解锁时这里会被拒，
       // 静默失败即可——下一次手势起 BGM 时相位多半已经不是起降段了。
-      node.play().then(() => fadeTo(CUE_PEAK, 220, node)).catch(() => {});
+      node.play().then(() => fadeTo(peak() * (CUE_PEAK / PEAK), 220, node)).catch(() => {});
     };
 
     window.addEventListener('ride:phase', (e) => {
@@ -4052,7 +4217,10 @@ boot(
     const st = window.__demo?.controller?.state?.();
     const p = window.__climate?.params;
     const vol = st?.tuning?.ambience ?? 0.55;
-    if (!st || window.__bgmOn === false || hidden) {
+    // 环境音有自己的开关（设置里的「环境音」），不再跟配乐绑在一起：
+    // 想听音乐不要风声、或者想听风声不要音乐，都是合理选择。
+    // 总开关仍然一票否决。
+    if (!st || window.__sound?.master === false || window.__sound?.amb === false || hidden) {
       set(master.gain, 0);
       return;
     }
@@ -4094,4 +4262,47 @@ boot(
       speed: window.__demo?.controller?.state?.().speed ?? 0,
     }),
   };
+}
+
+// ── 操作说明面板 ──────────────────────────────────────────────
+// 悬停即开、点击固定。留 220ms 的关闭延时：指针从 i 图标移到卡片要穿过
+// 10px 空隙，立即关的话永远走不到卡片里。
+{
+  const btn = document.getElementById('help-btn');
+  const panel = document.getElementById('help-panel');
+  const bar = btn?.closest('.hud-helpbar');
+  if (btn && panel && bar) {
+    let pinned = false;
+    let timer = 0;
+    const show = (v) => {
+      panel.hidden = !v;
+      btn.setAttribute('aria-expanded', String(v));
+    };
+    const enter = () => { clearTimeout(timer); show(true); };
+    const leave = () => {
+      if (pinned) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => show(false), 220);
+    };
+    btn.addEventListener('pointerenter', enter);
+    btn.addEventListener('pointerleave', leave);
+    panel.addEventListener('pointerenter', () => clearTimeout(timer));
+    panel.addEventListener('pointerleave', leave);
+    btn.addEventListener('click', () => {
+      if (pinned) { pinned = false; show(false); }
+      else { pinned = true; show(true); }
+    });
+    addEventListener('keydown', (e) => {
+      if (e.code !== 'Escape' || panel.hidden) return;
+      pinned = false;
+      show(false);
+    });
+    // 点面板外面 = 收：固定住的卡片不该一直挡着画面
+    document.addEventListener('pointerdown', (e) => {
+      if (!pinned) return;
+      if (bar.contains(e.target) || panel.contains(e.target)) return;
+      pinned = false;
+      show(false);
+    }, true);
+  }
 }
