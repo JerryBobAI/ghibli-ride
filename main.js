@@ -1,0 +1,3902 @@
+import * as THREE from 'three';
+import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { boot, isCapture } from './src/lib/boot.js';
+// 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
+import { buildWorld } from './world.js?v=20261120a';
+import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
+import { createWeatherFX } from './weather-fx.js?v=20261119b';
+
+// 场景意图：吉卜力式卡通渲染。照片级那套（PBR + 间接光 + 浅景深）在这里全部关掉，
+// 换成另一套「假」：平涂色阶 + 背面外扩描边 + 有形的体积云 + 强逆光。
+// 所有人物的状态都是 t 的纯函数——这是 ?shot&t=N 能稳定出同一帧的前提。
+
+const INK = 0x3a3050; // 描边色。纯黑太脏，吉卜力的线一直是暖紫褐
+
+// ── toon 阶梯 ────────────────────────────────────────────────────
+// MeshToonMaterial 用纹理坐标 x = dotNL * 0.5 + 0.5 采样 gradientMap，
+// 所以 4 格 NearestFilter 就是 4 阶硬边明暗。数据纹理不参与色彩管理，值即灰度系数。
+function makeRamp(stops) {
+  const n = stops.length;
+  const data = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const c = Math.round(THREE.MathUtils.clamp(stops[i], 0, 1) * 255);
+    data[i * 4] = c;
+    data[i * 4 + 1] = c;
+    data[i * 4 + 2] = c;
+    data[i * 4 + 3] = 255;
+  }
+  const tex = new THREE.DataTexture(data, n, 1, THREE.RGBAFormat);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+boot(
+  {
+    seed: 1111,
+    fov: 50,
+    near: 0.5,
+    far: 4200,
+    position: [-250, 150, 260],
+    lookAt: [0, 90, 0],
+    shadows: true,
+    // 锁死像素比（cap === min 时治理器既不降也不升）。
+    // 默认治理器会在帧时长临界点上「降 15% → 变快 → 150 帧后升 8% → 又慢」
+    // 地来回横跳，而每次改像素比都要重建 composer 的 render target，
+    // 画面上就是一闪一闪。这景的瓶颈是着色器量，降分辨率救不回帧率，
+    // 只会把边缘锯齿抖给眼睛看——宁可帧率稍低，也要画面不抖。
+    quality: {
+      cap: Math.min(window.devicePixelRatio || 1, 2),
+      min: Math.min(window.devicePixelRatio || 1, 2),
+    },
+    pipeline: {
+      // 平涂画面里 bloom 一开就糖了，只留一点点给太阳和云的高光。
+      // 阈值压到 1.28、强度抬到 0.19：日盘（6.0）和云边的暖光才能晕开一圈，
+      // 但场景本身的明度都在 1.0 以下，不会被整体吹成糖水。
+      bloom: { strength: 0.19, radius: 0.66, threshold: 1.28 },
+      // grain 必须低：颗粒会直接吃掉色阶边界，卡通感就没了。
+      // 对比与饱和都要压：吉卜力是**低对比、高明度**的平涂。
+      // 1.14 的饱和会把 0x8bbb5f 的草地推到荧光绿，1.07 的对比把阴影压成黑块。
+      film: { uExposure: 1.04, uContrast: 1.03, uSaturation: 1.05, uVignette: 0.30, uGrain: 0.006, uChroma: 0.0006 },
+      // 薄景深：焦点跟着鸟，地面 200m 处只有 1~2 像素的软化，
+      // 远山（3km）压到 maxblur。不是「糖水虚化」——是让眼睛知道
+      // 画面有前后：鸟是主体、远山是背景。
+      // aperture 3.6e-6：600m 内只有一两像素的软化，远山才到顶。
+      // 6.5e-6 会把 400m 处的村镇压成 maxblur——那是「放大看建筑」的死敌。
+      // update() 里还会随 fov 把 aperture 再收掉九成（长焦观察档）。
+      dof: { focus: 42, aperture: 3.6e-6, maxblur: 0.0038 },
+    },
+  },
+  async (ctx) => {
+    const { scene, camera, renderer, rng } = ctx;
+
+    // 暗部抬到 0.48：吉卜力的阴影是「同色的冷版」，不是把颜色乘 0.4 压成黑块。
+    // 0.42 时草地背光面已经黑到读不出绿，城堡石墙的接缝也糊成一条脏线。
+    const RAMP = makeRamp([0.48, 0.64, 0.84, 1.0]);
+    // 山体专用的低对比色阶（见 world.js 里 MAT.mountain 的注释）
+    // 山体的色阶再压平一档（0.62 → 0.72）：硬棱面是山体的形，但每面之间
+    // 差 20% 亮度就成了「纸板折痕」。吉卜力背景里的山几乎是水彩剪影。
+    const RAMP_M = makeRamp([0.72, 0.85, 0.94, 1.0]);
+    const rampSoft = RAMP;
+
+    const toon = (color, extra = {}) =>
+      new THREE.MeshToonMaterial({ color, gradientMap: rampSoft, ...extra });
+
+    // 描边材质：背面渲染 + 几何整体放大一圈。
+    // 前提是每个几何体都以自身原点为中心建——所有部件都遵守这条，
+    // 所以描边直接复用同一份 geometry，只改子 mesh 的 scale。
+    //
+    // 代价是**壳有厚度**（3.5% × 部件尺寸：150m 的院墙就是 5m 一层）。
+    // 相机一钻进壳里，整屏就只剩这层墨色——起飞段实测 y≈220 那一帧，
+    // 机位在城堡合并网格（338×187×338）的壳内部，六个方向全是 INK，
+    // 就是「起飞开始蓝屏、卡顿闪烁」。所以给描边加一道近裁：视距 12m
+    // 以内的描边像素直接丢掉。贴脸时该读到的是对象本身，不是它的墨边；
+    // 远看时这 12m 只是描边壳的一个零头，轮廓一点不变。
+    const INK_NEAR = 12.0;
+    const outlineMat = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
+    outlineMat.onBeforeCompile = (sh) => {
+      sh.uniforms.uInkNear = { value: INK_NEAR };
+      sh.fragmentShader = 'uniform float uInkNear;\n' + sh.fragmentShader.replace(
+        'void main() {',
+        'void main() {\n#ifdef USE_FOG\n\tif (vFogDepth < uInkNear) discard;\n#endif');
+    };
+    // 同一份 shader 源，给个固定 key 免得和别的 MeshBasic 抢程序缓存
+    outlineMat.customProgramCacheKey = () => 'ink-outline-nearclip';
+
+    function part(geo, mat, lineScale = 1.035, shadow = true) {
+      const m = new THREE.Mesh(geo, mat);
+      m.castShadow = shadow;
+      m.receiveShadow = shadow;
+      if (lineScale > 0) {
+        const o = new THREE.Mesh(geo, outlineMat);
+        o.scale.setScalar(lineScale);
+        m.add(o);
+      }
+      return m;
+    }
+
+    // ── 天空 ────────────────────────────────────────────────────
+    // 不用 createSky：那是写实天空（雾霾/浑浊/星空）。这里要的是动画背景美术——
+    // 天顶饱和、地平线迅速发白、太阳一圈暖晕，地平线以下读作云海。
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        uZenith: { value: new THREE.Vector3(0.022, 0.105, 0.46) },
+        uHorizon: { value: new THREE.Vector3(0.44, 0.66, 0.87) },
+        uBelow: { value: new THREE.Vector3(0.60, 0.73, 0.85) },
+        uSunDir: { value: new THREE.Vector3(-0.52, 0.34, -0.78).normalize() },
+        uSunColor: { value: new THREE.Vector3(3.2, 2.35, 1.45) },
+        uRay: { value: 1 },   // 云隙光强度：0 关掉，便于 A/B 验证贡献
+        uTime: { value: 0 },
+        uSunK: { value: 1 },
+        uOvercast: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          // 天空球跟着相机走（boot 的 syncSky），所以局部坐标就是方向
+          vDir = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        varying vec3 vDir;
+        uniform vec3 uZenith, uHorizon, uBelow, uSunColor, uSunDir;
+        uniform float uRay, uTime, uSunK, uOvercast;
+        float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        float vn(vec2 p){
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x),
+                     mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+        }
+        void main() {
+          vec3 d = normalize(vDir);
+          float h = d.y;
+          vec3 col = mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.42));
+          // 地平线以下：云海。过渡带压得很窄，俯视时才不会露出「球的底」
+          col = mix(col, uBelow, smoothstep(0.03, -0.20, h));
+
+          float sd = max(dot(d, uSunDir), 0.0);
+
+          // 日盘：smoothstep 给硬边，pow 项给一圈圈晕。
+          // 只用 pow 做盘面时，边缘永远糊——盘和晕必须分开画：
+          // 盘是「光源本体」（近白、可以过曝），晕才是颜色。
+          // 尺寸标定：sd = cos(视角)。原来 disc 半角 ≈1.3°、贴盘边 3.5°、
+          // 内晕 10.6°、散射 40°——晕和散射叠加上 bloom，抬头就是半屏白。
+          // 现在按「真太阳 0.27°」往上放一档：盘 0.6°、贴盘边 1.9°、
+          // 内晕 7°、散射 31°。盘要小，晕才是吉卜力那种「光很大但不刺」。
+          // 逐项再乘 uSunK（气候驱动的阳光强度）：晴天后晌 uSunK=1，
+          // 上面这组标定值就是它的「1 倍」；阴雨雪把整组按比例压下去，
+          // 而不是另写一套「阴天版日盘」——两套参数迟早对不上。
+          float disc = smoothstep(0.99982, 0.99994, sd);
+          col += vec3(1.0, 0.97, 0.89) * disc * 2.4 * uSunK;                      // 日盘本体
+          col += uSunColor * pow(sd, 1200.0) * 0.60 * uSunK;                      // 贴盘暖边
+          col += uSunColor * pow(sd, 140.0) * 0.30 * uSunK;                       // 内晕
+          col += uSunColor * pow(sd, 14.0) * 0.045 * uSunK;                       // 大气散射
+          col += uSunColor * pow(sd, 18.0) * exp(-abs(h) * 6.0) * 0.45 * uSunK;   // 地平线暖带
+
+          // 色温分侧：向阳半边的天偏暖，背阳半边偏冷蓝。
+          // 这一项不用管太阳在不在画面里——只要抬头，天空自己就有光的方向。
+          // az 只取水平分量：抬头到天顶时方位角没有意义，不能让天顶跳色。
+          vec2 hz = normalize(vec2(d.x, d.z) + vec2(1e-5));
+          float az = dot(hz, normalize(uSunDir.xz));
+          float band = smoothstep(-0.18, 0.60, h);
+          float warm = pow(max(az, 0.0), 1.6) * band;
+          float cool = pow(max(-az, 0.0), 1.6) * band;
+          col *= 1.0 + warm * vec3(0.11, 0.035, -0.075);
+          col *= 1.0 + cool * vec3(-0.055, -0.012, 0.065);
+
+          // 阴雨天：一整层随高度变亮的云底盖住太阳。日盘已被 uSunK 压掉，
+          // 这一层负责把「天」本身变成灰的，而不是只把阳光调暗。
+          if (uOvercast > 0.02) {
+            vec2 q = d.xz / max(0.12, d.y + 0.25) * 2.2 + vec2(uTime * 0.004, 0.0);
+            float n = vn(q * 1.7) * 0.60 + vn(q * 4.3 + 7.0) * 0.40;
+            float deck = smoothstep(0.35, 0.75, n) * smoothstep(-0.02, 0.18, h) * uOvercast;
+            vec3 deckCol = mix(vec3(0.55, 0.58, 0.64), vec3(0.82, 0.84, 0.88),
+                               smoothstep(0.2, 0.9, h));
+            col = mix(col, deckCol, deck * 0.75);
+          }
+
+          // ── 云隙光 ──
+          // 画在天空本身上：天空最先落笔、不写深度，地形和大鸟盖上去就等于遮挡，
+          // 不需要后处理的深度纹理，也不会像加色柱体那样把地面一起提亮。
+          {
+            vec3 S = uSunDir;
+            // 与太阳轴正交的一组基。太阳接近天顶时 cross 退化，加个微量扰动兜底
+            vec3 T = normalize(cross(S, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 1e-4, 1e-4));
+            vec3 B = cross(S, T);
+            float sdc = clamp(dot(d, S), -1.0, 1.0);
+            float ang = acos(sdc);                    // 与太阳的夹角
+            float th = atan(dot(d, B), dot(d, T));    // 绕太阳轴的方位
+            // 光带宽度用低频噪声打乱：等宽等距的规则条纹一眼是条形码
+            float nb = h21(vec2(floor(th * 22.0), 3.7)) * 0.55
+                     + h21(vec2(floor(th * 55.0), 9.1)) * 0.45;
+            // 频率按**屏幕**定：50° 视场铺 1600px，一个周期约 14° 时
+            // 画面里落在 7 道左右，是「一束光」的量；再稀就只剩渐变。
+            float bands = pow(0.5 + 0.5 * sin(th * 26.0 + nb * 3.0), 2.2);
+            // 衰减是这条光带的**全部**成本：加色项乘的是 uSunColor(3.2,2.35,1.45)，
+            // exp 衰减太慢——0.8 时 60° 外还剩 0.45，加出 1.9，整幅画面饱和成白；
+            // 4.2 时角上仍有 0.07，被 bloom 一放大还是一圈拉丝。
+            // 「太阳太大」的真身就是这个，不是日盘。
+            // cos 的 56 次幂：8° 处还剩 0.55、20° 只剩 0.02、40° 归零——
+            // 光带收成一团围着太阳的爆闪，离开它十几度就干净了。
+            float fall = pow(max(cos(ang), 0.0), 90.0);
+            // 只在天上，且只在朝太阳的那半边天——背光时看不到云隙光，这是对的
+            float mask = smoothstep(-0.05, 0.14, h) * smoothstep(-0.10, 0.55, sdc);
+            col += uSunColor * bands * fall * mask * 0.45 * uRay;
+          }
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(3000, 40, 24), skyMat);
+    sky.userData.isSky = true;
+    sky.frustumCulled = false;
+    scene.add(sky);
+
+    // 雾色必须等于天空地平线色，否则远景和天会接出一条亮边
+    // 雾拉远：山脊在 3~3.7km，原来的 3400 终点会把近山糊成一片白，只剩下剪影——
+    // 读起来是一排棉花糖，不是山。留四成轮廓，远山才和近山分得出层。
+    // 950~5200 时 3.5km 的山吃掉 60% 雾，山只剩一团淡蓝纸片。
+    // 真实大气在 3.5km 处大约两三成，改成 1400~9000：近处不受影响，
+    // 中景农田不再发灰，山体的林带和岩理才回得来。
+    // 再收一档（1100~6200）：3.5km 的山吃掉约 47% 雾。吉卜力的远山是**蓝紫色**
+    // 的，不是灰褐色——这点差异全靠空气透视给，山体本身的颜色反而是次要的。
+    // 颜色也往紫偏一点（0xa8cbe4 → 0xa6c6e6），和天空地平线同族。
+    scene.fog = new THREE.Fog(0xa6c6e6, 1100, 6200);
+
+    // ── 光照 ────────────────────────────────────────────────────
+    const sunDir = skyMat.uniforms.uSunDir.value;
+
+    // 逆光镶边：主角（大鸟 + 骑手）在朝太阳看的时候，剪影边缘镶一圈暖光。
+    // 卡通描边是黑的，逆光帧里主角会和背景糊成一块深色剪影——正是这一圈
+    // 最边缘的暖光把形体重新「抬」出来。只给主角用，不给建筑和树：
+    // 全场景都起边光，画面会变成一圈发光的贴纸。
+    const backRim = {
+      uSunW: { value: sunDir },
+      uRimCol: { value: new THREE.Vector3(1.0, 0.86, 0.62) },
+      uRimK: { value: 1 },   // 运行时可关：调试/验收时要能干净地 A/B
+    };
+    function addBackRim(mat, strength) {
+      const s = strength.toFixed(2);
+      mat.onBeforeCompile = (shader) => {
+        Object.assign(shader.uniforms, backRim);
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', `#include <common>
+            varying vec3 vRimN;
+            varying vec3 vRimP;`)
+          .replace('#include <begin_vertex>', `#include <begin_vertex>
+            vRimP = (modelMatrix * vec4(transformed, 1.0)).xyz;
+            vRimN = normalize(mat3(modelMatrix) * normal);`);
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', `#include <common>
+            uniform vec3 uSunW;
+            uniform vec3 uRimCol;
+            uniform float uRimK;
+            varying vec3 vRimN;
+            varying vec3 vRimP;`)
+          // 锚点只能用 opaque_fragment：MeshToonMaterial 的片元着色器里
+          // **没有** envmap_fragment（那是 MeshBasicMaterial 才有的），
+          // 拿它当锚点 .replace() 会静默什么都不替换，整段 GLSL 永不进编译。
+          .replace('#include <opaque_fragment>', `{
+              vec3 N = normalize(vRimN);
+              vec3 V = normalize(cameraPosition - vRimP);
+              // 边缘度：法线越垂直于视线越贴轮廓，三次方只留最外一圈
+              float edge = 1.0 - abs(dot(N, V));
+              float rim = pow(clamp(edge, 0.0, 1.0), 3.0);
+              // 逆光度：相机越对着太阳，这圈光越亮；顺光时基本没有。
+              // 不能用 pow 硬压——这条航线最逆光的机位也只有 0.7 的点积，
+              // 平方后只剩一半，画面里根本看不出。
+              float back = smoothstep(-0.10, 0.85, dot(-V, uSunW));
+              // 必须是**有界混色**，不能加色：大块平面侧对镜头时整片都满足
+              // N⊥V，加色会把它糊成白纸（t=48 实测）。mix 到暖光色、权重
+              // 封顶 0.45，无论多逆光都只是「染一层暖」，不会过曝。
+              float w = clamp(rim * back * back * ${s} * uRimK, 0.0, 0.45);
+              outgoingLight = mix(outgoingLight, uRimCol * 1.18, w);
+            }
+            #include <opaque_fragment>`);
+      };
+      return mat;
+    }
+    // 阳光再暖一档（0xfff0d2 → 0xffe4ab）：吉卜力最标志性的不是某一种绿，
+    // 而是**金色阳光打在暖白墙面上**。色温不够时，石墙会读成冷灰，
+    // 整张图就只剩「卡通」没有「夏日午后」。
+    const sun = new THREE.DirectionalLight(0xffe4ab, 3.35);
+    sun.position.copy(sunDir).multiplyScalar(900);
+    sun.castShadow = true;
+    // 阴影盖到 r≈1.3km：只罩城堡那 540m 时，森林和整片山坡是没有投影的，
+    // 树全糊成一片均匀的绿——真实感一半来自「地面上有影子」。
+    // 4096 摊到 2600m 宽是 0.63m/texel，十米宽的树冠还有十几像素，够用。
+    sun.shadow.mapSize.set(4096, 4096);
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 3600;
+    sun.shadow.camera.left = -1300;
+    sun.shadow.camera.right = 1300;
+    sun.shadow.camera.top = 1300;
+    sun.shadow.camera.bottom = -1300;
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.7;
+    scene.add(sun);
+    scene.add(sun.target);
+
+    // 半球光负责「阴影里不是黑的」。toon 材质的环境项不过色阶，直接加，
+    // 所以强度不能高，否则所有明暗台阶都被抬平。
+    // 地面反射色往蓝紫推（0x64758c → 0x6d7cab）：阳光越暖，阴影里的蓝紫
+    // 就越要显出来，冷暖对比才是吉卜力。两边一起暖，画面就成一张黄纸。
+    const hemi = new THREE.HemisphereLight(0xa8d4ff, 0x6d7cab, 0.88);
+    scene.add(hemi);
+    const fill = new THREE.DirectionalLight(0x9fd0ff, 0.75);
+    fill.position.set(0.62, 0.30, 0.72).multiplyScalar(600);
+    scene.add(fill);
+
+    // ── 材质库 ──────────────────────────────────────────────────
+    const M = {
+      stone: toon(0xe8dabb),
+      stoneDark: toon(0xcbb896),
+      trim: toon(0xf7eeda),
+      roof: toon(0xc04c3d),
+      roofDark: toon(0x9a3930),
+      grass: toon(0x8fbd6a),
+      rock: toon(0xa89577),
+      win: new THREE.MeshBasicMaterial({ color: 0x3b3147 }),
+      flag: new THREE.MeshBasicMaterial({ color: 0xd8563f, side: THREE.DoubleSide }),
+      bark: toon(0x8a6a4e),
+      leaf: toon(0x74b25f),
+      leafDark: toon(0x558c4a),
+      blade: toon(0xe9dcc2),
+      water: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: true }),
+      mist: toon(0xf2f8fb),
+      saddle: toon(0xbf5a44),
+    };
+
+    // ── 世界 ────────────────────────────────────────────────────
+    // 几何在 world.js 里合批生成：一座山丘上的城堡、山脚镇子、拼布农田、
+    // 森林、湖与河谷，最后只剩十几次 draw call。
+    const world = buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir });
+    const castle = world.group;
+    const windmills = world.windmills;
+    const flags = world.flags;
+
+    // 近山的高度上界（m，可低于 0 = 不在山体里）。世界的地形函数 heightAt
+    // 里**没有**这两层山——它们是独立的合并网格，所以「贴着地面飞」那套
+    // 限位管不到它们：半径推到 3km 的时候，鸟会直接从山腰穿过去。
+    // 每座峰按圆锥剖面取一个保守值，再把整片山的包络取最大。
+    // 城堡占位：脚下一带最高的建筑上表面（不在建筑上返回 -1e9）。
+    // 和 ridgeAt 是同一类东西——「脚下这一列有多高的实体」，只是那座是山、这座是房。
+    const castleTopAt = world.castleTopAt;
+    const ridgePeaks = world.ridgePeaks;
+    const RIDGE_BASE = -40;      // 圆锥底缘的高度（和 world.js 的摆放一致）
+    // 贴地飞行的余量（m）。民居、树、风车都不到这个高度，靠地形这一层一起兜住。
+    const GROUND_CLEAR = 15;
+    const ridgeAt = (x, z) => {
+      let top = 0;
+      for (let i = 0; i < ridgePeaks.length; i++) {
+        const p = ridgePeaks[i];
+        const dx = x - p.x, dz = z - p.z;
+        const d = Math.sqrt(dx * dx + dz * dz);
+        if (d >= p.R) continue;
+        const y = p.apex - (p.apex - RIDGE_BASE) * (d / p.R);
+        if (y > top) top = y;
+      }
+      return top;
+    };
+
+    // 预设是「整帧的参数」，不是逐材质的开关：URL 决定初值，之后由驱动插值。
+    // URL 传进来的组合不过 sanitize——表外组合（比如冬天雨天）是给美术试的。
+    const qp = new URLSearchParams(location.search);
+    const climate = new ClimateDriver({
+      season: qp.get('season') || 'summer',
+      weather: qp.get('weather') || 'clear',
+      light: qp.get('light') || 'afternoon',
+    }, { check: false });
+
+    // 雨雪粒子挂在场景上、跟着相机走盒子，独立于 world 的合批；
+    // seed 固定，粒子分布只由 t 决定，?shot 截图才可复现。
+    const fx = createWeatherFX({ scene, camera }, { seed: 991 });
+
+    // ── 起降架 ──────────────────────────────────────────────────
+    // 城堡庭院里有一扇 90° 的空草坪：world.js 的院中摆件全都避开了这一片
+    // （井 123°、菜圃 169~208°、草垛 232~250°、晾衣绳 304°、马厩 85°）。
+    // 起降架就摆在这里——鸟不是凭空消失在地面，它得有个落脚的去处。
+    //
+    // 「架」而不是「坪」：木台下面有横梁、四角有立柱、边上有一圈矮桩。
+    // 从三百米高空俯冲下来时先看到的是这圈深色阴影和旗子，
+    // 一块平铺在地上的贴图在那一时刻什么都读不出来。
+    const PERCH = (() => {
+      const px = 104, pz = -14;              // r = 105：在柏树圈（61）和城墙（150）之间
+      const py = world.heightAt(px, pz);
+      const g = new THREE.Group();
+      g.position.set(px, py, pz);
+      scene.add(g);
+
+      const wood = toon(0xc2925f), woodD = toon(0xa97a4c), woodW = toon(0x8b6240);
+      const paint = toon(0xf3e6ce);
+      const DECK = 10.4;                      // 半宽 21m：要有余量，但不能大到把鸟稀释掉
+
+      // 台面：一条一条板铺出来，交替两个木色。整块大板在这个尺度下是一张塑料桌。
+      for (let i = 0; i < 9; i++) {
+        const w = (DECK * 2) / 9;
+        const p = part(new THREE.BoxGeometry(DECK * 2, 0.62, w * 0.95), i % 2 ? wood : woodD, 1.012);
+        p.position.set(0, 1.04, -DECK + w * (i + 0.5));
+        g.add(p);
+      }
+      // 横梁：深色，压在台面下沿。没有它台面就是浮在草上的一张纸。
+      for (const s of [-1, 1]) {
+        const b = part(new THREE.BoxGeometry(DECK * 2, 0.86, 1.5), woodW, 1.01);
+        b.position.set(0, 0.42, s * (DECK - 1.8));
+        g.add(b);
+      }
+      // 落地圈：俯视时唯一能一眼读出「这里是降落点」的东西
+      const ring = new THREE.Mesh(new THREE.RingGeometry(4.7, 5.8, 56), paint);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 1.37;
+      g.add(ring);
+      // 四角立柱
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+        const c = part(new THREE.CylinderGeometry(0.44, 0.54, 7.2, 8), woodW);
+        c.position.set(sx * (DECK - 0.7), 3.9, sz * (DECK - 0.7));
+        g.add(c);
+      }
+      // 一圈矮桩：给台面一圈竖向节奏，远看是个「场地」而不是一块板
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const post = part(new THREE.CylinderGeometry(0.17, 0.21, 2.1, 6), woodW, 1.02);
+        post.position.set(Math.cos(a) * 7.9, 2.36, Math.sin(a) * 7.9);
+        g.add(post);
+      }
+      // 旗杆 + 三角旗：这一帧里唯一的「活物」，风一吹就知道这里是高处的空地。
+      //
+      // 位置是三个约束一起解出来的：台面上四个角全不行——
+      //   · 外角（镜头这一侧）：13m 杆正好戳在鸟和镜头之间，旗面横切画面上沿；
+      //   · 另两个角：离径向进场航线只有 10.9m，翼展 22m 会刮到；
+      //   · 内角：和镜头-鸟的连线只差 2.5°，杆正好立在鸟背后。
+      // 所以杆不立在台上，立到台侧 22m 的草坪上：离航线 22m（净空 11m），
+      // 离镜头轴线 32°，落在画框左缘——是个坐标点，不是个障碍物。
+      const POLE_OFF = new THREE.Vector2(4.9, 21.5);   // 相对台心的世界偏移
+      const poleY = world.heightAt(px + POLE_OFF.x, pz + POLE_OFF.y) - py;
+      const pole = part(new THREE.CylinderGeometry(0.16, 0.21, 13.0, 6), woodW);
+      pole.position.set(POLE_OFF.x, poleY + 6.5, POLE_OFF.y);
+      g.add(pole);
+      // 旗面挂在杆顶的枢轴上（枢轴在杆上，不在旗心）：绕旗心转会变成原地打转
+      const flagPivot = new THREE.Group();
+      flagPivot.position.set(POLE_OFF.x, poleY + 12.1, POLE_OFF.y);
+      const flag = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.5, 0.12), M.flag);
+      flag.position.x = 2.4;
+      flag.castShadow = true;
+      flagPivot.add(flag);
+      g.add(flagPivot);
+
+      return {
+        pos: new THREE.Vector3(px, py, pz),
+        top: py + 1.35,
+        // 鸟的原点在腹下 1.6m：正好是腿撑起来之后的脚底
+        stand: py + 1.35 + 1.62,
+        flag: flagPivot,
+        // 落地机位固定朝主堡。鸟在院子里会转圈，相机要是跟着它的朝向走，
+        // 画面就变成绕着鸟公转——落地之后该是「一架架好的摄影机」。
+        fwd: new THREE.Vector3(-px, 0, -pz).normalize(),
+      };
+    })();
+
+    // ── 云 ──────────────────────────────────────────────────────
+    // 吉卜力的云不是「雾」，是**有轮廓的固体**：几团球堆出塔状剪影，
+    // 顶部亮、底部青紫。用 flatShading 的低面球合并成单个几何，
+    // 每朵云一次 draw call。
+    // 三段：底部的冷紫灰（阴影面，不是灰）、中段的过渡、顶部的白。
+    // 只用两段时底部一压深就变成脏灰，压浅又没有体积——积云的立体感全在底部的冷色里。
+    // 底的冷紫要压够（0x9fabc9 还是偏灰），顶要带一点奶油暖（纯白会读成塑料）。
+    // 这一对颜色差就是积云「有体积」的全部——只靠高度分色时，云底和天空
+    // 只差一个小台阶，远看还是一片白。
+    const cloudBot = new THREE.Color(0x7f8cb8);
+    const cloudMid = new THREE.Color(0xb6c4dc);
+    const cloudTop = new THREE.Color(0xfffdf5);
+
+    // 云的形状走 **SDF**，不再是一堆球的并集。
+    // 球并集的轮廓永远是几段圆弧相切，无论怎么调明暗，远看都是「一串珠子」；
+    // 这是几何问题，不是颜色问题。改成距离场：每个瓣只在标量场里加一笔，
+    // 等值面把相邻的瓣**融成一条连续曲面**，轮廓才会出现积云那种
+    // 「团块连着团块」的起伏和凹口。
+    // MarchingCubes 输出的是归一化立方体（±0.5）里的曲面，取出来按目标尺寸缩放。
+    const MC_RES = 68;
+    const _mcMat = new THREE.MeshBasicMaterial(); // 只为满足构造签名，从不参与渲染
+    let _mc = null;
+    const getMC = () => {
+      if (!_mc) {
+        _mc = new MarchingCubes(MC_RES, _mcMat, false, false, 320000);
+        _mc.isolation = 80;
+      }
+      _mc.reset();
+      return _mc;
+    };
+
+    // 云的「受光面」用手算，不交给材质：
+    // 材质光照按顶点法线走，近景云就成了「一串打了光的球」。这里改成按
+    // **顶点相对云心的径向**与太阳方向做半兰伯特，得到的是整朵云一块大斜面的
+    // 明暗——手绘云就是这么分面的。再叠一个很轻的法线项，让每个鼓包自己有体积。
+    // 云有自己的 rotation.y，所以要把太阳方向先转回云的局部坐标。
+    const _cloudUp = new THREE.Vector3(0, 1, 0);
+    function makeCloudGeo(w, h, d, n, seedRng, sunWorld, rotY = 0) {
+      const sun = new THREE.Vector3().copy(sunWorld).applyAxisAngle(_cloudUp, -rotY).normalize();
+      const mc = getMC();
+      // 塔状分布：层高越高收得越拢、瓣越小，底部大瓣铺开。
+      // SDF 下不需要几十个球去「填满」，十来个瓣的场叠加就够了——
+      // 数量多了反而把小凹口抹平，云就成了一团馒头。
+      const lobes = Math.max(20, Math.round(n * 0.72));
+      // 等值面半径的公式是 r = sqrt(strength / (isolation + subtract))，
+      // 所以 strength 得反推成 rad²*(80+SUB)。写成 rad²*subtract 的话
+      // 实际半径只有设定的一半，小瓣全被吞进大瓣里，整朵云糊成一个馒头。
+      // SUB 越大、场的截断越贴近表面，瓣与瓣的鼓包越明显（越接近并集）。
+      const SUB = 120;
+      const ISO = 80;
+      for (let i = 0; i < lobes; i++) {
+        const a = seedRng.range(0, Math.PI * 2);
+        const hh = seedRng.range(0, 1);
+        const spread = 1 - hh * 0.50;
+        const rr = Math.sqrt(seedRng.range(0, 1)) * spread;
+        const dome = Math.max(0.45, 1 - rr * rr * 0.65);
+        // 瓣与瓣的间距要略小于半径之和：太近（间距 < 半径）就融成一个球，
+        // 那就回到「一只馒头」；太远又成串珠。间距 ≈ 1.5 倍半径时，
+        // 表面上的鼓包最清楚。
+        const rad = seedRng.range(0.052, 0.090) * (1.0 - hh * 0.22);
+        mc.addBall(
+          0.5 + Math.cos(a) * rr * 0.30,
+          0.5 + (-0.22 + hh * 0.44 * dome),
+          0.5 + Math.sin(a) * rr * 0.30,
+          rad * rad * (ISO + SUB), SUB,
+        );
+      }
+      // 扇贝边：主瓣按面积均匀撒，落在轮廓附近的很少，剪影就成了一条平滑弧，
+      // 云看起来像一块吹胀的橡皮。沿外圈补一圈「镶边瓣」，每个瓣在剪影上
+      // 顶出一个鼓包——手绘云的边就是一圈连着的圆弧，不是一条平滑曲线。
+      // 半径比主瓣大一档、高度错开，鼓包才不会连成一条平直的边。
+      const ringN = Math.max(9, Math.round(n * 0.20));
+      for (let i = 0; i < ringN; i++) {
+        const a = (i / ringN) * Math.PI * 2 + seedRng.range(-0.14, 0.14);
+        const hh = seedRng.range(0.10, 0.80);
+        const rr = seedRng.range(0.84, 0.96);
+        const rad = seedRng.range(0.074, 0.108) * (1.0 - hh * 0.26);
+        mc.addBall(
+          0.5 + Math.cos(a) * rr * 0.30,
+          0.5 + (-0.22 + hh * 0.44 * Math.max(0.45, 1 - rr * rr * 0.65)),
+          0.5 + Math.sin(a) * rr * 0.30,
+          rad * rad * (ISO + SUB), SUB,
+        );
+      }
+      mc.update();
+
+      // 取场生成的那一层曲面，复制成自己的几何（MarchingCubes 实例要复用）。
+      // MarchingCubes 给的是非索引三角形：每个三角形三个独立顶点。
+      // 直接 computeVertexNormals 会算成**逐面法线**，云面上就是一格一格的横条纹；
+      // 顶点色同理，插值不出连续渐变。所以先焊一遍顶点，再算法线。
+      const src = mc.geometry;
+      const cnt = mc.count;
+      const raw = new THREE.BufferGeometry();
+      raw.setAttribute('position', new THREE.BufferAttribute(
+        new Float32Array(src.attributes.position.array.slice(0, cnt * 3)), 3));
+      const geo = mergeVertices(raw, 1e-4);
+      raw.dispose();
+      geo.computeVertexNormals();
+
+      // 按目标尺寸归一到 w/h/d。两处和规格不同：
+      // ① w/d 乘 1.5：球时代的瓣是「绕环铺开 + 自身半径外扩」，
+      //    实际宽度一直是规格的 1.3~2 倍，直接按 w 归一云会缩水一半；
+      // ② 高度不用 h：h 是薄云的规格，一压就成了浮在空中的煎饼。
+      //    积云高宽比约 0.6，取 W*0.62 与 1.55h 中较大者。
+      const W = w * 1.75, D = d * 1.75;
+      const tall = Math.max(W * 0.36, h * 1.25);
+      geo.computeBoundingBox();
+      const b0 = geo.boundingBox;
+      geo.scale(
+        W / Math.max(1e-3, b0.max.x - b0.min.x),
+        tall / Math.max(1e-3, b0.max.y - b0.min.y),
+        D / Math.max(1e-3, b0.max.z - b0.min.z),
+      );
+      geo.computeBoundingBox();
+      const b1 = geo.boundingBox;
+
+      // 削平底部。积云的底是一条相对平直的线，SDF 出来的是圆底，
+      // 远看像一块浮在空中的棉花糖。把最下面 15% 的高度压扁。
+      const flatY = b1.min.y + (b1.max.y - b1.min.y) * 0.18;
+      {
+        const pa = geo.attributes.position;
+        for (let i = 0; i < pa.count; i++) {
+          const y = pa.getY(i);
+          if (y < flatY) pa.setY(i, flatY + (y - flatY) * 0.30);
+        }
+        pa.needsUpdate = true;
+      }
+      // 底对齐 baseY（沿用球的定位语义：云底挂在 s.y - 0.22h）
+      const baseY = -h * 0.22;
+      geo.computeBoundingBox();
+      geo.translate(0, baseY - geo.boundingBox.min.y, 0);
+      geo.computeVertexNormals();
+
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox;
+      const span = Math.max(0.001, bb.max.y - bb.min.y);
+      const p = geo.attributes.position;
+      const nor = geo.attributes.normal;
+      const cxc = (bb.min.x + bb.max.x) * 0.5;
+      const cyc = (bb.min.y + bb.max.y) * 0.5;
+      const czc = (bb.min.z + bb.max.z) * 0.5;
+      const colors = new Float32Array(p.count * 3);
+      const c = new THREE.Color();
+      for (let i = 0; i < p.count; i++) {
+        // 三样一起定「这一笔该多深」：
+        // ① 在云里的高度 —— 积云越往下越冷；② 法线的朝上度 —— 鼓包的顶面亮、
+        // 侧面暗；③ 径向受光 —— 整朵云一块大斜面。合成一个 0(白)→1(冷紫) 的
+        // shade，比单用高度更接近手绘的三段读法。
+        const t = (p.getY(i) - bb.min.y) / span;
+        const up = THREE.MathUtils.clamp(nor.getY(i) * 0.5 + 0.5, 0, 1);
+        const dx = p.getX(i) - cxc, dy = p.getY(i) - cyc, dz = p.getZ(i) - czc;
+        const inv = 1 / (Math.hypot(dx, dy, dz) || 1);
+        const nd = (dx * sun.x + dy * sun.y + dz * sun.z) * inv;
+        const lit = THREE.MathUtils.clamp(0.5 + 0.55 * nd, 0, 1);
+        const shade = THREE.MathUtils.clamp(
+          0.50 * (1 - t) + 0.30 * (1 - up) + 0.20 * (1 - lit), 0, 1);
+        // 再拉一次曲线：线性 shade 会把整朵云的中段全塞进 mid 灰，
+        // 远看是一团淡紫。压到 0.28 以下才是纯白，冷色只留给底部与背光。
+        const s2 = THREE.MathUtils.smoothstep(shade, 0.08, 0.78);
+        if (s2 < 0.55) c.copy(cloudTop).lerp(cloudMid, s2 / 0.55);
+        else c.copy(cloudMid).lerp(cloudBot, (s2 - 0.55) / 0.45);
+        c.multiplyScalar(0.99 - s2 * 0.08);
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      return geo;
+    }
+
+    // 云**不受光**：用 MeshBasicMaterial 只吃顶点色。
+    // 这是从三版里试出来的——toon 材质会按顶点法线给明暗，而云的明暗是
+    // 一笔一笔手绘的（底冷、顶暖、受光侧亮），交给光照反而会把整体推进
+    // toon 色阶的几个台阶里。关掉光照后，明暗只剩顶点色
+    // 里的「顶白 / 底冷紫」，轮廓的扇贝边保留，才是手绘云的读法。
+    const cloudMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      fog: true,
+    });
+    // 云只吃顶点色，所以脸的明暗是烤死的——但**剪影边缘**必须随视角变：
+    // 法线越垂直于视线的顶点越靠近轮廓，在那里补一圈暖边光，
+    // 云就从「一张有渐变的白纸」变成「一块有厚度的受光的形体」。
+    // 再接一项逆光透光：视线正对太阳时整朵云微微发亮，像被穿透的薄纱。
+    // 两项都是贴在 outgoingLight 上的线性 HDR 量，会照常过 tonemap 和 bloom，
+    // 所以亮边会被镜头晕开——这正是日式背景美术里云边那圈「毛光」。
+    const cloudRim = {
+      uSunW: { value: sunDir },
+      uRimColor: { value: new THREE.Vector3(1.0, 0.93, 0.79) },
+    };
+    // 云的「天气色」：暖光时刻整体染暖，阴雨天去饱和压亮。
+    // 单独一组 uniform，是因为 rim 只在边缘起效，改不动云本身的固有色。
+    const cloudGrade = {
+      uCloudTint: { value: new THREE.Vector3(1, 1, 1) },
+      uCloudGrey: { value: 0 },
+    };
+    // 挂一份引用，方便运行时 A/B（onBeforeCompile 的 uniforms 不在 material 上）
+    cloudMat.userData.rim = cloudRim;
+    cloudMat.userData.grade = cloudGrade;
+    cloudMat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, cloudRim, cloudGrade);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>
+          varying vec3 vWN;
+          varying vec3 vWP;`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;
+          // 云网格只带旋转、不带缩放，所以 modelMatrix 的 3x3 可以直接转法线
+          vWN = normalize(mat3(modelMatrix) * normal);`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+          uniform vec3 uSunW;
+          uniform vec3 uRimColor;
+          uniform vec3 uCloudTint;
+          uniform float uCloudGrey;
+          varying vec3 vWN;
+          varying vec3 vWP;`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          diffuseColor.rgb *= uCloudTint;
+          float cl = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(cl) * vec3(0.82, 0.84, 0.90), uCloudGrey);`)
+        .replace('#include <envmap_fragment>', `#include <envmap_fragment>
+          {
+            vec3 N = normalize(vWN);
+            vec3 V = normalize(cameraPosition - vWP);
+            // 边缘度：|N·V| 越小越贴轮廓；平方两次让亮边只留在最外一圈
+            float edge = 1.0 - abs(dot(N, V));
+            float rim = pow(clamp(edge, 0.0, 1.0), 4.0);
+            // 受光侧：朝太阳的鼓包才起边光，背光侧不该有白边
+            float lit = clamp(dot(N, uSunW) * 0.5 + 0.5, 0.0, 1.0);
+            lit *= lit;
+            float back = pow(clamp(dot(-V, uSunW), 0.0, 1.0), 3.0);
+            outgoingLight += uRimColor * rim * (0.14 + 0.62 * lit);
+            outgoingLight += uRimColor * back * (0.06 + 0.10 * rim);
+          }`);
+    };
+
+    // 光柱的网格要能跟着太阳重摆。数组必须先于 applyClimate 存在：
+    // 首帧那次 applyClimate 在光柱构建之前就跑（此刻数组还是空的）。
+    const shaftMeshes = [];
+    const _SUN_UP = new THREE.Vector3(0, 1, 0);
+    const _shaftQ = new THREE.Quaternion();
+    // 太阳落点的固定抬升量。预分配是因为这颗向量现在每帧都要用（见 update 末尾）。
+    const _SUN_OFFSET = new THREE.Vector3(0, 150, 0);
+
+    // 一帧的气候参数全部落到具体 uniform / 灯光上。每帧都写，代价是一串
+    // 赋值——内部不要 new 任何对象，否则每帧都给 GC 添活。
+    // 太阳位置不在这里写：update() 末尾那处是位置的单一真源，这里再写一次
+    // 会让默认光照下的太阳跳位（900 vs 1400 的半径差）。
+    function applyClimate(p) {
+      // 共享同一个 Vector3：天空、光柱、逆光边、云边光、世界云影全都读它，
+      // 谁也不用 clone——换光照方向才不可能不同步。
+      sunDir.fromArray(p.sunDir).normalize();
+      // 光柱的朝向是几何量，不在 uniform 里：太阳方向一变就得重摆，
+      // 否则 HUD 切黄金时刻后太阳转了、光柱还指着午后。
+      if (shaftMeshes.length) {
+        _shaftQ.setFromUnitVectors(_SUN_UP, sunDir);
+        for (const m of shaftMeshes) m.quaternion.copy(_shaftQ);
+      }
+      skyMat.uniforms.uSunColor.value.fromArray(p.sunHalo);
+      skyMat.uniforms.uZenith.value.fromArray(p.zenith);
+      skyMat.uniforms.uHorizon.value.fromArray(p.horizon);
+      skyMat.uniforms.uBelow.value.fromArray(p.below);
+      skyMat.uniforms.uSunK.value = p.sunK;
+      skyMat.uniforms.uOvercast.value = p.overcast;
+
+      sun.color.fromArray(p.sunColor);
+      sun.intensity = p.sunIntensity;
+      hemi.color.fromArray(p.hemiSky);
+      hemi.groundColor.fromArray(p.hemiGround);
+      hemi.intensity = p.hemiIntensity;
+      fill.color.fromArray(p.fillColor);
+      fill.intensity = p.fillIntensity;
+
+      scene.fog.color.fromArray(p.fogColor);
+      scene.fog.near = p.fogNear;
+      scene.fog.far = p.fogFar;
+
+      cloudGrade.uCloudTint.value.fromArray(p.cloudTint);
+      cloudGrade.uCloudGrey.value = p.cloudGrey;
+
+      world.uniforms.uLeafMix.value = p.leafMix;
+      world.uniforms.uLeafColor.value.fromArray(p.leafColor);
+      world.uniforms.uDullMix.value = p.dullMix;
+      world.uniforms.uGroundMix.value = p.groundMix;
+      world.uniforms.uGroundColor.value.fromArray(p.groundColor);
+      world.uniforms.uSnow.value = p.groundSnow;
+      world.uniforms.uSnowUp.value = p.snowUp;
+      world.uniforms.uSnowLine.value = p.snowLine;
+      world.uniforms.uWet.value = p.wet;
+      world.uniforms.uIce.value = p.ice;
+      world.uniforms.uSkyLow.value.fromArray(p.waterSkyLow);
+      world.uniforms.uSkyHigh.value.fromArray(p.waterSkyHigh);
+    }
+    applyClimate(climate.params);   // 首帧不能等 update：截图路径只跑几帧
+
+    // 闭合航线：从远山那边正对城堡飞来 → 从塔尖上方掠过 → 飞向湖边 →
+    // 绕湖一周 → 穿过田野回到起点。
+    //
+    // 为什么不是「绕城堡转圈」：转圈时鸟的切线永远垂直于半径，相机挂在正后方
+    // 是看不到城堡的；相机改挂到径向上（正对城堡），就变成站在鸟的侧前方，
+    // 翼展被压缩成一条线——两个都不成立。
+    // 只有让鸟**朝城堡飞（或背离城堡飞）**，才能同时得到：相机在鸟正后方、
+    // 翼展横跨画面、城堡正好落在鸟的背后。
+    //
+    // 高度全部在 330 上下：城堡塔尖约 270，这个高度既不会撞塔，
+    // 又让城堡正好落在画面的下三分之一，背后是天空、脚下是城与田。
+    const path = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(1120, 362, -980),
+        new THREE.Vector3(760, 350, -600),
+        new THREE.Vector3(400, 338, -280), // 封面帧在它前面约 300m 的进场段上
+        new THREE.Vector3(70, 332, -30),   // 掠过主堡塔尖：水平离城心 76m，高差 60m
+        new THREE.Vector3(-330, 338, 270),
+        new THREE.Vector3(-760, 352, 640),
+        new THREE.Vector3(-1180, 372, 830), // 湖面上空
+        new THREE.Vector3(-1720, 386, 1320),
+        new THREE.Vector3(-1080, 376, 1760),
+        new THREE.Vector3(-260, 368, 1900),
+        new THREE.Vector3(480, 358, 1520),
+        new THREE.Vector3(940, 356, 840),
+        new THREE.Vector3(1260, 358, 120),
+      ], true, 'catmullrom', 0.5,
+    );
+
+
+    {
+      const crng = rng.fork(2201);
+      // 四层：航线同高的近景大团、中景散云、山谷薄云、高空积云顶。
+      // 航线在 330~386，所以低云压到 130~210 填山谷，高云抬到 520 以上，
+      // 中间那一层才和鸟同高、能被穿过去。
+      // w/d 是**半径**。一整团云的直径 ≈ 2×w，所以要除以二才符合直觉：
+      // 半径 110 的云是 220m 宽，正好是一个有分量的近景云。
+      const specs = [];
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2 + crng.range(-0.35, 0.35);
+        const rad = crng.range(950, 1600);
+        specs.push({ x: Math.cos(a) * rad, y: crng.range(300, 400), z: Math.sin(a) * rad, w: crng.range(85, 135), h: crng.range(55, 95), d: crng.range(70, 115), n: 48 });
+      }
+      for (let i = 0; i < 12; i++) {
+        const a = crng.range(0, Math.PI * 2);
+        const rad = crng.range(1500, 2700);
+        specs.push({ x: Math.cos(a) * rad, y: crng.range(200, 560), z: Math.sin(a) * rad, w: crng.range(130, 260), h: crng.range(80, 155), d: crng.range(100, 190), n: 56 });
+      }
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + crng.range(-0.5, 0.5);
+        const rad = crng.range(700, 1900);
+        specs.push({ x: Math.cos(a) * rad, y: crng.range(95, 165), z: Math.sin(a) * rad, w: crng.range(120, 210), h: crng.range(46, 80), d: crng.range(105, 185), n: 52 });
+      }
+      // 高空积云顶：压在 680 以上，不挡视线，只负责把空镜头填掉。
+      // 2026-11-15 整体上抬 120m：爬升上限放到 230 之后，鸟最高飞到 y≈616、
+      // 机位 630，原来 580 那层云会正好糊在镜头前（整屏白）。
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2 + crng.range(-0.6, 0.6);
+        const rad = crng.range(1000, 2300);
+        specs.push({ x: Math.cos(a) * rad, y: crng.range(700, 940), z: Math.sin(a) * rad, w: crng.range(140, 280), h: crng.range(85, 165), d: crng.range(120, 230), n: 58 });
+      }
+      // 云不能挡在航线上。一团近景云就足够把整帧劈成两半，
+      // 而且它离相机只有百来米，看上去像一堵白墙。
+      //
+      // 判据要分两个方向：水平距离不够，但整团云在航线上下 70m 开外，
+      // 那就是「从云底下穿过去」，是最好看的镜头之一，不能误杀。
+      // 只按 3D 距离过滤会把这类全删掉，天空就空了。
+      const _cp = new THREE.Vector3();
+      const pathGap = (x, y, z) => {
+        let best = Infinity, dy = 0;
+        for (let i = 0; i < 160; i++) {
+          path.getPointAt(i / 160, _cp);
+          const d = Math.hypot(_cp.x - x, _cp.z - z);
+          if (d < best) { best = d; dy = y - _cp.y; }
+        }
+        return { horiz: best, dy };
+      };
+      for (const s of specs) {
+        const g = pathGap(s.x, s.y, s.z);
+        // 侧向留得比顶底更宽：从鸟身后往前看时，贴边的云会把鸟剪影压成白上加白；
+        // 而头顶/脚下的云恰恰是「穿云」镜头的主角，只留一倍云高。
+        const tooCloseIn3D = g.horiz < 1.05 * Math.max(s.w, s.d) + 215 && Math.abs(g.dy) < 1.05 * s.h + 95;
+        if (tooCloseIn3D) continue;
+        // 先定朝向再建几何：几何里的受光面要按「已经转到这个朝向」的太阳算
+        const rotY = crng.range(0, Math.PI * 2);
+        const m = new THREE.Mesh(makeCloudGeo(s.w, s.h, s.d, s.n, crng, sunDir, rotY), cloudMat);
+        m.position.set(s.x, s.y, s.z);
+        m.rotation.y = rotY;
+        m.castShadow = false;
+        m.receiveShadow = false;
+        scene.add(m);
+      }
+    }
+
+    // ── 体积光（云隙光）────────────────────────────────────────
+    // 吉卜力天空里的光是**画出来的实体**：几道从云缝斜插下来的亮带，
+    // 上端融进天、下端落进地，被山脊和云挡住就断开。
+    // 省钱又能立住的画法：每道用一根开口圆柱，而不是一张平面贴片——
+    // 平面一转机位就露馅成一张纸，圆柱从任何角度看都有厚度。
+    // 片元按 |N·V| 收边，柱心亮、柱缘归零，读起来才是一束光而不是一根管子。
+    //
+    // 方向必须严格平行于太阳：光柱不平行，一眼假。所以全部沿 sunDir 摆放，
+    // 只把落点撒在城堡外圈 1100~2800m。必须远：光柱是**远景**现象，
+    // 摆在航线附近时会变成一根几十米宽的亮管子从镜头前扫过（第一版实测
+    // 有一道直接糊掉半屏）。下端也要离地，让它在山前就淡完——
+    // 吉卜力画的光柱很少真的落到地面上。
+    const shafts = [];
+    {
+      const srng = rng.fork(7701);
+      const LEN = 2600;
+      const q = new THREE.Quaternion().setFromUnitVectors(_SUN_UP, sunDir);
+      const center = new THREE.Vector3();
+      // 按「云缝」成簇：一束光里并排三四道才算云隙光；
+      // 均匀撒一圈的话，画面上就只有孤零零一根白划痕（t=4 实测就是这样）。
+      // 半径必须让**柱心**落在 camera.far=4200 以内：柱体沿太阳方向铺开，
+      // 若按柱底摆放，远端会被远裁剪面硬切，柱子在画面里凭空消失
+      // （这一版就踩过：半径 2000~4200 + 底端锚定，一半柱子直接没了）。
+      const plan = [];
+      for (let c = 0; c < 5; c++) {
+        const ca = (c / 5) * Math.PI * 2 + srng.range(-0.34, 0.34);
+        const cr = srng.range(1500, 2600);
+        const cnt = 3 + Math.floor(srng.range(0, 3));
+        for (let j = 0; j < cnt; j++) {
+          plan.push({
+            a: ca + srng.range(-0.17, 0.17),
+            r: cr * srng.range(0.90, 1.10),
+            w: srng.range(40, 105),
+            y: srng.range(520, 1100),
+            s: srng.range(1.6, 2.2),
+            seed: srng.range(0, 90),
+          });
+        }
+      }
+      for (const sp of plan) {
+        const { a, r, w } = sp;
+        // 每道各自一个材质只为各自的 uStrength；着色器源码同一份，
+        // 程序缓存里仍然只编译一次
+        const mat = new THREE.ShaderMaterial({
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.FrontSide,
+          fog: false,
+          uniforms: {
+            uColor: { value: new THREE.Color(1.0, 0.93, 0.78) },
+            uStrength: { value: sp.s },
+            uAlign: { value: 1 },
+            // 共享天空的太阳方向而非 clone：三方（天空/世界/光柱）同向
+            uSunDir: { value: sunDir },
+            uTime: { value: 0 },
+            uSeed: { value: sp.seed },
+          },
+          vertexShader: /* glsl */ `
+            varying vec2 vUvS;
+            varying vec3 vNrm;
+            varying vec3 vView;
+            varying vec3 vWPos;
+            void main() {
+              vUvS = uv;
+              vec4 wp = modelMatrix * vec4(position, 1.0);
+              vWPos = wp.xyz;
+              vNrm = normalize(mat3(modelMatrix) * normal);
+              vView = cameraPosition - wp.xyz;
+              gl_Position = projectionMatrix * viewMatrix * wp;
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            precision highp float;
+            uniform vec3 uColor;
+            uniform float uStrength;
+            uniform float uAlign;
+            uniform float uTime;
+            uniform float uSeed;
+            uniform vec3 uSunDir;
+            varying vec2 vUvS;
+            varying vec3 vNrm;
+            varying vec3 vView;
+            varying vec3 vWPos;
+            float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+            float vn2(vec2 p){
+              vec2 i = floor(p), f = fract(p);
+              f = f * f * (3.0 - 2.0 * f);
+              return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x),
+                         mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+            }
+            void main() {
+              vec3 V = normalize(vView);
+              // 柱心对着相机（N·V→1）最亮，柱缘掠射时归零
+              // 剖面：线积分意义下柱体的亮度应正比于 |n·V|（穿过柱体的弦长），
+              // 但那是一条宽钟形，二十几根叠起来整片天发白、没有「一道一道」。
+              // 高次幂把能量压回中轴，才读得出光柱。代价是孤立一根像白绳，
+              // 所以必须成簇出场（见下方 plan 的注释）。
+              float cc = abs(dot(normalize(vNrm), V));
+              float core = pow(cc, 2.4);
+              // 上下两端都要软：光的来源在云里，不该有一条硬顶边；
+              // 落地前也要收干净，否则地上会插一排亮棒子
+              float along = smoothstep(0.02, 0.10, vUvS.y)
+                          * (1.0 - smoothstep(0.80, 0.99, vUvS.y));
+              // 沿轴的两层低频噪声：光柱里本来就有厚薄。
+              // 一条从头到尾等宽等亮的白带只会读成火箭尾迹——这一层是「体积」的来源。
+              float n = vn2(vec2(vUvS.y * 2.2 - uTime * 0.05, uSeed)) * 0.62
+                      + vn2(vec2(vUvS.y * 6.0 + uTime * 0.09, uSeed + 7.3)) * 0.38;
+              float thick = 0.45 + 1.05 * smoothstep(0.25, 0.78, n);
+              // 机位穿过去时淡掉：贴着光柱飞还满屏亮，就成了雾
+              float d = length(cameraPosition - vWPos);
+              float near = smoothstep(900.0, 1700.0, d);
+              // 远淡出必须收在 camera.far=4200 之前：否则柱体被远裁剪面
+              // 硬切出一条平边，前面调多少次强度都白搭（实测两根柱子凭空消失）。
+              float far = 1.0 - smoothstep(3300.0, 4000.0, d);
+              // 顺着光柱轴线看过去时收掉七成：那是「正对着灯看」的角度，
+              // 加色混合会把几道柱子叠成一团过曝白斑（t=40 处实测整只鸟被吃掉）。
+              // 现实里这时会眩光，画面里要的是还能看见东西。
+              // 顺着光柱轴线看过去时几乎收干净（0.97）：这些柱子是**远景**现象，
+              // 正对着太阳时看到的是「眩光」，不是二十几束光柱一起叠成白墙。
+              // 0.90 在抬头看太阳时仍能加出 4 以上，整屏过曝——「太阳太大」的大半是它。
+              float headOn = 1.0 - 0.97 * smoothstep(0.15, 0.80, abs(dot(V, uSunDir)));
+              float a = core * along * thick * near * far * headOn * uStrength * uAlign;
+              gl_FragColor = vec4(uColor * a, a);
+            }
+          `,
+        });
+        const geo = new THREE.CylinderGeometry(w * 0.66, w, LEN, 9, 1, true);
+        const m = new THREE.Mesh(geo, mat);
+        center.set(Math.cos(a) * r, sp.y, Math.sin(a) * r);
+        m.position.copy(center);
+        m.quaternion.copy(q);
+        // 光柱又长又大，包围球会把相机包在里面，视锥判定会一帧有一帧无
+        m.frustumCulled = false;
+        m.renderOrder = 4;
+        scene.add(m);
+        shafts.push(mat);
+        shaftMeshes.push(m);
+      }
+    }
+
+    // ── 鸟群 ────────────────────────────────────────────────────
+    // 吉卜力的天空里几乎从不缺这一层。远看只是一串会扇动的点，
+    // 但正是这串点把「天空有厚度」讲清楚了。
+    // 扇翅直接掰顶点（每只 36 个顶点，16 只，开销可忽略），
+    // 用 MeshBasic 是因为它们离得远，只要剪影，不需要参与光照。
+    const flock = new THREE.Group();
+    // 绕在城堡上空：首帧从东南方看过去，正好是塔尖右侧的一串剪影。
+    // 高度必须离航线 100m 以上——鸟群是纯色剪影，一旦被机位穿过，
+    // 屏幕上就是一块十几米宽的蓝板子糊在草地上。
+    flock.position.set(-96, 470, 118);
+    flock.rotation.y = 1.2;
+    flock.scale.setScalar(1.7);
+    scene.add(flock);
+    const flockBirds = [];
+    {
+      const frng = rng.fork(5501);
+      const sil = new THREE.Shape();
+      sil.moveTo(0, 1.00);
+      sil.lineTo(2.50, -0.50);
+      sil.lineTo(1.95, -1.00);
+      sil.lineTo(0, -0.20);
+      sil.lineTo(-1.95, -1.00);
+      sil.lineTo(-2.50, -0.50);
+      sil.closePath();
+      const base = new THREE.ExtrudeGeometry(sil, { depth: 0.14, bevelEnabled: false });
+      base.rotateX(-Math.PI / 2);
+      const silMat = new THREE.MeshBasicMaterial({ color: 0x4e5a72, side: THREE.DoubleSide });
+      for (let i = 0; i < 16; i++) {
+        const geo = base.clone();
+        const pos = geo.attributes.position;
+        const oy = new Float32Array(pos.count);
+        const ax = new Float32Array(pos.count);
+        for (let v = 0; v < pos.count; v++) {
+          oy[v] = pos.getY(v);
+          ax[v] = Math.abs(pos.getX(v));
+        }
+        const m = new THREE.Mesh(geo, silMat);
+        const row = Math.ceil(i / 2);
+        const side = i % 2 ? 1 : -1;
+        m.position.set(
+          i === 0 ? 0 : side * row * 7.6 + frng.range(-1.4, 1.4),
+          frng.range(-3.5, 3.5),
+          i === 0 ? 0 : row * 5.8 + frng.range(-1.4, 1.4),
+        );
+        m.rotation.y = frng.range(-0.18, 0.18);
+        m.scale.setScalar(frng.range(0.85, 1.2));
+        flock.add(m);
+        flockBirds.push({ geo, oy, ax, pos, phase: frng.range(0, 6.28) });
+      }
+    }
+
+    // ── 大鸟 ────────────────────────────────────────────────────
+    // 卡通鸟的辨识度几乎全在剪影：长颈、宽翼弦、锯齿后缘羽尖、扇形尾；
+    // 身体必须是「前胸鼓、尾端收」的水滴形，正球体 + 一个头会读成飞碟。
+    const bird = new THREE.Group();
+    bird.userData.backRim = backRim;   // 运行时 A/B 用
+    scene.add(bird);
+    let headPivot; // 鸟头枢轴：主镜头从正后方看，头必须侧过去才露喙
+    const birdLegs = []; // 落地时要把腿从「收起」扳到「撑地」
+
+    const MB = {
+      body: toon(0xf0ddba),
+      wing: toon(0xe0c48e),
+      tip: toon(0x4b8d82),
+      bodyCol: new THREE.Color(0xf7e8ca),
+      backCol: new THREE.Color(0x4e8f7c),
+      beak: toon(0xe8a13f),
+      leg: toon(0xd89a52),
+      eye: new THREE.MeshBasicMaterial({ color: 0x2a2233 }),
+      white: new THREE.MeshBasicMaterial({ color: 0xfdfbf5 }),
+      crest: toon(0xd8564a),
+    };
+
+    {
+      // 身体：球体逐顶点整形——前胸外扩、尾端收窄，再叠一层背高腹低的顶点色。
+      // 白鸟压在白天空上会糊成一团，必须给它第二个色面。
+      const bodyGeo = new THREE.SphereGeometry(1, 30, 22);
+      const bp = bodyGeo.attributes.position;
+      const bc = new Float32Array(bp.count * 3);
+      const tmpC = new THREE.Color();
+      for (let i = 0; i < bp.count; i++) {
+        const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i);
+        const front = Math.max(0, -z); // 1 = 胸
+        const back = Math.max(0, z); // 1 = 尾
+        const w = 0.92 + front * 0.24 - back * 0.46;
+        const h = 0.84 + front * 0.10 - back * 0.40;
+        bp.setXYZ(i, x * 1.48 * w, y * 1.30 * h, z * 2.55);
+        const t = THREE.MathUtils.smoothstep(y, 0.02, 0.62);
+        tmpC.copy(MB.bodyCol).lerp(MB.backCol, t);
+        bc[i * 3] = tmpC.r;
+        bc[i * 3 + 1] = tmpC.g;
+        bc[i * 3 + 2] = tmpC.b;
+      }
+      bp.needsUpdate = true;
+      bodyGeo.computeVertexNormals();
+      bodyGeo.setAttribute('color', new THREE.BufferAttribute(bc, 3));
+      const bodyMat = new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: RAMP });
+      bird.add(part(bodyGeo, bodyMat, 1.045));
+
+      // 脖子：沿曲线扫出的管。直筒脖子会让整只鸟读成企鹅
+      const neckCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.60, -2.30),
+        new THREE.Vector3(0, 2.05, -3.22),
+        new THREE.Vector3(0, 3.40, -3.88),
+      ]);
+      const neckGeo = new THREE.TubeGeometry(neckCurve, 20, 0.50, 10, false);
+      {
+        // 等粗的管读成一根杆，脑袋像插在杆子上。根部 1.3 倍、贴近头处 0.6 倍。
+        const np = neckGeo.attributes.position;
+        const samples = [];
+        for (let i = 0; i <= 32; i++) samples.push(neckCurve.getPoint(i / 32));
+        const v = new THREE.Vector3();
+        for (let i = 0; i < np.count; i++) {
+          v.fromBufferAttribute(np, i);
+          let bi = 0, bd = Infinity;
+          for (let k = 0; k < samples.length; k++) {
+            const d = v.distanceToSquared(samples[k]);
+            if (d < bd) { bd = d; bi = k; }
+          }
+          const t = bi / 32;
+          v.sub(samples[bi]).multiplyScalar(THREE.MathUtils.lerp(1.25, 0.88, t)).add(samples[bi]);
+          np.setXYZ(i, v.x, v.y, v.z);
+        }
+        np.needsUpdate = true;
+        neckGeo.computeVertexNormals();
+      }
+      bird.add(part(neckGeo, MB.body, 1.07));
+
+      // 头整体挂在一个枢轴上，好做「转头」。
+      // 主镜头在鸟的正后方，喙和眼全都朝前 = 完全看不见，头就只剩一个白球。
+      // 让头偏航 40°~60° 侧过去，喙在剪影上支棱出来——这一下才读得成「鸟」。
+      headPivot = new THREE.Group();
+      headPivot.position.set(0, 3.70, -3.95);
+      bird.add(headPivot);
+
+      const head = part(new THREE.SphereGeometry(0.92, 24, 18), MB.body, 1.045);
+      headPivot.add(head);
+
+      // 喙：上下两瓣，中间留一道缝。锥尖朝 -z（前），锥体默认朝 +y，转 -90°
+      const beak = part(new THREE.ConeGeometry(0.40, 1.85, 8), MB.beak, 1.06);
+      beak.position.set(0, 0.10, -1.24);
+      beak.rotation.x = -Math.PI / 2;
+      headPivot.add(beak);
+      const jaw = part(new THREE.ConeGeometry(0.26, 1.12, 8), MB.beak, 1.06);
+      jaw.position.set(0, -0.15, -0.92);
+      jaw.rotation.x = -Math.PI / 2;
+      jaw.scale.y = 0.66;
+      headPivot.add(jaw);
+
+      // 眼：大眼珠 + 高光点，卡通脸的全部表情都在这。
+      // 位置要偏正面（离 -z 轴 ~35°）：绕到 180° 正着看时，眼睛还落在
+      // 头球的可视面里；原先放在 ±0.58 横向，等于贴着头球轮廓线，正面看不见。
+      for (const s of [-1, 1]) {
+        const e = new THREE.Mesh(new THREE.SphereGeometry(0.245, 14, 12), MB.eye);
+        e.position.set(0.40 * s, 0.20, -0.70);
+        e.scale.set(1, 1.12, 0.72);
+        headPivot.add(e);
+        const g = new THREE.Mesh(new THREE.SphereGeometry(0.082, 8, 8), MB.white);
+        g.position.set(0.455 * s, 0.30, -0.82);
+        headPivot.add(g);
+      }
+
+      // 冠羽：三根向后上方甩的红翎
+      for (let i = 0; i < 3; i++) {
+        const c = part(new THREE.ConeGeometry(0.15, 1.6 - i * 0.28, 6), MB.crest, 1.08);
+        c.position.set((i - 1) * 0.10, 0.56 - i * 0.08, 0.36 + i * 0.34);
+        c.rotation.x = 1.34 + i * 0.14;
+        c.rotation.z = (i - 1) * 0.30;
+        headPivot.add(c);
+      }
+
+      // 尾：一块扇形尾羽板（不是一束锥体）。
+      // 相机挂在鸟正后方，锥体尾羽是正对镜头看过去的一摞尖端——像一束乱刺；
+      // 换成有面积的扁扇，再抬 10°，才有「尾巴」这个形。
+      {
+        const ts = new THREE.Shape();
+        ts.moveTo(-0.55, 0.00);
+        ts.lineTo(-1.62, 1.85);
+        ts.lineTo(-1.16, 2.14);
+        ts.lineTo(-0.80, 1.80);
+        ts.lineTo(-0.38, 2.30);
+        ts.lineTo(0.04, 1.92);
+        ts.lineTo(0.46, 2.34);
+        ts.lineTo(0.86, 1.88);
+        ts.lineTo(1.24, 2.20);
+        ts.lineTo(1.62, 1.85);
+        ts.lineTo(0.55, 0.00);
+        ts.closePath();
+        const tailGeo = new THREE.ExtrudeGeometry(ts, { depth: 0.22, bevelEnabled: false });
+        // 顶点色要在 rotateX 之前按「向后距离」取（此时就是 shape 的 y）
+        const tp = tailGeo.attributes.position;
+        const tc = new Float32Array(tp.count * 3);
+        const tA = MB.wing.color.clone(), tB = MB.tip.color.clone(), tC = new THREE.Color();
+        for (let i = 0; i < tp.count; i++) {
+          tC.copy(tA).lerp(tB, THREE.MathUtils.smoothstep(tp.getY(i), 0.55, 1.70));
+          tc[i * 3] = tC.r; tc[i * 3 + 1] = tC.g; tc[i * 3 + 2] = tC.b;
+        }
+        tailGeo.setAttribute('color', new THREE.BufferAttribute(tc, 3));
+        tailGeo.rotateX(Math.PI / 2); // +y → +z（向后），挤出厚度 → -y
+        tailGeo.translate(0, 0.11, 0);
+        const tailMat = new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: RAMP });
+        const tailMesh = part(tailGeo, tailMat, 1.035);
+        tailMesh.name = 'tail';
+        tailMesh.position.set(0, 0.52, 2.00);
+        // 抬 25° 会让尾巴正对追尾相机，直接读成第三片翼；10° 才像尾羽
+        tailMesh.rotation.x = -0.17;
+        tailMesh.scale.set(0.80, 1, 0.78);
+        bird.add(tailMesh);
+      }
+
+      // 腿：收在腹下
+      for (const s of [-1, 1]) {
+        const leg = part(new THREE.CylinderGeometry(0.17, 0.17, 1.3, 7), MB.leg, 1.1);
+        leg.position.set(0.62 * s, -0.92, 0.75);
+        leg.rotation.x = 1.05;
+        bird.add(leg);
+        birdLegs.push(leg);
+      }
+    }
+
+    // 鞍布：鸟背上一块暖色的布，把骑手和鸟「绑」在一起。
+    // 少了它，人是浮在鸟背上的。
+    {
+      const blanket = part(new THREE.BoxGeometry(2.05, 0.24, 2.15), M.saddle, 1.02);
+      blanket.position.set(0, 0.98, -0.45);
+      bird.add(blanket);
+      // 前沿一道浅色滚边，让它读成「布」而不是「一块红砖」
+      const hem = part(new THREE.BoxGeometry(2.12, 0.20, 0.26), M.trim, 1.02);
+      hem.position.set(0, 0.95, -1.48);
+      bird.add(hem);
+    }
+
+    // 翅膀：Shape 拉轮廓 + 挤出薄板。后缘做成锯齿，远看就是一圈羽毛尖；
+    // 翼尖用顶点色过渡到青绿，不需要第二份几何。
+    // 左翼直接 group.scale.x = -1——three 的 WebGLState 会按世界矩阵行列式
+    // 翻转正面朝向，所以背面外扩的描边在镜像后依然正确，不用另建镜像几何。
+    let wingL, wingR;
+    {
+      const shape = new THREE.Shape();
+      shape.moveTo(0.00, 1.90); // 前缘根
+      shape.lineTo(3.60, 1.45); // 前缘中
+      shape.lineTo(6.10, 0.30); // 前缘尖
+      shape.lineTo(6.95, -1.00); // 翼尖
+      shape.lineTo(6.25, -1.32);
+      shape.lineTo(6.45, -2.20);
+      shape.lineTo(5.40, -1.92);
+      shape.lineTo(5.05, -2.70);
+      shape.lineTo(4.20, -2.24);
+      shape.lineTo(3.55, -2.86);
+      shape.lineTo(2.45, -2.30);
+      shape.lineTo(1.60, -2.66);
+      shape.lineTo(0.20, -2.24); // 后缘根
+      shape.closePath();
+
+      const wingGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.48, bevelEnabled: false });
+      // Shape 的 XY → 世界 XZ：shape.y 变成 -z（机头方向），挤出厚度变成 y
+      wingGeo.rotateX(-Math.PI / 2);
+      wingGeo.translate(0, -0.24, 0);
+      // 沿展向把翼面压成上翘的弧。平板翼在俯视角下就是一块板，
+      // 有一点点弧度，明暗台阶才会沿着翼展铺开。
+      const wa = wingGeo.attributes.position;
+      for (let i = 0; i < wa.count; i++) {
+        const x = Math.max(0, wa.getX(i)) / 6.95;
+        wa.setY(i, wa.getY(i) + Math.pow(x, 1.9) * 1.35);
+      }
+      wa.needsUpdate = true;
+      wingGeo.computeVertexNormals();
+
+      const wp = wingGeo.attributes.position;
+      const wcol = new Float32Array(wp.count * 3);
+      const cA = MB.wing.color.clone();
+      const cB = MB.tip.color.clone();
+      const cTmp = new THREE.Color();
+      for (let i = 0; i < wp.count; i++) {
+        const k = THREE.MathUtils.smoothstep(wp.getX(i), 4.4, 6.6);
+        cTmp.copy(cA).lerp(cB, k);
+        // 弦向暗部：单色平板在俯视角下整面同一个光照台阶，读成纸片。
+        // 后缘压一档（z 越大越靠后），翼面才有「厚度」和羽毛层。
+        const zk = THREE.MathUtils.smoothstep(wp.getZ(i), 0.1, 2.4);
+        cTmp.multiplyScalar(1.0 - zk * 0.26);
+        wcol[i * 3] = cTmp.r;
+        wcol[i * 3 + 1] = cTmp.g;
+        wcol[i * 3 + 2] = cTmp.b;
+      }
+      wingGeo.setAttribute('color', new THREE.BufferAttribute(wcol, 3));
+      // ── 羽毛：画进贴图，不摆贴片 ──────────────────────────────
+      // 试过在翼面上叠一层羽片几何：翼面是 Shape 挤出的，顶面被三角化成若干
+      // 大三角形，羽片平面和底下三角面的法线差十几度，toon 分段把同一块翼面
+      // 劈成两档亮度；羽片间露出的缝就变成一排浅色虚线（品红探针 A/B 实拍确认）。
+      // 画进贴图里，线条永远跟着翼面走，还能画出羽轴、羽缘和叠压感，零 z-fighting。
+      // UV 由 ExtrudeGeometry 的 WorldUVGenerator 给，uv = 形状坐标 (x, y)，
+      // 所以纹理用 repeat/offset 把「展向 0~6.95 / 弦向 -2.86~1.90」归一化。
+      const featherTex = (() => {
+        const W = 1024, H = 512;
+        const cv = document.createElement('canvas');
+        cv.width = W; cv.height = H;
+        const g2 = cv.getContext('2d');
+        g2.fillStyle = '#ffffff';
+        g2.fillRect(0, 0, W, H);
+        // 展向每单位 147px、弦向每单位 108px：两个方向比例不同，画的时候要各自换算，
+        // 否则椭圆会变成横向拉长的「眼睛」。
+        const SX = W / 6.95, SY = H / 4.76;
+        const LEAD = [[0, 1.90], [1.6, 1.70], [3.55, 1.46], [5.05, 0.81], [6.25, 0.18], [6.95, -0.60]];
+        const TRAIL = [[0, -2.24], [1.6, -2.66], [3.55, -2.86], [5.05, -2.70], [6.25, -1.32], [6.95, -1.00]];
+        const at = (tab, x) => {
+          for (let i = 1; i < tab.length; i++) {
+            if (x <= tab[i][0] || i === tab.length - 1) {
+              const [x0, y0] = tab[i - 1], [x1, y1] = tab[i];
+              return y0 + (y1 - y0) * THREE.MathUtils.clamp((x - x0) / (x1 - x0), 0, 1);
+            }
+          }
+          return tab[0][1];
+        };
+        const feather = (x, y, len, wid, rot, fill, line) => {
+          const L = len * SY, Wd = wid * SX;
+          g2.save();
+          g2.translate(x * SX, (1.90 - y) * SY);
+          g2.rotate(rot);
+          g2.beginPath();
+          g2.moveTo(0, 0);
+          g2.quadraticCurveTo(Wd * 0.62, L * 0.40, 0, L);
+          g2.quadraticCurveTo(-Wd * 0.62, L * 0.40, 0, 0);
+          g2.closePath();
+          // 羽片下面垫一道偏移阴影：羽片之间才会互相「压」出层次
+          g2.save();
+          g2.translate(2, 5);
+          g2.fillStyle = 'rgba(96,84,58,0.16)';
+          g2.fill();
+          g2.restore();
+          g2.fillStyle = fill;
+          g2.fill();
+          g2.lineWidth = 2.6;
+          g2.strokeStyle = line;
+          g2.stroke();
+          g2.restore();
+        };
+        // 长飞羽：从近前缘一路铺到后缘，按展向张成扇形。
+        // 鸟翼的辨识度来自「一束平行长羽 + 一圈扇贝边」，不是「三排叠瓦鳞片」——
+        // 叠瓦短羽画出来是鱼鳞/网兜，远看完全不像翅膀。
+        // 从左往右画，后画的盖住前一片的右缘，天然就有了压叠顺序。
+        const N = 14;
+        for (let i = 0; i < N; i++) {
+          const t = i / (N - 1);
+          const x = 0.25 + t * 5.95;
+          const lead = at(LEAD, x), trail = at(TRAIL, x);
+          const ch = lead - trail;
+          const k = 1 - 0.30 * t;                        // 外段弦长收缩
+          feather(x, lead - ch * 0.02, ch * 0.82 * k, 0.30 * (1 - 0.15 * t),
+            0.05 + t * 0.55, i % 2 ? '#f7f4ea' : '#fbf8f0', '#c8c0ab');
+        }
+        // 肩部小覆羽：只在翼根那一段加一层短的，压住长羽的羽根——
+        // 整翼都铺短羽会回到「鳞片」的读法
+        for (let i = 0; i < 6; i++) {
+          const t = i / 5;
+          const x = 0.55 + t * 2.55;
+          const lead = at(LEAD, x), trail = at(TRAIL, x);
+          const ch = lead - trail;
+          feather(x, lead - ch * 0.03, ch * 0.27, 0.34, 0.06 + t * 0.22,
+            '#fdfbf6', '#d7d1c0');
+        }
+        const tex = new THREE.CanvasTexture(cv);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.repeat.set(1 / 6.95, 1 / 4.76);
+        tex.offset.set(0, 2.86 / 4.76);
+        tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        return tex;
+      })();
+
+      // 翅膀**不挂**逆光镶边：翼面是两大块近乎侧对镜头的平面，
+      // 整片都满足 N⊥V，镶边会把 tan 渐变洗成白纸，鸟的形体反而丢了。
+      // 镶边只给有曲率的形体（头/身/骑手），那里它才真的像「一圈边光」。
+      const wingMat = new THREE.MeshToonMaterial({
+        color: 0xffffff, vertexColors: true, gradientMap: RAMP, map: featherTex,
+      });
+
+      // 初级飞羽：翼尖外伸的四根「手指」。
+      // 这是整只鸟最省力也最有效的辨识线索——一片光滑的板永远像滑翔翼，
+      // 指尖分出三四根错落的羽，剪影立刻变成鸟。
+      const primGeo = (() => {
+        const spec = [
+          [6.80, -1.12, 8.02, -1.52],
+          [6.48, -1.62, 7.60, -2.42],
+          [6.06, -2.02, 7.02, -3.06],
+          [5.56, -2.40, 6.32, -3.56],
+        ];
+        const shapes = spec.map(([ax, ay, bx, by]) => {
+          const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy);
+          const nx = -dy / L, ny = dx / L, w0 = 0.74;
+          const sh = new THREE.Shape();
+          sh.moveTo(ax + nx * w0, ay + ny * w0);
+          sh.lineTo(bx, by);
+          sh.lineTo(ax - nx * w0, ay - ny * w0);
+          sh.closePath();
+          return sh;
+        });
+        const g = new THREE.ExtrudeGeometry(shapes, { depth: 0.16, bevelEnabled: false });
+        g.rotateX(-Math.PI / 2);
+        g.translate(0, -0.16, 0);
+        // 和翼面同一条展向弧，否则飞羽会和翼尖错开一截
+        // 弧只做到翼尖为止（clamp）。fly-past 6.95 继续套这条公式，
+        // 斜率会飙到 2.5 以上，羽片被立成侧壁、法线背光，读起来就是几根黑爪子。
+        const pa = g.attributes.position;
+        for (let i = 0; i < pa.count; i++) {
+          const k = THREE.MathUtils.clamp(pa.getX(i) / 6.95, 0, 1);
+          pa.setY(i, pa.getY(i) + Math.pow(k, 1.9) * 1.35);
+        }
+        pa.needsUpdate = true;
+        g.computeVertexNormals();
+        return g;
+      })();
+      const primMat = toon(0x7db4a1);
+
+
+      const makeWing = (side) => {
+        const g = new THREE.Group();
+        // 翼根整体往后放：脖子和头在 z=-3~-5，翼根留在 z=0 附近，
+        // 头和颈才露在翼展之前，剪影不是一个「人 + 一片板」。
+        // 翼根压到身体中腰：挂在高处会把背脊整个盖住，追尾机位只剩一片翼面
+        g.position.set(1.15 * side, 0.22, 0.15);
+        if (side < 0) g.scale.x = -1;
+        // 翼面描边加粗：白翼压在白云上时，靠色差救不回来，只有墨线能保住剪影
+        g.add(part(wingGeo, wingMat, 1.055));
+        g.add(part(primGeo, primMat, 1.03));
+        bird.add(g);
+        return g;
+      };
+      wingR = makeWing(1);
+      wingL = makeWing(-1);
+    }
+
+    // ── 骑手 ────────────────────────────────────────────────────
+    // 尺寸故意不写实：卡通里「人」相对坐骑偏大，读起来才像在骑而不是被驮着。
+    const MR = {
+      // 浅粉高领毛衣 + 蓝裙 + 红围巾。上下分开配色不是为了好看：
+      // 整身一个浅色，飞在同样浅的田地上就只剩一圈描边。
+      sweater: toon(0xf2d4cb),
+      sweaterD: toon(0xe4c6ba),
+      skirt: toon(0x4d74ad),
+      skirtD: toon(0x3b5b8c),
+      skin: toon(0xf8d6b6),
+      hair: toon(0x2b2422),            // 近黑，不是纯黑：纯黑吃掉描边
+      tie: toon(0xc4553f),
+      bead: new THREE.MeshBasicMaterial({ color: 0x49b8b2 }),
+      eye: new THREE.MeshBasicMaterial({ color: 0x2a2233 }),
+      eyeHi: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      mouth: toon(0x93504a),
+      scarf: new THREE.MeshToonMaterial({ color: 0xd4563f, gradientMap: RAMP, side: THREE.DoubleSide }),
+      boot: toon(0x6b4a34),
+      bag: toon(0x8a5c3a),
+    };
+
+    // 主角整体加逆光镶边。眼睛/白点这类 MeshBasic 不加：它们本就是纯色小块，
+    // 起边光只会让五官发光。头发近黑，反而是最需要那一圈暖光的地方。
+    // MB.wing / MB.tip 只借用 .color 给翅膀顶点着色，翼面本身走 wingMat，
+    // 所以这里不列它们——列了也只是给一个没挂到网格上的材质打补丁。
+    for (const m of [
+      MB.body, MB.beak, MB.leg, MB.crest,
+      MR.sweater, MR.sweaterD, MR.skirt, MR.skirtD, MR.skin, MR.hair,
+      MR.tie, MR.mouth, MR.scarf, MR.boot, MR.bag,
+    ]) addBackRim(m, 1.0);
+
+    const rider = new THREE.Group();
+    rider.position.set(0, 0.92, -0.60);
+    rider.scale.setScalar(0.85);
+    bird.add(rider);
+
+    let updateScarf = () => {};
+    let updateSkirtHem = () => {};
+    let hairStrandsRef = null;
+    {
+      const torso = part(new THREE.CylinderGeometry(0.62, 0.84, 1.6, 14), MR.sweater, 1.05);
+      torso.position.y = 1.02;
+      torso.rotation.x = 0.20;
+      rider.add(torso);
+
+      // 披风下摆：一圈稍大的短筒，让轮廓不是一根光柱子
+      const skirtGeo = new THREE.CylinderGeometry(0.86, 1.02, 0.60, 14);
+      const skirt = part(skirtGeo, MR.skirt, 1.05);
+      skirt.position.y = 0.30;
+      skirt.rotation.x = 0.20;
+      rider.add(skirt);
+      // 下摆随风的抖动：直接掰圆筒最下面一圈顶点。
+      // 硬邦邦的一圈裙边在飞的时候是最假的地方——布是会抖的，
+      // 而「抖」只要 0.3 个单位的位移就能读出来。
+      // 描边和裙身共用同一份 geometry，所以一起动，不会裂开。
+      const skirtBase = Float32Array.from(skirtGeo.attributes.position.array);
+      const skirtPos = skirtGeo.attributes.position;
+      updateSkirtHem = (t) => {
+        for (let i = 0; i < skirtPos.count; i++) {
+          const y0 = skirtBase[i * 3 + 1];
+          // 圆柱的 y 在 ±0.30；只动下半圈，权重按 y 线性给
+          // y 从 +0.30（腰）到 -0.30（边）；越靠边权重越大
+          const w = THREE.MathUtils.clamp((0.30 - y0) / 0.60, 0, 1);
+          const k = w * w;
+          if (k <= 0) continue;
+          const ang = Math.atan2(skirtBase[i * 3 + 2], skirtBase[i * 3]);
+          const flut = Math.sin(ang * 3.0 + t * 5.2) * 0.06
+                     + Math.sin(ang * 5.0 - t * 7.3) * 0.025;
+          const r = 1.0 + flut * k;
+          skirtPos.setXYZ(i,
+            skirtBase[i * 3] * r,
+            y0 + flut * k * 0.28,
+            skirtBase[i * 3 + 2] * r);
+        }
+        skirtPos.needsUpdate = true;
+        skirtGeo.computeVertexNormals();
+      };
+      updateSkirtHem(0);
+
+      const HEAD_Y = 2.36, HEAD_Z = -0.30, HEAD_R = 0.68;
+      const head = part(new THREE.SphereGeometry(HEAD_R, 22, 16), MR.skin, 1.05);
+      head.position.set(0, HEAD_Y, HEAD_Z);
+      rider.add(head);
+
+      // 头发：球壳在正前方（-z）挖掉一个 0.32π 的开口当脸，
+      // 其余整圈包住——这是「发际线」最省事的做法。
+      // 一头盔直接扣上去会把脸吃掉；只挖口子不补刘海，又变成秃额头。
+      const hair = part(
+        new THREE.SphereGeometry(0.735, 26, 18, Math.PI * 1.71, Math.PI * 1.58, 0, Math.PI * 0.76),
+        MR.hair, 1.035,
+      );
+      hair.position.set(0, HEAD_Y, HEAD_Z);
+      rider.add(hair);
+
+      // 补一顶「头顶盖」。phi 开口是一条从北极到南极的经线缝，
+      // 脸前面那道口子的上半段会一直开到头顶——不补的话，天灵盖是秃的
+      // （第一版渲染出来头顶一条肉色头皮，就是这道缝）。
+      const crown = part(
+        new THREE.SphereGeometry(0.738, 24, 10, 0, Math.PI * 2, 0, Math.PI * 0.34),
+        MR.hair, 1.035,
+      );
+      crown.position.set(0, HEAD_Y, HEAD_Z);
+      rider.add(crown);
+
+      // 齐刘海：一道压在眉毛上方的弧形发片，正好盖住开口的上沿
+      const bangs = part(
+        new THREE.SphereGeometry(0.752, 20, 8, Math.PI * 1.27, Math.PI * 0.46, Math.PI * 0.25, Math.PI * 0.21),
+        MR.hair, 1.03,
+      );
+      bangs.position.set(0, HEAD_Y, HEAD_Z);
+      rider.add(bangs);
+
+      // 双马尾：从耳后甩出来的两束，是这个角色唯一读得清的剪影特征
+      // （原来那顶宽檐帽就是干这个的，帽子一摘就得有东西顶上）
+      // 双马尾的方向用「把 +y 转到目标方向」显式求解，不用欧拉角试。
+      // 欧拉角三个分量互相耦合，试出来的方向常常和想象里正好相反
+      // （第一版两束都朝前甩到鸟脖子上），显式给方向向量一次就对。
+      const tails = [];
+      const TAIL_UP = new THREE.Vector3(0, 1, 0);
+      for (const sx of [-1, 1]) {
+        const mount = new THREE.Group();
+        mount.position.set(0.70 * sx, 2.52, -0.08);
+        const dir = new THREE.Vector3(sx * 0.70, 0.20, 0.68).normalize(); // 外、略上、略后
+        mount.quaternion.setFromUnitVectors(TAIL_UP, dir);
+        // 摆动必须挂在内层：three 的 rotation 和 quaternion 是同一个量，
+        // 往 mount.rotation 写一个正弦，就把上面定好的朝向整个冲掉了
+        // （第一版两束马尾因此直挺挺冲天）。基线留在 quaternion 上，晃动走内层。
+        const inner = new THREE.Group();
+        mount.add(inner);
+        // 发圈要**套在**马尾上：圆柱塞在尾巴里只会露出一个红洞。
+        const tie = part(new THREE.TorusGeometry(0.255, 0.055, 6, 14), MR.tie, 1.06);
+        tie.position.y = 0.20;
+        tie.rotation.x = Math.PI / 2;
+        inner.add(tie);
+        // 一头粗一头细：CylinderGeometry 的「底」在 -y，所以粗端在 y=0。
+        const tail = part(new THREE.CylinderGeometry(0.075, 0.255, 1.15, 9), MR.hair, 1.04);
+        tail.position.y = 0.575;
+        inner.add(tail);
+        rider.add(mount);
+        tails.push({ mesh: inner, phase: sx > 0 ? 0 : 1.7 });
+      }
+      hairStrandsRef = tails;
+
+      // 脸：两眼 + 高光 + 嘴。直径 1.36 的头在画面上只有二三十像素，
+      // 能读出来的只有「两个深色点」和「它们下面的深色点」——这就够了，
+      // 再多细节只会变成脏点。
+      for (const sx of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.118, 12, 10), MR.eye);
+        eye.position.set(0.262 * sx, 2.28, -0.905);
+        eye.scale.set(1.0, 1.22, 0.42);
+        rider.add(eye);
+        const hi = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 6), MR.eyeHi);
+        hi.position.set(0.292 * sx, 2.325, -0.965);
+        rider.add(hi);
+      }
+      const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), MR.mouth);
+      mouth.position.set(0, 2.07, -0.945);
+      mouth.scale.set(1.55, 0.72, 0.42);
+      rider.add(mouth);
+
+      // 项链：参考图里那条细串珠，转成 6 段的圆环，远远地只是一道青色短线
+      const bead = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.032, 6, 20), MR.bead);
+      bead.position.set(0, 1.92, -0.30);
+      bead.rotation.x = Math.PI / 2 - 0.22;
+      bead.rotation.z = 0.10;
+      rider.add(bead);
+
+      // 手臂：往前下方抓住鸟背
+      for (const s of [-1, 1]) {
+        const arm = part(new THREE.CylinderGeometry(0.17, 0.17, 1.55, 8), MR.sweaterD, 1.09);
+        arm.position.set(0.58 * s, 1.34, -0.74);
+        arm.rotation.x = -1.02;
+        arm.rotation.z = 0.24 * s;
+        rider.add(arm);
+      }
+
+      // 腿：跨在鸟背两侧往下垂
+      for (const s of [-1, 1]) {
+        const leg = part(new THREE.CylinderGeometry(0.21, 0.21, 1.5, 8), MR.skirtD, 1.09);
+        leg.position.set(0.66 * s, -0.08, 0.02);
+        leg.rotation.x = 0.20;
+        leg.rotation.z = 0.40 * s;
+        rider.add(leg);
+        const boot = part(new THREE.SphereGeometry(0.27, 10, 8), MR.boot, 1.07);
+        boot.position.set(0.90 * s, -0.82, 0.04);
+        rider.add(boot);
+      }
+
+      // 挎包：挂在腰侧，也是「这人有要去的地方」的最短暗示
+      const sat = part(new THREE.BoxGeometry(0.64, 0.60, 0.40), MR.bag, 1.05);
+      sat.position.set(-0.88, 0.74, 0.26);
+      sat.rotation.z = 0.14;
+      rider.add(sat);
+      const satFlap = part(new THREE.BoxGeometry(0.66, 0.22, 0.44), MR.boot, 1.05);
+      satFlap.position.set(-0.88, 1.01, 0.26);
+      satFlap.rotation.z = 0.14;
+      rider.add(satFlap);
+
+      // 围巾：每帧重建顶点的飘带（15×2 个顶点，CPU 开销可忽略）
+      const SEG = 15;
+      const scarfGeo = new THREE.BufferGeometry();
+      const scarfArr = new Float32Array((SEG + 1) * 2 * 3);
+      const idx = [];
+      for (let i = 0; i < SEG; i++) {
+        const a = i * 2, b = i * 2 + 1, c = (i + 1) * 2, d = (i + 1) * 2 + 1;
+        idx.push(a, b, d, a, d, c);
+      }
+      scarfGeo.setIndex(idx);
+      scarfGeo.setAttribute('position', new THREE.BufferAttribute(scarfArr, 3));
+      // 手搓几何必须自己补 normal。缺了它，MeshToonMaterial 对光照做 normalize(0) 得 NaN，
+      // 这个 NaN 会被 bloom 的模糊核从一个小点扩散成整屏黑——画面全黑但控制台一声不响。
+      scarfGeo.computeVertexNormals();
+      const scarf = new THREE.Mesh(scarfGeo, MR.scarf);
+      scarf.frustumCulled = false;
+      bird.add(scarf);
+
+      const scarfOrigin = new THREE.Vector3(0, 3.02, -0.86); // 骑手颈后（bird 局部）
+      updateScarf = (t) => {
+        for (let i = 0; i <= SEG; i++) {
+          const f = i / SEG;
+          // 宽度从头到尾收窄：等宽的一条从头飘到尾，读起来是一面旗不是围巾
+          const w = 0.30 * (1 - f * 0.46);
+          const sway = Math.sin(f * 5.0 - t * 6.4) * 0.62 * f;
+          const lift = Math.sin(f * 3.2 - t * 5.2) * 0.34 * f;
+          // 翻滚：绕飘带自身轴线转，屏幕上才有「布翻过来」的明暗交替。
+          // 一条永远正对镜头的平面，无论是多漂亮的曲线都还是纸片。
+          const tw = f * 2.6 + t * 1.7;
+          const cx = scarfOrigin.x + sway;
+          const cy = scarfOrigin.y + lift - f * 0.34;
+          const cz = scarfOrigin.z + f * 3.5;
+          const ox = Math.cos(tw) * w;
+          const oy = Math.sin(tw) * w;
+          const o = i * 6;
+          scarfArr[o] = cx - ox;
+          scarfArr[o + 1] = cy - oy;
+          scarfArr[o + 2] = cz;
+          scarfArr[o + 3] = cx + ox;
+          scarfArr[o + 4] = cy + oy;
+          scarfArr[o + 5] = cz;
+        }
+        scarfGeo.attributes.position.needsUpdate = true;
+        scarfGeo.computeVertexNormals(); // 顶点在动，法线要跟着重算
+      };
+      updateScarf(0);
+    }
+
+    // ── 飞行路径 ────────────────────────────────────────────────
+    const LAP = 64;      // 一圈的秒数
+    // 航线的地面速度（m/s）：getPointAt 按弧长均匀采样，所以沿航线每秒走
+    // 这么多米。驾驶位移的速度必须用它，否则航向和速度方向对不上——
+    // 点鸟加速（boost）时航线走 2.7 倍，偏移速度还按原速算就偏了 35°。
+    const LAP_SPEED = path.getLength() / LAP;
+    // 相位偏置：让 t=0（演示打开的第一帧）就是封面。没人会先看第 4 秒。
+    // 0.136 = 鸟在主堡正前方的围合庭院里、双翼完整展开、整圈城墙与湖都在画里。
+    // 0.1485（原先的值）现在会让鸟被主塔吃掉——塔加高之后这个数就失效了，
+    // 封面帧必须每次改完几何都重新看一眼。
+    const PHASE = 0.136;
+
+    const _p = new THREE.Vector3();
+    const _t0 = new THREE.Vector3();
+    const _t1 = new THREE.Vector3();
+    const _up = new THREE.Vector3(0, 1, 0);
+    const _right = new THREE.Vector3();
+    const _upv = new THREE.Vector3();
+    const _fwd = new THREE.Vector3();
+    const _m = new THREE.Matrix4();
+    const _camGoal = new THREE.Vector3();
+    const _look = new THREE.Vector3();
+    const _toBird = new THREE.Vector3();
+    const _toCastle = new THREE.Vector3();
+    const _lat = new THREE.Vector3();
+    const _fwdH = new THREE.Vector3();
+    const _dirV = new THREE.Vector3();   // 驾驶时的世界航向
+    const _offV = new THREE.Vector3();   // 偏移量的世界速度
+    const _shaftDir = new THREE.Vector3();
+    const CASTLE_FOCUS = world.focus;
+
+    // 拖动：只绕「鸟与相机的连线」调 yaw/pitch，不打断跟随
+    let viewYaw = 0;
+    let viewPitch = 0;
+
+    // ── 两种机位 ────────────────────────────────────────────────
+    // 跟随（默认）：追尾机位挂在鸟身后，构图由航线决定。
+    // 自由：点空白处脱离鸟——机位**停在原地**，拖拽环顾、右键拖平移、
+    //   滚轮变焦。点鸟或按「↩ 跟回大鸟」回去。
+    //
+    // 键盘不再能飞自由机位。以前它能飞（160m/s，「至少追得回来」），
+    // 但那条设计的前提是「用户知道自己脱离了」——实际不是：点一下空白，
+    // 之后按 ↑ 握着的是一台没有油门曲线、没有俯冲的摄影机，反馈是
+    // 「加速没感觉、空格没反应」。现在任何驾驶键都先跟回鸟（见 keydown）。
+    // 追不追得上也不再是问题：点鸟/按钮是瞬时的。
+    let followCam = true;
+    let freeYaw = 0;
+    let freePitch = 0;
+    const freePos = new THREE.Vector3();
+    const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+    // 自由机位的键盘状态：只认这几个键，且焦点不在按钮/输入框上时才吃
+    const keys = new Set();
+    const KEYMAP = {
+      KeyW: 'fwd', ArrowUp: 'fwd', KeyS: 'back', ArrowDown: 'back',
+      KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
+      // 空格不在表里：它是「俯冲一拍」，走自己的包络（见 diveAge / DIVE_SPLIT）
+      KeyQ: 'down', KeyE: 'up', ShiftLeft: 'fast', ShiftRight: 'fast',
+    };
+
+    // ── 手感参数 ────────────────────────────────────────────────
+    // 所有「范围和手感」的量集中在这里，面板直接改它。
+    // 规则：**默认值就是之前实测调好的那一档**，面板只负责让人自己走得更远。
+    // 不把常量散在原地，是因为「上限能不能再大点」这类反馈每次都要改代码——
+    // 一个 localStorage 记住的面板顶得上十轮改代码。
+    const TUNE_SPEC = [
+      { k: 'liftUp', label: '飞升上限', min: 60, max: 700, step: 10, unit: 'm', g: '高度',
+        d: '相对航线还能往上爬多少（E / ⌘+双指上滑）' },
+      { k: 'liftClear', label: '离地净空', min: 20, max: 220, step: 5, unit: 'm', g: '高度',
+        d: '下降时至少离地多高；调小就能贴着谷底飞' },
+      { k: 'castleCap', label: '城堡上空', min: 80, max: 700, step: 10, unit: 'm', g: '高度',
+        d: '飞到城堡正上方时，额外允许多爬多少（不让鸟撞进塔尖）' },
+      { k: 'throttleMax', label: '油门上限', min: 1.2, max: 6, step: 0.1, unit: '×', g: '速度',
+        d: '按住 ↑ / W 能到几倍速；巡航速度记为 1×' },
+      { k: 'throttleHold', label: '到顶用时', min: 0.5, max: 4, step: 0.1, unit: 's', g: '速度',
+        d: '油门从 1× 涨满到上限要按多久' },
+      { k: 'boostMul', label: '点鸟加速', min: 0, max: 4, step: 0.1, unit: '×', g: '速度',
+        d: '点一下 / 按住鸟身那阵子的临时加速幅度' },
+      { k: 'bank', label: '转向坡度', min: 0.2, max: 1.2, step: 0.02, unit: 'rad', g: '转向',
+        d: '满舵时鸟身侧倾多少；倾得越多，转弯越像滑翔' },
+      { k: 'yawRate', label: '转向速率', min: 0.3, max: 2.5, step: 0.05, unit: 'rad/s', g: '转向',
+        d: '满舵时每秒转多少。1.15 ≈ 5.5 秒转一整圈' },
+      { k: 'hold', label: '松手保持', min: 0, max: 6, step: 0.1, unit: 's', g: '转向',
+        d: '松手后航向原样保持多久；0 = 立刻开始回正（会有磁吸感）' },
+      { k: 'recover', label: '回正强度', min: 0.05, max: 1.5, step: 0.05, unit: '', g: '转向',
+        // 读数换算成秒：滑杆存的是回正速率 λ 的加成（代码里 lam = 0.06 + recover·far），
+        // 那个数没人看得懂；换成「偏航 900m 时把偏航拉回一半要几秒」就直观了。
+        d: '松手 2.5s 后，机头往航线拐回来的力度（只拐机头、不搬位置）。读数＝偏航到 900m 时把偏航拉回一半要几秒，往右拉更快；350m 以内几乎不动（固定 11.6s 半衰）' },
+      { k: 'wingTurn', label: '点翼转弯', min: 0, max: 120, step: 2, unit: 'm', g: '转向',
+        d: '点一下翅膀那一次侧移的幅度；26m 以下巡航上就读不出来了' },
+      { k: 'diveAngle', label: '俯冲角度', min: 4, max: 55, step: 1, unit: '°', g: '俯冲',
+        d: '机头压下去多少度，航迹就按这个角往下扎（两者是同一个数，不再各说各的）。掉高不单独设——它由角度和时长算出来' },
+      { k: 'diveDur', label: '俯冲时长', min: 0.6, max: 8, step: 0.2, unit: 's', g: '俯冲',
+        d: '一次俯冲的真实秒数：前一半扎下去、后一半拉回来。角度不变，拉得越长掉得越深、冲得越远' },
+      { k: 'diveBoost', label: '俯冲提速', min: 0, max: 3, step: 0.1, unit: '×', g: '俯冲',
+        d: '俯冲最深那一刻最多再快几倍。它同时管「视野张开」和「前冲距离」，是速度感的读数' },
+      { k: 'landSpeed', label: '降落速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
+        d: '进场航线按这个速度折算时长：调小 = 慢慢绕过去（镜头更长），调大 = 一头扎下来' },
+      { k: 'takeoffSpeed', label: '起飞速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
+        d: '起飞航线按这个速度折算时长：调小 = 缓缓爬回航线，调大 = 蹿上去' },
+      { k: 'fovMin', label: '最近变焦', min: 2, max: 30, step: 1, unit: '°', g: '镜头',
+        d: '捏合 / 滚轮能拉到多近；数值是视角，越小越近' },
+      { k: 'fovMax', label: '最广视角', min: 55, max: 120, step: 2, unit: '°', g: '镜头',
+        d: '捏合 / 滚轮平时能撑到多广；加速时的额外张角见下一行' },
+      { k: 'fovThr', label: '加速张角', min: 0, max: 40, step: 1, unit: '°', g: '镜头',
+        d: '满油门 / 点鸟加速时视野在基准上再张开多少，这是速度感的主要来源；0 = 不张开' },
+      { k: 'radius', label: '飞行边界', min: 600, max: 3800, step: 50, unit: 'm', g: '范围',
+        d: '离世界中心最远能飞多远。2800 左右到山脚，再往上就得爬坡——飞得进山体时鸟会被山托高，不会穿石头' },
+      { k: 'ridgeClear', label: '山体净空', min: 5, max: 130, step: 5, unit: 'm', g: '范围',
+        d: '贴近近山时，鸟至少比山面高出多少米；调小能贴山脊飞，调大则更早被托起来' },
+      { k: 'castleClear', label: '建筑净空', min: 4, max: 60, step: 2, unit: 'm', g: '范围',
+        d: '飞过城堡（主堡/角塔/城墙）时至少留多高；压到 4m 就是贴着塔尖掠过（鸟不会穿模，只是贴得近）' },
+      { k: 'freeMaxY', label: '机位最高', min: 200, max: 4000, step: 50, unit: 'm', g: '范围',
+        d: '点空白脱离跟随后，自由相机能升到多高' },
+      { k: 'freeMaxR', label: '机位最远', min: 500, max: 3800, step: 50, unit: 'm', g: '范围',
+        d: '点空白脱离跟随后，自由相机能离世界中心多远' },
+    ];
+    const TUNE_DEF = {
+      liftUp: 230, liftClear: 55, castleCap: 260,
+      throttleMax: 2.2, throttleHold: 1.6, boostMul: 1.7,
+      bank: 0.72, yawRate: 1.15, hold: 2.5, recover: 0.55, wingTurn: 34,
+      diveAngle: 15, diveDur: 1.7, diveBoost: 0.55,
+      fovMin: 8, fovMax: 88, fovBase: 50, fovThr: 16,
+      radius: 2900, ridgeClear: 45, castleClear: 14, freeMaxY: 2600, freeMaxR: 3400,
+      landSpeed: 130, takeoffSpeed: 140,
+      wheelLift: 0.25, freeMinY: 90, fovBaseLock: 0,
+    };
+    const TUNE_KEY = 'ghibli-ride.tuning.v1';
+    const TUNING = { ...TUNE_DEF };
+    const tuningLoad = () => {
+      try {
+        const raw = localStorage.getItem(TUNE_KEY);
+        if (!raw) return;
+        const saved = JSON.parse(raw);
+        // 只认已知键：手改过的 localStorage 不该把一个 undefined 塞进物理量
+        for (const k of Object.keys(TUNE_DEF)) {
+          if (typeof saved[k] === 'number' && Number.isFinite(saved[k])) TUNING[k] = saved[k];
+        }
+      } catch { /* 隐私模式/localStorage 禁用：用默认值就完了，不必打扰用户 */ }
+    };
+    const tuningSave = () => {
+      try { localStorage.setItem(TUNE_KEY, JSON.stringify(TUNING)); } catch { }
+    };
+    tuningLoad();
+    // 面板：默认收起。改一下 = 立刻生效 + 记住；重置 = 回到实测默认值。
+    let tunePanel = null;
+    // 俯冲一段换算成人话：扎多陡、掉多少、往前冲多远。
+    // **「掉高」不做滑杆**——和「前冲」一样，它 = 角度 × 速度 × 时间，是算出来的。
+    // 旧版把掉高钉成滑杆（默认 34m），于是时长只管「同一个凹陷拉多慢」：
+    // 8s 和 0.6s 掉的高度一模一样（实测都是 31m），时长读起来就是「没用」。
+    // 现在角度不变、时长翻倍 → 掉高和前冲一起翻倍，时长才是真的「扎了更久」。
+    // 前冲 ≈ 速度 × 时长 × (1 + 提速 × 0.5)：包络对 diveK 的积分正好是 0.5。
+    const DIVE_SPLIT = 0.5;          // 前一半扎下去，后一半拉回来
+    // 俯冲时的平均地面速度（提速包络的积分也是 0.5），逐帧和读数共用同一个数。
+    const diveSpeed = () => LAP_SPEED * (1 + TUNING.diveBoost * 0.5);
+    const diveDropWanted = () => Math.tan(THREE.MathUtils.degToRad(TUNING.diveAngle))
+      * diveSpeed() * TUNING.diveDur * DIVE_SPLIT;
+    const diveInfo = () => '这一段：下扎 '
+      + `${TUNING.diveAngle.toFixed(0)}° · 掉 ${diveDropWanted().toFixed(0)}m · 前冲约 `
+      + `${Math.round(LAP_SPEED * TUNING.diveDur * (1 + TUNING.diveBoost * 0.5))}m`;
+    const syncTuneRow = (row, spec) => {
+      const v = TUNING[spec.k];
+      row.input.value = String(v);
+      // 回正强度显示成秒：λ 加成换算成「偏航 900m 时的半衰期」（ln2 / (0.06 + λ)）。
+      if (spec.k === 'recover') {
+        row.val.textContent = `${(Math.LN2 / (0.06 + v)).toFixed(1)}s`;
+        return;
+      }
+      row.val.textContent = `${spec.k === 'throttleMax' || spec.k === 'boostMul' ? '×' : ''}${(+v).toFixed(spec.step < 0.1 ? 2 : spec.step < 1 ? 1 : 0)}${spec.k === 'throttleMax' || spec.k === 'boostMul' ? '' : spec.unit}`;
+    };
+    const buildTunePanel = () => {
+      if (tunePanel) return tunePanel;
+      const wrap = document.createElement('div');
+      wrap.className = 'hud tune-panel';
+      wrap.hidden = true;
+      const head = document.createElement('div');
+      head.className = 'tune-head';
+      head.innerHTML = '<b>手感</b><span>改完即生效 · 自动记住</span>';
+      const body = document.createElement('div');
+      body.className = 'tune-body';
+      // 每根滑杆管什么，写在面板底部的一行里，而不是塞在标签后面：
+      // 标签一长就换行，18 行面板会高到推不动。鼠标悬停和拖动时都更新。
+      const note = document.createElement('div');
+      note.className = 'tune-note';
+      note.textContent = '拖动任意滑杆，这里说明它在管什么';
+      const rows = {};
+      let lastG = '';
+      for (const spec of TUNE_SPEC) {
+        if (spec.g !== lastG) {
+          const g = document.createElement('div');
+          g.className = 'tune-grp';
+          g.textContent = spec.g;
+          body.appendChild(g);
+          lastG = spec.g;
+        }
+        const row = document.createElement('label');
+        row.className = 'tune-row';
+        const k = document.createElement('span');
+        k.className = 'tune-k';
+        k.textContent = spec.label;
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.min = String(spec.min); input.max = String(spec.max); input.step = String(spec.step);
+        const val = document.createElement('span');
+        val.className = 'tune-v';
+        row.append(k, input, val);
+        const rec = { input, val, spec };
+        rows[spec.k] = rec;
+        syncTuneRow(rec, spec);
+        if (spec.d) row.title = spec.d;
+        // 俯冲那一组的说明后面挂一行实时换算：三根滑杆是同一个动作的三个面，
+        // 拖哪一根都要能一眼读出「这一下会掉多深、飞多远」。
+        const showNote = () => {
+          if (!spec.d) return;
+          note.textContent = spec.d + (spec.g === '俯冲' ? ' · ' + diveInfo() : '');
+        };
+        row.addEventListener('pointerenter', showNote);
+        row.addEventListener('pointerdown', showNote);
+        // 指针离开就把说明还成那句提示：鼠标已经指到别处了，底部还挂着
+        // 上一行的说明，读起来就是「它到底在说哪一根」。
+        row.addEventListener('pointerleave', () => {
+          note.textContent = '拖动任意滑杆，这里说明它在管什么';
+        });
+        input.addEventListener('input', () => {
+          TUNING[spec.k] = +input.value;
+          syncTuneRow(rec, spec);
+          showNote();
+          tuningSave();
+        });
+        body.appendChild(row);
+      }
+      const foot = document.createElement('div');
+      foot.className = 'tune-foot';
+      const bReset = document.createElement('button');
+      bReset.type = 'button'; bReset.textContent = '重置默认';
+      bReset.addEventListener('click', () => {
+        Object.assign(TUNING, TUNE_DEF);
+        for (const [key, rec] of Object.entries(rows)) syncTuneRow(rec, TUNE_SPEC.find(x => x.k === key));
+        tuningSave();
+        toast('手感已重置');
+      });
+      const bCopy = document.createElement('button');
+      bCopy.type = 'button'; bCopy.textContent = '复制参数';
+      bCopy.addEventListener('click', async () => {
+        const json = JSON.stringify(TUNING, null, 2);
+        try {
+          await navigator.clipboard.writeText(json);
+          toast('参数已复制');
+        } catch {
+          // 无 https / 无权限时的兜底：把 JSON 直接弹进提示里，至少能抄
+          console.log(json); toast('复制失败，参数已打印到控制台');
+        }
+      });
+      foot.append(bReset, bCopy);
+      wrap.append(head, body, note, foot);
+      document.body.appendChild(wrap);
+      tunePanel = wrap;
+      return wrap;
+    };
+    const toggleTune = (on) => {
+      const p = buildTunePanel();
+      p.hidden = on === undefined ? !p.hidden : !on;
+      // 气候面板在同一个角上（下面再 48px），手感面板一展开就把它收起来。
+      // 用 getElementById 而不是外层那个 const：toggleTune 定义在它之前，
+      // 初始化顺序改了的话裸引用会撞 TDZ。
+      const cp = document.getElementById('climate-panel');
+      if (cp && !p.hidden) {
+        cp.hidden = true;
+        document.getElementById('climate-btn')?.setAttribute('aria-expanded', 'false');
+      }
+    };
+
+
+    // ── 起降 ────────────────────────────────────────────────────
+    // 空中：鸟是航线的从属物，位姿由路径完全决定。
+    // 落地：鸟第一次「属于这个场景」——站在起降架上、在小范围里踱步。
+    // 三段过渡（降落 / 地面 / 起飞）只改鸟自己的位姿，绝不动航线：
+    // 路径还是那条路径，落地只是让它暂时不作数。
+    //
+    // 两个时钟必须分开：
+    //   world 时钟（t）—— 云影、涟漪、旗子、鸟群。落地时也要一直走，
+    //                     否则整片天会跟着「暂停」，像按了空格键。
+    //   flight 时钟（flightT）—— 只有它决定航线 u。落地期间冻结，
+    //                     这样起飞时鸟回到的还是刚才离开那一段航线。
+    let flightT = 0;
+    let restPhase = 'air';      // 'air' | 'descend' | 'ground' | 'ascend'
+    let restW = 0;              // 0 = 飞行，1 = 地面（机位基向用这个混合）
+    let foldW = 0;              // 收翼进度：只在最后几米才合上，不是一路飘下来都收着
+    let legW = 0;               // 伸腿进度：先伸腿，再触地
+    let restK = 0;              // 当前过渡的进度
+    let restDur = 1;
+    let restLen = 1;            // 当前走的那条过渡曲线有多长（米）
+    let restWStart = 0;         // 起降那一刻的机位混合值，过渡从它接着走，不跳
+    let groundT0 = 0;           // 触地时刻：机位用它做 0.8s 的摆正
+    const _restFrom = new THREE.Vector3();
+    const _restFwd = new THREE.Vector3();   // 进入当前相位那一刻的机头朝向
+    const _restFromQ = new THREE.Quaternion();
+    const _airPos = new THREE.Vector3();
+    const _airQ = new THREE.Quaternion();
+    const _padQ = new THREE.Quaternion();
+    const _rp = new THREE.Vector3();
+    const _rt = new THREE.Vector3();
+    const _rt2 = new THREE.Vector3();
+    const _gFwd = PERCH.fwd.clone();   // 落地机位的固定朝向：面朝主堡
+    const _gUp = new THREE.Vector3(0, 1, 0);
+    const _gRight = new THREE.Vector3();
+    // 追尾机位往城堡那侧偏的最大角度（17°）。城堡在正前方时偏置归零、
+    // 侧对时最大——背景从「远山」换成「村庄」，又不至于把鸟挤出画心。
+    const CAM_SIDE = 0.42;
+    const _camFwd = new THREE.Vector3();
+    const _camUp = new THREE.Vector3();
+    const _camRight = new THREE.Vector3();
+    const _walkV = new THREE.Vector3();
+    // 鸟的本地 -Z 是机头方向。落地朝向 = 面朝主堡
+    _padQ.setFromEuler(new THREE.Euler(0, Math.atan2(-PERCH.fwd.x, -PERCH.fwd.z), 0, 'YXZ'));
+    const PAD_STAND = PERCH.stand;
+    const PAD_POS = new THREE.Vector3(PERCH.pos.x, PAD_STAND, PERCH.pos.z);
+    // 院墙内表面在 r≈145。机位在起飞段必须留在墙里头——墙的描边壳有 5m 厚，
+    // 相机贴着墙飞过去就是满屏墨色（见相机段「起飞段不许把机位挂到院墙外」）。
+    const YARD_R = 128;
+    const _restE = new THREE.Euler(0, 0, 0, 'YXZ');
+    const _s01 = (x) => { const c = THREE.MathUtils.clamp(x, 0, 1); return c * c * (3 - 2 * c); };
+
+    // ── 进场/离场航线 ────────────────────────────────────────────
+    // 旧版的降落是「当前位置 → 台面正上方 80m → 台面」的二次贝塞尔：
+    // 位置走一条近似直线，姿态却一直保持到终点才转向。两个后果都被实测拍到了——
+    // 一是**倒着退下去**（速度方向和机头不一致），二是**穿城堡**
+    // （从城堡另一侧按降落，直线正好从主堡里穿过去）。
+    //
+    // 现在按真鸟的进场拆成三段，拼成一条按弧长采样的 CatmullRom：
+    //   ① 先沿当前航向拉出去、同时爬到 SAFE_Y——转弯之前先脱离地面障碍；
+    //   ② 绕城堡一段弧（半径收进 RING_R=175，始终在城墙 150 之外），一路降高；
+    //   ③ 沿径向往庭院俯冲过墙，最后 15m 拉平落地。
+    // 姿态一律取曲线切线，所以鸟永远朝着「它正在去的地方」。
+    // 环绕半径。原来是 175（城墙外 25m），看起来够——但八座角塔从 r=150 往外
+    // 长到 15m，塔顶离轴心只剩 12.4m，也就是环绕线离塔面只有 10m；翼展 22m，
+    // 等于每绕过一座塔就用翼尖刮一次屋顶（k≈0.96 处实测净空 0.0）。
+    // 205 给到：离塔面 40m、离塔顶（258）之上 30m，横向和纵向都不再是擦边。
+    const RING_R = 205;   // 环绕半径：城墙外 55m
+    const SAFE_Y = 300;   // 塔尖 270 之上、巡航 330 之下
+    const PAD_R = Math.hypot(PERCH.pos.x, PERCH.pos.z);
+    const _ux = PERCH.pos.x / PAD_R, _uz = PERCH.pos.z / PAD_R;  // 台面方位的单位径向（向外）
+    const _rad = (r, y) => new THREE.Vector3(_ux * r, y, _uz * r);
+    const _route = new THREE.CatmullRomCurve3([], false, 'catmullrom', 0.4);
+    const _routePts = [];
+    let _path = null;                     // 抹平之后的折线路径（起降都用它）
+    const _airT = new THREE.Vector3();
+    const _spA = new THREE.Vector3();
+    const _spB = new THREE.Vector3();
+
+    // 把 CatmullRom 采成 1m 折线、抹平、按弧长播放。
+    //
+    // 为什么不能直接拿三次样条飞：控制点里既有 1000m 外的环绕采样、又有 25m
+    // 一档的俯冲点，样条在环绕转俯冲那个接缝上会拐一个 40°+ 的急弯。实测单帧
+    // 鸟头转过 47°、机位被甩出去 30m（瞬时 1782m/s）——画面读起来是「抽一下」。
+    // 移动平均把急弯摊到 80m 上：单帧航向变化 33°→5°，航迹长度和落点几乎不变
+    // （2064→2006m，末点逐位相同），过墙高度还高了一点（207→208m）。
+    // 两端不平滑：起点必须是鸟此刻的真实位置，终点必须正好是台面。
+    const _smoothPath = (curve, winM, passes = 4) => {
+      const L = curve.getLength();
+      const n = Math.max(8, Math.ceil(L));          // 1m 一个点
+      const P = [];
+      for (let i = 0; i <= n; i++) P.push(curve.getPointAt(i / n, new THREE.Vector3()));
+      const w = Math.max(2, Math.round(winM));
+      let a = P;
+      for (let pass = 0; pass < passes; pass++) {
+        const b = a.map((p) => p.clone());
+        for (let i = 0; i < a.length; i++) {
+          // 端点权重从 0 渐入：头尾各 1.5w 个点逐渐参与平滑
+          const k = Math.min(1, Math.min(i, a.length - 1 - i) / (w * 1.5));
+          if (k <= 0) continue;
+          let sx = 0, sy = 0, sz = 0;
+          for (let j = -w; j <= w; j++) {
+            const q = a[Math.min(a.length - 1, Math.max(0, i + j))];
+            sx += q.x; sy += q.y; sz += q.z;
+          }
+          const inv = 1 / (w * 2 + 1);
+          b[i].lerp(_spA.set(sx * inv, sy * inv, sz * inv), k);
+        }
+        a = b;
+      }
+      const cum = new Float64Array(a.length);
+      for (let i = 1; i < a.length; i++) cum[i] = cum[i - 1] + a[i].distanceTo(a[i - 1]);
+      const len = cum[cum.length - 1];
+      const at = (s, out) => {
+        const d = THREE.MathUtils.clamp(s, 0, 1) * len;
+        let lo = 0, hi = a.length - 1;
+        while (lo < hi - 1) { const m = (lo + hi) >> 1; if (cum[m] <= d) lo = m; else hi = m; }
+        const f = (d - cum[lo]) / Math.max(1e-9, cum[lo + 1] - cum[lo]);
+        return out.copy(a[lo]).lerp(a[hi], f);
+      };
+      return {
+        len,
+        at,
+        // 切线用 0.6% 弧长的弦：折线的逐段方向是阶梯的，取弦等于再抹一次
+        tangent: (s, out) => out.subVectors(at(s, _spA), at(Math.max(0, s - 0.006), _spB)).normalize(),
+      };
+    };
+
+    // 进场：拉出 → 环绕 → 俯冲
+    const buildLandRoute = () => {
+      _routePts.length = 0;
+      const cur = bird.position.clone();
+      const head = _fwd.clone(); head.y = 0;
+      if (head.lengthSq() < 1e-5) head.copy(PERCH.fwd).negate();
+      head.normalize();
+      _routePts.push(cur.clone());
+      const p1 = cur.clone().addScaledVector(head, 130);
+      p1.y = Math.max(cur.y, SAFE_Y);
+      _routePts.push(p1);
+
+      const r1 = Math.max(Math.hypot(p1.x, p1.z), RING_R + 55);
+      const a1 = Math.atan2(p1.z, p1.x);
+      const padA = Math.atan2(PERCH.pos.z, PERCH.pos.x);
+      // 取方位角的较短一侧：绕半圈就够了，绕一整圈要多飞十几秒
+      const dA = ((padA - a1 + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+      const N = 6;
+      for (let i = 1; i <= N; i++) {
+        const s = i / N;
+        const a = a1 + dA * s;
+        // 半径前段收得快：从 1000m 外绕一整圈要飞十几秒，收进 300m 以内再讲构图
+        const r = RING_R + (r1 - RING_R) * Math.pow(1 - s, 1.6);
+        _routePts.push(new THREE.Vector3(
+          Math.cos(a) * r,
+          THREE.MathUtils.lerp(p1.y, 288, Math.pow(s, 0.75)),
+          Math.sin(a) * r,
+        ));
+      }
+      // 俯冲：从 r=205 沿径向进庭院，坡度约 53°——和原来同一角度，整体往外、
+      // 往上挪了 30m，好处是过墙时的高度从 15m 净空变成 33m（雉堞顶 191），
+      // 而且航线在塔尖（258）之上掠过，不再从塔与塔之间的低位钻进去。
+      _routePts.push(_rad(186, 276), _rad(164, 246), _rad(143, 214), _rad(123, 180));
+      _routePts.push(new THREE.Vector3(PAD_POS.x, PAD_STAND, PAD_POS.z));
+      _route.points = _routePts;
+      _route.updateArcLengths();
+      _path = _smoothPath(_route, 40);
+      return _path.len;
+    };
+
+    // 起飞汇入点：不咬「离台面最近」那一点，而是沿航线再往前 160m。
+    //
+    // 最近点几乎就在台面正上方（水平只差 33m），航线经过那里时是**横穿院子**
+    // 的——切线指向台面另一侧。原地汇入等于：垂直爬升时朝一个方向漂、到顶再
+    // 掉头 180° 去对切线。实测旧版 t≈1.47s 航向从 -44° 一帧翻到 143°、位置
+    // 倒退 8m，「拐来拐去」就是这里来的（旧版最后那个「沿航线反方向退 55m」
+    // 的控制点把航线钩成了一个回环）。往前咬 160m，台面→汇入点的方向与切线
+    // 只差 12°，蹿起来顺势压机头就并进去了，全程航向单调。
+    const TAKEOFF_JOIN_M = 160;
+
+    // 离场：垂直蹿起 → 压机头 → 顺着汇入切线并进航线
+    //
+    // 三条约束同时成立才不拐：
+    //   ① 起跳段几乎竖直。台面在院墙里（r=105）、主堡塔尖 322，低空任何
+    //      横向位移都等于从塔楼之间穿过去——前 17% 的水平行程吃掉 86% 的高度。
+    //   ② 末段直接铺在汇入切线上。非闭合样条的末端切线由最后两点定，所以
+    //      倒数第二点取「汇入点沿切线后退 50m」，末端切线天然等于 air 相位
+    //      第一帧的朝向，交接不甩姿态。
+    //   ③ 中间不许有第二个拐点：水平投影从「台面→汇入点」缓缓并到切线，
+    //      只转 12°，是一条弧，不是 S。
+    const buildTakeoffRoute = () => {
+      _routePts.length = 0;
+      const from = bird.position.clone();
+      const E = _airPos;
+      const T = new THREE.Vector3(_airT.x, 0, _airT.z);
+      if (T.lengthSq() < 1e-6) T.set(-PERCH.fwd.x, 0, -PERCH.fwd.z);
+      T.normalize();
+      const dir = new THREE.Vector3(E.x - from.x, 0, E.z - from.z);
+      if (dir.lengthSq() < 1) dir.copy(T);
+      dir.normalize();
+      const h = Math.max(60, E.y - from.y);
+      const push = (d, up) => _routePts.push(new THREE.Vector3(
+        from.x + dir.x * d, from.y + h * up, from.z + dir.z * d));
+      _routePts.push(from.clone());
+      // 水平 1.5 / 4 / 11 / 30m 挂在 28 / 60 / 86 / 97% 的高度上：倾角 80° 上下，
+      // 越往后越往水平掰——「蹿起来」那一下由这条曲线负责。
+      push(1.5, 0.28);
+      push(4, 0.60);
+      push(11, 0.86);
+      push(30, 0.97);
+      _routePts.push(new THREE.Vector3(E.x - T.x * 50, E.y - 1.0, E.z - T.z * 50));
+      _routePts.push(E.clone());
+      _route.points = _routePts;
+      _route.updateArcLengths();
+      _path = _smoothPath(_route, 24);
+      return _path.len;
+    };
+
+    const setRest = (phase, dur) => {
+      restPhase = phase;
+      restK = 0;
+      restDur = dur;
+      // 驾驶位移在落地时归零：进场航线的起点就是「鸟此刻的位置」（含这段
+      // 偏移），所以清零本身不产生位移；不归零的话它会一直挂着，起飞时
+      // 再叠回去——飞机已经落过地了，那段侧偏不该还在。
+      if (phase === 'descend') {
+        driveOff.set(0, 0, 0); driveLift = 0; liftV = 0; liftRate = 0; liftPrevFrame = 0;
+        liftBounce = 0; liftBounceV = 0; liftAtLim = false;
+      }
+      restWStart = restW;
+      _restFrom.copy(bird.position);
+      _restFromQ.copy(bird.quaternion);
+      _restFwd.copy(_fwd);
+      if (landBtn) {
+        // 图标和文字一起换：落地之后这颗按钮的动作变成「起飞」，
+        // 只改文字不改箭头，读到的还是「往下落」
+        const up = phase === 'ground';
+        landBtn.classList.toggle('is-takeoff', up);
+        const lb = landBtn.querySelector('.lbl');
+        if (lb) lb.textContent = up ? '起飞' : '降落休息';
+        landBtn.setAttribute('aria-label', up ? '起飞' : '降落休息');
+      }
+      // 驾驶偏置不在相位切换时硬清零：正按着 A 去点降落的话，硬清零会让
+      // 机位方位在**一帧**里从 azG+35° 跳回 azG。update 里 `!driving` 分支
+      // 用 6/s 的斜坡收回，0.5 秒走完——那才是这一下该有的长度。
+      // 配乐那一段在模块作用域，读不到这里的闭包变量——相位用事件递出去。
+      // setRest 只在真正换相位时调（每帧不会重复），所以不会连发。
+      window.dispatchEvent(new CustomEvent('ride:phase', { detail: phase }));
+    };
+    const startLand = () => {
+      if (restPhase !== 'air') return;
+      restLen = buildLandRoute();
+      // 时长按航程给：在湖边按和贴着城堡按，不该是同一段 5 秒
+      setRest('descend', THREE.MathUtils.clamp(restLen / TUNING.landSpeed, 2.5, 20));
+      setFollow(true);          // 落地过程必须跟着鸟看，否则等于把它丢了
+      toast('降落 · 环绕城堡进场');
+    };
+    const startTakeoff = () => {
+      if (restPhase !== 'ground') return;
+      // 把航线时钟拨到「离起降架最近」的那一段：起飞是往上飞回航线，
+      // 不是倒着飞回几百米外它落地时的那一点。世界时钟不动，天不会跳。
+      let bestD = Infinity, bestU = 0;
+      for (let i = 0; i < 240; i++) {
+        _rp.set(0, 0, 0);
+        path.getPointAt(i / 240, _rp);
+        const d = Math.hypot(_rp.x - PERCH.pos.x, _rp.z - PERCH.pos.z);
+        if (d < bestD) { bestD = d; bestU = i / 240; }
+      }
+      // 汇入点 = 最近点再往前 160m（TAKEOFF_JOIN_M）。flightT 也跟着多走这
+      // 一小段（160 / LAP_SPEED ≈ 1.14s）：ascend 的终点和 air 相位第一帧必须
+      // 是同一点、同一朝向，否则交接那一下鸟会被拽回去 160m。
+      const adv = TAKEOFF_JOIN_M / (LAP_SPEED * LAP);
+      const uJ = (((bestU + adv) % 1) + 1) % 1;
+      flightT = (((uJ - PHASE) % 1) + 1) % 1 * LAP;
+      const u0 = ((flightT / LAP + PHASE) % 1 + 1) % 1;
+      path.getPointAt(u0, _airPos);
+      path.getTangentAt(u0, _airT);
+      restLen = buildTakeoffRoute();
+      setRest('ascend', THREE.MathUtils.clamp(restLen / TUNING.takeoffSpeed, 1.8, 14));
+      toast('起飞');
+    };
+    const toggleRest = () => {
+      if (restPhase === 'air') startLand();
+      else if (restPhase === 'ground') startTakeoff();
+      // 过渡中不响应：让这一段镜头走完
+    };
+    const landBtn = document.getElementById('land-btn');
+    landBtn?.addEventListener('click', toggleRest);
+    // 滚轮 = 光学变焦（改 fov），不是推拉机位。
+    // 追尾机位一动，构图、云层净空、城堡遮挡全都要重调；而 fov 只是把
+    // 已经在画面里的东西放大——想看清地面的村镇和城堡，就该用长焦看过去。
+    // 15~66 是「够用」不是「够尽」：长焦那头看到的是糊成一片的草地，
+    // 广角那头还嫌不够把整片山谷装进来。放到 8~88——
+    // 8 是能看清一个窗户/一只羊的望远镜档，88 的横向视场约 120°，
+    // 只在这个 demo 的远景尺度下成立（近景会明显桶形拉伸）。
+    let fovTarget = TUNING.fovBase;
+    let fovNow = TUNING.fovBase;
+    let dragging = false;
+    let panning = false;
+    let lastX = 0;
+    let lastY = 0;
+    const dom = renderer.domElement;
+    dom.style.touchAction = 'none';
+
+    // ── 自由机位的键盘/右键平移 ────────────────────────────────
+    // 右键菜单必须吃掉：自由机位里右键是「平移」，不屏蔽的话一拖就弹菜单。
+    dom.addEventListener('contextmenu', (e) => e.preventDefault());
+    addEventListener('keydown', (e) => {
+      // P = 手感面板（Esc 收起）。放在最前面：面板开着时也要能关掉。
+      if (e.code === 'KeyP' && !e.repeat) { toggleTune(); return; }
+      if (e.code === 'Escape' && tunePanel && !tunePanel.hidden) { toggleTune(false); return; }
+      // M = 配乐开关。直接点那颗按钮，不复刻一份状态——两份「开没开」早晚会打架
+      // （按钮的实心/打叉、aria-pressed、呼吸提示全挂在它自己的状态上）。
+      // 键盘事件本身算用户手势，play() 不会被自动播放策略拦。
+      if (e.code === 'KeyM' && !e.repeat) {
+        // 走自定义事件而不是 btn.click()：合成 click 拿不到「用户手势」，
+        // 而且按下键的那一刻窗口上的手势监听会**同时**去起播一次，
+        // 一次按键变成「开 + 关」两个动作（实测配乐会闪一下再关掉）。
+        window.dispatchEvent(new Event('ride:bgm-toggle'));
+        return;
+      }
+      // 起降拆成两个键：L 只降落、T 只起飞。一个键来回切，读起来永远是
+      // 「我按的是降落还是起飞」——按钮上写着什么全看当前相位，记不住。
+      // （右上那颗按钮仍然是切换，因为它自己会换图标和文字。）
+      if (e.code === 'KeyL' && !e.repeat) { startLand(); return; }
+      if (e.code === 'KeyT' && !e.repeat) { startTakeoff(); return; }
+      // 视角两键：I = 跟随大鸟（收回默认取景），O = 自由视野（就地脱离）
+      if (e.code === 'KeyI' && !e.repeat) {
+        if (!followCam) { setFollow(true); toast('跟随镜头 · 大鸟视角'); }
+        return;
+      }
+      if (e.code === 'KeyO' && !e.repeat) { enterFree(); return; }
+      // R = 视角复位：变焦回基准、绕鸟的角度（拖拽/双指攒出来的 yaw/pitch）归零。
+      // 在自由视野里就先跟回——「默认视角」本来就不可能在自由机位上成立。
+      if (e.code === 'KeyR' && !e.repeat) {
+        if (!followCam) setFollow(true);
+        fovTarget = TUNING.fovBase;
+        viewYaw = 0;
+        viewPitch = 0;
+        toast('视角复位 · 基准变焦');
+        return;
+      }
+      // 空格 = 往前俯冲一拍（包络见 update 里的 DIVE_DUR）。
+      // 它以前是 'up' 的别名：按一下高度只动 2m，唯一看得见的是 liftV
+      // 喂给视线的那点俯仰——读出来就是「画面莫名抖一下」。
+      // 空格默认还会「按下焦点按钮」，hud 上的配乐/起降键都可能被误触，吃掉。
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (e.repeat) return;
+        // 自由视野里按空格先跟回再俯冲。不跟回的话这一下没有任何反馈——
+        // 上面刚加的那条回弹/俯冲全挂在 followCam 上，用户读作「按了没反应」。
+        if (!followCam && restPhase === 'air') { setFollow(true); toast('跟随镜头'); }
+        if (followCam && restPhase === 'air') diveAge = 0;
+        return;
+      }
+      const a = KEYMAP[e.code];
+      if (!a) return;
+      // 自由视野里按下任何驾驶键 = 想开的是鸟，不是相机。
+      // 之前这里静默地开着相机（恒定 160m/s、没有油门曲线），于是「按 ↑ 没感觉、
+      // 空格没反应」——人根本不知道自己已经脱离跟随了。驾驶键一律先跟回。
+      if (!followCam && restPhase === 'air') { setFollow(true); toast('跟随镜头'); }
+      // 方向键默认会滚页面，本页只要这几下
+      if (e.code.startsWith('Arrow')) e.preventDefault();
+      keys.add(a);
+    });
+    addEventListener('keyup', (e) => {
+      const a = KEYMAP[e.code];
+      if (a) keys.delete(a);
+    });
+    // 切走标签页再回来时按键状态会一直「按着」——一回来就自己往前飞
+    addEventListener('blur', () => keys.clear());
+    // 自由机位的朝向基向量：拖拽环顾和平移共用，省得两处各算一遍
+    const _q = new THREE.Quaternion();
+    const _panR = new THREE.Vector3();
+    const _panU = new THREE.Vector3();
+    const _panE = new THREE.Euler(0, 0, 0, 'YXZ');
+    const freeBasis = () => {
+      _panE.set(freePitch, freeYaw, 0, 'YXZ');
+      _q.setFromEuler(_panE);
+      _panR.set(1, 0, 0).applyQuaternion(_q);
+      _panU.set(0, 1, 0).applyQuaternion(_q);
+    };
+
+    // ── 点选：点鸟加速、点左翼左飞、点右翼右飞 ──────────────────
+    // 交互只动「飞行时钟」和「横向偏移」两项，绝不改路径本身：
+    // 路径是整条镜头的构图地基，动它就是重做一版片子。
+    let elapsed = 0;          // 交互时钟；截图路径下直接等于 t
+    let boost = 0;            // 0~1，点鸟后衰减，乘在时钟速度上
+    let boostHold = false;    // 手指/鼠标一直按在鸟身上：boost 每帧补满（手机没有 W 键）
+    let thrTopShown = false;  // 「油门到顶」那条读数只弹一次，松手才复位
+    // 俯冲包络的**真实**计时（秒）。不能用 elapsed：它被油门和提速按比例放大，
+    // 滑杆写 8s、满油门时只有 3.6s——「时长没用」的一半原因就是这把尺子。
+    let diveAge = 99;
+    let diveK = 0;            // 0~1，俯冲强度：低头 + 掉高 + 提速 + 视线压
+    // 半程扎下去、半程拉回来，全长在 TUNING.diveDur（默认 1.7s）
+    let steer = 0;            // 横向偏移（m，+ 为右）
+    let steerV = 0;           // 偏移速度（qa 观测用）
+    let turnDir = 0;          // 上一次点的是哪边翅膀：-1 左 / +1 右
+    let turnAge = 9;          // 距那次点击过了多久（秒）
+    // ── 手动驾驶（跟随视野下的 WASD / 方向键 / QE）───────────────
+    // 四个都是**偏置**，不是新航线：航线是整条镜头的构图地基，改它就是重做
+    // 一版片子。所以不是「自由飞行」，而是「从航线上偏开再回来」。
+    // 但「回来」必须是**飞行员那种回来**，不是磁铁：松手之后先原样飞一段，
+    // 隔几秒才慢慢把机头掰回航线方向，而不是一松手就被拽回去。
+    let driveYaw = 0;         // 航向偏角（rad，+ = 右转）；到 ±π 折返，按住就是绕圈
+    let turnIdle = 99;        // 距上一次转向输入的秒数（松手后多久才开始回正）
+    let edgeShown = false;    // 「到头了」只弹一次，退回内圈才重新武装
+    const _edgeT = new THREE.Vector3();
+    const _aimV = new THREE.Vector3();
+    // 驾驶位移存**世界坐标**，不存「航线系下的 lat/fwd 两个标量」。
+    // 旧写法每秒把同一段偏移重新投影到转过一个角的新坐标系上：航线切线
+    // 自转 ~0.1rad/s，200m 偏移就凭空多出 20m/s 的侧向速度，2000m 就是 200m/s。
+    // 读出来正是「机头朝左、人却横着飘」——也就是「像平移」。
+    const driveOff = new THREE.Vector3();
+    let driveLat = 0;         // driveOff 在机身右向量上的投影（相机视线偏置用）
+    let driveFwd = 0;         // driveOff 在航线水平切向上的投影（同上）
+    let driveLift = 0;        // 高度偏移（m，+ = 上升）
+    let driveThr = 1;         // 油门倍率
+    let driveLatV = 0;        // 横向速度（m/s，视线偏置用）
+    let liftV = 0;            // 键盘那一路的升降速度（m/s，用来积分 driveLift）
+    // 视线的升降读数：**实际**高度变化率（m/s，平滑过）。键盘和触控板共用。
+    // 不能用 liftV 当读数——触控板那条路是按增量改高度的，根本没有「速度」这个量。
+    // 量的是「两帧之间」的高度差，不是积分块内部的差：触控板的增量是在 wheel
+    // 事件里直接写进 driveLift 的，进 update 之前就已经写好了，块内量恒为 0。
+    let liftRate = 0;
+    let liftPrevFrame = 0;
+    let liftBounce = 0;       // 撞上限位时的回弹位移（m，纯视觉，不写进 driveLift）
+    let liftBounceV = 0;
+    let liftAtLim = false;    // 已经在限位上（回弹只在「刚撞上」那一下触发）
+    // 山体净空（m，只会把鸟往上抬）。它和 driveLift 是**两本账**：
+    // driveLift 是玩家按出来的高度，这个是被山逼出来的高度。飞离山体后
+    // 自己慢慢掉下来——所以它不能写进 driveLift，否则一离开山就整个人挂着。
+    let terrLift = 0;
+    let terrLiftV = 0;
+    // 这一帧俯冲最多能扎多深。掉高上限放到 240m 之后，低空俯冲会一头扎进
+    // 地里——余量按当前离地高度算，每帧刷新。
+    let diveRoom = 200;
+    // 追尾机位的「航迹方位」平滑值。航线切线的水平方位在起飞段会跳
+    // （竖直段里这个向量几乎没方向），所以只对它限速，手动机头偏角另算——
+    // 平滑整个方位会让按键转向跟着拖泥带水。
+    let camAzS = null;
+    // 按住时长：升降速率 / 油门的「越按越快」从这两根计时器来。
+    // （转向不再用它——见下面的 bank-to-turn）
+    let holdLift = 0, holdThr = 0;
+    let thrWheel = 0;         // 触控板油门增量（松手后指数滑回巡航）
+    // 触控板升降没有 liftV 这一层：高度是按增量直接改 driveLift 的（手指推多快、
+    // 高度变多快，停手就停在那儿），速度读数由**实测的**高度变化率给出（liftRate）。
+    // 旧版给它编了一个 wheelLiftV 同时喂视线和物理，等于把一次滑动放大了两个数量级。
+    let wheelSteer = 0;       // 触控板转向增量（模拟 kYaw，停手 0.2s 停转）
+    // 当前压坡度（rad，+ = 左翼下沉）。转向的**主状态**，不是航向角的副产物：
+    // 输入 → 目标坡度 → 坡度限速收敛 → 偏航角速度由坡度导出 → 航向再积分。
+    // 这样「按多久转多少」是一条连续曲线，没有「按住 1.2s 速率从 2.2 跳到
+    // 3.6rad/s」的分级跃变——旧版一按就是 126°/s，点 0.1s 偏 13°，读起来
+    // 是「咚咚咚」而不是压坡度滑翔。现在满坡 66°/s，掉头 2.7s，短按 0.2s
+    // 只偏 ~8°，是修正不是甩尾。
+    let bankNow = 0;
+    // 满坡度与偏航角速度在 TUNING.bank / TUNING.yawRate（默认 0.72rad≈41°、1.15rad/s）
+    // 边界用**世界半径**，不是「离航线的偏移」：航线本身最近 76m、最远 2170m，
+    // 同样一段偏移在航线内外侧换算成世界距离差好几倍，边界会变成一条波浪线。
+    // 近山从 r=3000 起，2500 正好飞到山脚，又不至于扎进山体。
+    // 世界边界半径在 TUNING.radius（默认 2500m）
+    // 爬升上限（m）。旧版 150：再高相机就顶到 580 那层高空积云的底面。
+    // 云层跟着一起抬到 700（见 cloudSpecs），这里才放得到 230——
+    // 鸟 y 到 616、机位 630，离云底还有 50m。
+    // 飞升上限在 TUNING.liftUp（默认 230m）
+    // 下降上限。旧版只有「离城堡多远」一项（40 → 170）。现在三项取小：
+    //   ① 塔尖净空：城堡头顶只给 40m（塔尖 270、航线 332）；
+    //   ② 地形净空：离开城堡后按脚下高度算，永远留 55m（翼展 22m + 余量）；
+    //   ③ 硬顶 320，别让人一路扎到山脚镇子的屋顶上。
+    // 实测：城堡边只能到 40m，飞出外圈最低到 −300（鸟 y≈83、地形 28，净空 55）；
+    // 底下是坡地时这条线自动跟着山脊抬，不用另写规则。
+    let downLim = 40;
+    let downX = 0, downY = 0, downT = 0, lastHover = 0;
+    const ray = new THREE.Raycaster();
+    const _ndc = new THREE.Vector2();
+    const _hit = new THREE.Vector3();
+    // 命中判定收成「屏幕坐标 → 部位」，事件只是皮。
+    // QA 要验证点击，必须能在页面里直接问「这个像素下面是哪一块」。
+    //
+    // 两级判定：
+    //   1) 真·射线求交——点在鸟身上，按局部 x 分部位；
+    //   2) 像素宽容——鸟在画面上只有一两百像素，翼尖更是几像素宽。
+    //      想点翅膀却点到天空，等于被扔进自由视角，这是「点了没反应（或更糟，
+    //      视角飞了）」的主要来源。第二级把三个部位的包围球投到屏幕上，
+    //      按**膨胀后的像素半径**补判一次。
+    //
+    // 半径从投影量出来（不是写死像素）：长焦推近时鸟在画面里变大，
+    // 容差也跟着变大，但**相对**这块肉不变——所以不会出现「放大之后半个屏都算鸟」。
+    // 三个球的位置和半径是照着三段几何量的：躯干半宽 2.1、翼根 1.15、翼尖 8.1。
+    const PART_BALL = [
+      ['body', 0, 0.15, -0.4, 3.5, 1.55],
+      ['left', -5.2, 0.8, 0.2, 4.4, 1.32],
+      ['right', 5.2, 0.8, 0.2, 4.4, 1.32],
+    ];
+    const _p0 = new THREE.Vector3();
+    const _p1 = new THREE.Vector3();
+    const hitRay = (clientX, clientY) => {
+      const rect = dom.getBoundingClientRect();
+      const px = clientX - rect.left, py = clientY - rect.top;
+      _ndc.set((px / rect.width) * 2 - 1, -(py / rect.height) * 2 + 1);
+      ray.setFromCamera(_ndc, camera);
+      const hits = ray.intersectObject(bird, true);
+      if (hits.length) {
+        // 按**局部坐标**分部位，不按谁先被命中：两翼的根都钻进躯干底下，
+        // 命中顺序会把鸟的正中间判成翅膀——「点鸟加速」可点的只剩一条缝。
+        // 量过包围盒：躯干 |x| ≤ 2.1，翼根到 |x| ≈ 2，翼尖到 11。取 3 当分界。
+        _hit.copy(hits[0].point);
+        bird.worldToLocal(_hit);
+        if (Math.abs(_hit.x) < 3.0) return 'body';
+        return _hit.x < 0 ? 'left' : 'right';
+      }
+      let best = null, bestScore = Infinity;
+      for (let i = 0; i < PART_BALL.length; i++) {
+        const [name, lx, ly, lz, r, inflate] = PART_BALL[i];
+        _p0.set(lx, ly, lz).applyMatrix4(bird.matrixWorld).project(camera);
+        if (_p0.z > 1) continue;                     // 在相机背后
+        const sx = (_p0.x * 0.5 + 0.5) * rect.width;
+        const sy = (-_p0.y * 0.5 + 0.5) * rect.height;
+        _p1.set(lx + r, ly, lz).applyMatrix4(bird.matrixWorld).project(camera);
+        const rp = Math.hypot((_p1.x - _p0.x) * 0.5 * rect.width,
+          (_p1.y - _p0.y) * 0.5 * rect.height);
+        const lim = Math.max(30, rp * inflate);
+        const d = Math.hypot(px - sx, py - sy);
+        if (d < lim && d / lim < bestScore) { bestScore = d / lim; best = name; }
+      }
+      return best;
+    };
+    const hitPart = (e) => hitRay(e.clientX, e.clientY);
+
+    // 机位切换只在按下的那一下解释一次：常驻文字会把画面读成说明书。
+    const modeEl = document.querySelector('.hud-mode');
+    let modeTimer = 0;
+    const toast = (msg) => {
+      if (!modeEl) return;
+      modeEl.textContent = msg;
+      modeEl.classList.add('show');
+      clearTimeout(modeTimer);
+      modeTimer = setTimeout(() => modeEl.classList.remove('show'), 2200);
+    };
+
+    // ── 气候面板 ────────────────────────────────────────────────
+    const SEASON_LABEL = { spring: '春', summer: '夏', autumn: '秋', winter: '冬' };
+    const WEATHER_LABEL = { clear: '晴', overcast: '阴', rain: '雨', snow: '雪' };
+    const LIGHT_LABEL = { afternoon: '午后', golden: '黄金时刻' };
+    const WEATHER_ICON = { clear: '☀', overcast: '☁', rain: '☂', snow: '❄' };
+
+    const cliBtn = document.getElementById('climate-btn');
+    const cliPanel = document.getElementById('climate-panel');
+    const cliLabel = document.getElementById('climate-label');
+
+    function refreshClimateUI() {
+      const c = climate.combo;
+      cliLabel.textContent = `${WEATHER_ICON[c.weather]} ${SEASON_LABEL[c.season]} · `
+        + `${WEATHER_LABEL[c.weather]} · ${LIGHT_LABEL[c.light]}`;
+      for (const b of cliPanel.querySelectorAll('button[data-dim]')) {
+        const dim = b.dataset.dim, v = b.dataset.value;
+        // 隐藏而不是禁用：雨雪下「黄金时刻」不成立，点不到比点下去无效更诚实
+        const allowed = dim === 'season' ? true
+          : dim === 'weather' ? ALLOWED_WEATHER[c.season].includes(v)
+            : ALLOWED_LIGHT[c.weather].includes(v);
+        b.hidden = !allowed;
+        b.setAttribute('aria-pressed', String(c[dim] === v));
+      }
+    }
+
+    function setClimate(dim, value) {
+      const before = { ...climate.combo };
+      // ?shot 下必须瞬时：截图是 t 的纯函数，2.5s 过渡会让每张图停在半路
+      climate.set(dim, value, { instant: isCapture });
+      refreshClimateUI();
+      const after = climate.combo;
+      if (before.season !== after.season || before.weather !== after.weather
+          || before.light !== after.light) {
+        toast(`${SEASON_LABEL[after.season]} · ${WEATHER_LABEL[after.weather]} · ${LIGHT_LABEL[after.light]}`);
+      }
+    }
+
+    cliBtn?.addEventListener('click', () => {
+      const open = cliPanel.hidden;
+      cliPanel.hidden = !open;
+      cliBtn.setAttribute('aria-expanded', String(open));
+      // 两张面板都挂在右上角（手感面板 70px、气候面板 118px），同时开会互盖
+      if (open) toggleTune(false);
+    });
+    cliPanel?.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-dim]');
+      if (b) setClimate(b.dataset.dim, b.dataset.value);
+    });
+    refreshClimateUI();
+
+    // Digit5/6 与调试句柄 __climate.cycle 共用这一份循环逻辑。
+    // 当前值不在合法表里（URL 直开了表外天气）时 indexOf 为 −1，
+    // (i + 1) % len 正好落到首项——不会切出表，也不需要单独的兜底分支。
+    function cycleClimate(dim) {
+      const c = climate.combo;
+      const list = dim === 'weather' ? ALLOWED_WEATHER[c.season]
+        : dim === 'light' ? ALLOWED_LIGHT[c.weather] : null;
+      if (!list) return;
+      const cur = dim === 'weather' ? c.weather : c.light;
+      setClimate(dim, list[(list.indexOf(cur) + 1) % list.length]);
+    }
+
+    // 数字键：1-4 换季，5 循环天气，6 循环光照。和驾驶键完全分开，
+    // 不进主键盘表——那张表是飞行手感，不该被预设污染。
+    addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // 按住不放会连发：一次长按刷满屏 toast，还来回切季节
+      if (e.repeat) return;
+      if (e.code === 'Digit1') setClimate('season', 'spring');
+      else if (e.code === 'Digit2') setClimate('season', 'summer');
+      else if (e.code === 'Digit3') setClimate('season', 'autumn');
+      else if (e.code === 'Digit4') setClimate('season', 'winter');
+      else if (e.code === 'Digit5') cycleClimate('weather');
+      else if (e.code === 'Digit6') cycleClimate('light');
+    });
+
+    // 自由视野里鸟会飞出画框，那时「点鸟跟回」就点不到了——给一个常驻按钮兜底
+    const followBtn = document.getElementById('follow-btn');
+    const setFollow = (on) => {
+      // 跟回 = 收回默认取景。自由视野里捏合/滚轮留下的 fov 会一直带着，
+      // 跟回时要么贴脸要么像航拍远景——那一下的构图必须是「最好看的那一档」。
+      // 只在真正切回来的那一次复位；跟随中自己捏合变焦不受影响。
+      if (on && !followCam) fovTarget = TUNING.fovBase;
+      followCam = on;
+      if (followBtn) followBtn.hidden = on;
+    };
+    // 脱离跟随 = 机位就地冻结，之后的拖动变成环顾。点空白和按 O 走同一条路：
+    // 不把相机钉到一个固定锚点上转——鸟飞走之后那锚点就是一块天，
+    // 而「站在原地扭头看」既符合直觉，也永远不会转到地形里。
+    const enterFree = () => {
+      if (!followCam) return;
+      setFollow(false);
+      freePos.copy(camera.position);
+      keys.clear();
+      _euler.setFromQuaternion(camera.quaternion, 'YXZ');
+      freeYaw = _euler.y;
+      freePitch = _euler.x;
+      toast('自由视野 · 拖拽环顾 · 右键拖平移 · 按任一驾驶键 / I 跟回');
+    };
+    followBtn?.addEventListener('click', () => {
+      setFollow(true);
+      toast('跟随镜头');
+    });
+    document.getElementById('tune-btn')?.addEventListener('click', () => toggleTune());
+
+    dom.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      panning = e.button === 2;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      downX = e.clientX;
+      downY = e.clientY;
+      downT = performance.now();
+      dom.setPointerCapture?.(e.pointerId);
+      // 按住鸟身 = 持续加速。手机上只有「点一下鸟」这一个 2.2 秒的冲量，
+      // 而键盘有 W 可以按到 2.2 倍——这就是「手机上感觉飞不动」的差距。
+      // 只认「按在鸟身上」：按空白是脱离、按翼是转弯，都不该飙车。
+      boostHold = e.button === 0 && followCam && restPhase === 'air' && !!hitPart(e);
+    });
+    // 转视野的灵敏度跟着当前 fov 走。视野窄的时候画面里装的是很小一段角度，
+    // 同样的摆幅在屏幕上就放大成好几倍——fov 8° 的一帧只有 fov 50° 的六分之一，
+    // 于是「轻推一下」读起来就是猛甩。按 camera.fov / fovBase 缩放，
+    // 和右键平移同一条规矩（那边早就是 `camera.fov / TUNING.fovBase`）。
+    // 只降不升：广角端乘 1.0，手感一点不动；下限 0.22 免得长焦到手推不动的程度。
+    // 注意取的是 camera.fov（含加速/俯冲的临时加宽），它才是眼睛实际看到的视野。
+    const panGain = () => THREE.MathUtils.clamp(camera.fov / TUNING.fovBase, 0.22, 1);
+    dom.addEventListener('pointermove', (e) => {
+      if (!dragging) {
+        // 悬停在鸟身上给一个手形：不然没人知道这东西是能点的。
+        // 90ms 节流——每帧对整只鸟做一次射线求交太浪费。
+        const now = performance.now();
+        if (now - lastHover > 90) {
+          lastHover = now;
+          dom.style.cursor = hitPart(e) ? 'pointer' : '';
+        }
+        return;
+      }
+      if (followCam) {
+        // yaw 不设上限：默认机位在鸟的正后方，想「正着看鸟」要绕到 180°，
+        // 夹在 ±86° 就永远差四分之一圈。绕满一圈也不会穿帮——机位是绕鸟转的球面。
+        const pg = panGain();
+        viewYaw -= (e.clientX - lastX) * 0.005 * pg;
+        if (viewYaw > Math.PI) viewYaw -= Math.PI * 2;
+        else if (viewYaw < -Math.PI) viewYaw += Math.PI * 2;
+        viewPitch = THREE.MathUtils.clamp(viewPitch - (e.clientY - lastY) * 0.004 * pg, -0.6, 0.9);
+      } else if (panning) {
+        // 右键拖 = 平移：沿屏幕的右/上两个轴推机位，走多少像素就挪多少米。
+        // 比例按 fov 缩放——长焦下同样的手速该走更短的路，否则一拖就飞过头。
+        freeBasis();
+        const k = 0.85 * (camera.fov / TUNING.fovBase);
+        freePos.addScaledVector(_panR, -(e.clientX - lastX) * k);
+        freePos.addScaledVector(_panU, (e.clientY - lastY) * k);
+      } else {
+        // 自由视野：拖的是视线。pitch 夹到 ±74°——不贴到 ±90°，
+        // 那里 YXZ 欧拉角走极端，画面会翻。
+        const pg = panGain();
+        freeYaw -= (e.clientX - lastX) * 0.004 * pg;
+        if (freeYaw > Math.PI) freeYaw -= Math.PI * 2;
+        else if (freeYaw < -Math.PI) freeYaw += Math.PI * 2;
+        freePitch = THREE.MathUtils.clamp(freePitch - (e.clientY - lastY) * 0.004 * pg, -1.28, 1.28);
+      }
+      lastX = e.clientX;
+      lastY = e.clientY;
+      // 手指一挪出点位容差，这次按压就变成「环顾」而不是「按住加速」
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 7) boostHold = false;
+    });
+    dom.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      // ⌘ + 双指上下滑 = 升降，和 Q/E 同一路（driving 的门槛也一样）。
+      // 一次滑动会连发几十个小 delta，所以按**增量**改高度：手指停住，
+      // 高度就停在那儿，不会像按住键那样自己往上爬。
+      // 方向按**手指往哪推**定：上推 = 上升/加速，右推 = 右转。
+      // 之前按「自然滚动 deltaY 为负」推过符号，实测在用户的触控板设置下正好相反——
+      // 三个轴一起翻，保持同一套「推的方向就是动作的方向」。
+      if (e.metaKey) {
+        if (followCam && restPhase === 'air') {
+          if (e.shiftKey) {
+            // ⌘+⇧+双指上下 = 油门加减（W/S 的触控板版，范围由面板的油门上限决定）
+            thrWheel = THREE.MathUtils.clamp(
+              thrWheel + e.deltaY * 0.004, -(TUNING.throttleMax - 1), TUNING.throttleMax - 1);
+          } else {
+            driveLift = THREE.MathUtils.clamp(
+              driveLift + e.deltaY * TUNING.wheelLift, -downLim, TUNING.liftUp);
+            // ⌘+双指左右 = 转向（A/D 的触控板版）
+            wheelSteer = THREE.MathUtils.clamp(wheelSteer - e.deltaX * 0.004, -1, 1);
+          }
+        }
+        return;
+      }
+      // 触控板分成两种手势，判据是事件形状，不去猜设备：
+      //   捏合 → Chrome 发的是**带 ctrlKey 的 wheel**（Safari 也一样），
+      //   双指滑动 → 不带 ctrlKey，且 delta 是小数（2.3 这种），横轴常有值。
+      //   鼠标滚轮 → 横轴恒 0、delta 是整数格（100/120 的倍数）。
+      // 所以：捏合和鼠标滚轮继续变焦，双指滑动改成转视野——
+      // 双指不用按住就转，比拖拽省事，这也是用户要的那条。
+      const mouseWheel = e.deltaX === 0 && Number.isInteger(e.deltaY) && Math.abs(e.deltaY) >= 50;
+      if (e.ctrlKey || mouseWheel) {
+        // 按比例而不是按步长：50→56→62 和 18→24→30 的「手感」才一致。
+        // 捏合一次会连发几十个小 delta，按**增量**缩放、单步钳 0.22，
+        // 免得一格滚轮（delta 120）就把 fov 甩到底。
+        // 鼠标滚轮沿用原来的「一格 0.13」按符号步进，手感不动；
+        // 捏合才是连续的，只能按增量走。
+        const step = mouseWheel
+          ? Math.sign(e.deltaY) * 0.13
+          : THREE.MathUtils.clamp(e.deltaY * 0.012, -0.22, 0.22);
+        fovTarget = THREE.MathUtils.clamp(fovTarget * Math.exp(step), TUNING.fovMin, TUNING.fovMax);
+        return;
+      }
+      // 双指滑动的旋转**和指针拖拽同一套符号**：macOS 默认的「自然滚动」下，
+      // 手指往下推 → deltaY 为负，而指针往下拖 → clientY 增大，两者是同一个
+      // 「往外推」的动作，所以这里用 `+=` 才和拖拽手感一致（用 `−` 的话
+      // 双指和拖拽方向正好相反，一上手就是别扭的）。关掉自然滚动的人会得到
+      // 反向的手感——这件事没有可靠判据，只能选默认值。
+      // 步长 0.0022 rad/delta：横扫 300~400 的 delta 约转 45°（在 fovBase 下）。
+      // 长焦端再乘 panGain()，否则收近以后双指轻轻一带就是满屏横移。
+      const pg = panGain();
+      if (followCam) {
+        viewYaw += e.deltaX * 0.0022 * pg;
+        if (viewYaw > Math.PI) viewYaw -= Math.PI * 2;
+        else if (viewYaw < -Math.PI) viewYaw += Math.PI * 2;
+        viewPitch = THREE.MathUtils.clamp(viewPitch + e.deltaY * 0.0018 * pg, -0.6, 0.9);
+      } else {
+        freeYaw += e.deltaX * 0.0022 * pg;
+        if (freeYaw > Math.PI) freeYaw -= Math.PI * 2;
+        else if (freeYaw < -Math.PI) freeYaw += Math.PI * 2;
+        freePitch = THREE.MathUtils.clamp(freePitch + e.deltaY * 0.0018 * pg, -1.28, 1.28);
+      }
+    }, { passive: false });
+    dom.addEventListener('pointerup', (e) => {
+      dragging = false;
+      boostHold = false;
+      panning = false;
+      dom.style.cursor = '';
+      // 拖过就不算点：地图类交互里「甩一下」太容易被误判成点击
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 7) return;
+      if (performance.now() - downT > 450) return;
+      // 右键永远不是「点击」：那是平移手势的起点
+      if (e.button === 2) return;
+      const part = hitPart(e);
+      if (!part) {
+        enterFree();     // 点空白 = 脱离跟随（和按 O 同一条路）
+        return;
+      }
+      // 落地时点鸟 = 叫它起飞。加速/侧飞只对空中的鸟有意义。
+      if (restPhase !== 'air') {
+        if (restPhase === 'ground') {
+          setFollow(true);
+          startTakeoff();
+        }
+        return;   // 降落/起飞途中点鸟不加速：这一段只讲一件事
+      }
+      // 点鸟的任何部位都重新挂上跟随，同一个手势顺手就给了加速/侧飞
+      if (!followCam) {
+        setFollow(true);
+        toast('跟随镜头 · WASD 驾驶');
+      }
+      if (part === 'body') boost = 1;            // 点身体：加速
+      else {                                     // 点翼：压坡转弯（左右各一边）
+        turnDir = part === 'left' ? -1 : 1;
+        turnAge = 0;                             // 重按 = 重新开始这一段转弯
+      }
+    });
+    dom.addEventListener('pointercancel', () => {
+      dragging = false;
+      boostHold = false;
+      panning = false;
+      dom.style.cursor = '';
+    });
+
+    function update(t, dt = 0) {
+      // 交互时钟：点鸟之后 dt 被放大，路径 u 就跟着走得快——
+      // 「飞得更快」不靠改曲线，只靠改喂给曲线的时间。
+      // 截图路径（dt=0）必须是「状态 = t 的纯函数」，所以那时不做累积，
+      // 直接把时钟对齐到 t，并且不推进弹簧。
+      if (dt > 0) {
+        boost = boostHold ? 1 : Math.max(0, boost - dt * 0.45);
+        // ── 手动驾驶 ─────────────────────────────────────────────
+        // 只在「跟随机位 + 空中」生效：自由视野的 WASD 是飞相机，起降过渡
+        // 整段由航线独占。不满足条件时目标一律回 0（离开时有个 0.5s 斜坡，
+        // 不是瞬移）。
+        const driving = followCam && restPhase === 'air';
+        // 上一帧的鸟位（这一帧的位置在下面才写）：决定下探能到多低
+        {
+          const rNow = Math.hypot(bird.position.x, bird.position.z);
+          // 地形高度要按**航线高度**算，不能按当前高度：已经降下去之后
+          // 再用当前位置求「离地多高」，限位会跟着自己往下收，越降越窄。
+          const pathY = bird.position.y - driveLift - terrLift;
+          // 地面高度取「地形 / 山体 / 建筑」三层的较高者：heightAt 里既没有山
+          // 也没有城堡——只查它的话，俯冲到山腰会以为下面是空的，一路扎进去；
+          // 掠过主堡时更糟：主堡屋顶 322，地形才 152，俯冲限位形同虚设。
+          const g = Math.max(
+            world.heightAt(bird.position.x, bird.position.z),
+            ridgeAt(bird.position.x, bird.position.z),
+            castleTopAt(bird.position.x, bird.position.z),
+          );
+          const castleLim = 40 + TUNING.castleCap * _s01((rNow - 320) / 480);
+          const airLim = pathY - (g + TUNING.liftClear);
+          downLim = THREE.MathUtils.clamp(Math.min(castleLim, airLim), 0, TUNING.castleCap + 60);
+          diveRoom = Math.max(0, airLim);
+        }
+        const kYawKeys = driving ? (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0) : 0;
+        // 手势转向是**增量**：一次双指横扫连发几十个小 delta，累成一个 −1~1 的
+        // 模拟量，停手 ~0.2s 归零；和键盘共用 kYaw 这一条通道，手感同一套。
+        wheelSteer *= Math.exp(-5 * dt);
+        if (Math.abs(wheelSteer) < 1e-3) wheelSteer = 0;
+        const kYaw = THREE.MathUtils.clamp(kYawKeys + wheelSteer, -1, 1);
+        const kLift = driving ? (keys.has('up') ? 1 : 0) - (keys.has('down') ? 1 : 0) : 0;
+        const kThr = driving ? (keys.has('fwd') ? 1 : 0) - (keys.has('back') ? 1 : 0) : 0;
+        // 「按住时长」计时器：升降 / 油门都是**累积**的——点一下只动一点，
+        // 按住不放越飞越快，这才读得出「我在操纵」。
+        holdLift = kLift ? Math.min(holdLift + dt, 1.6) : 0;
+        holdThr = kThr > 0 ? Math.min(holdThr + dt, 3.0) : 0;
+        // bank-to-turn：右转 = 右翼下沉 = bank 取负。
+        // 坡度以 λ5.5 收敛（0.2s 压进去），偏航角速度 = -bank/BANK × 满坡速率。
+        // 松手后坡度会在 0.2s 内回平，但**航向不立刻回正**（λ0.18 ≈ 15s 半衰）：
+        // 飞机松开杆是继续朝那个方向飞，不是被绳子拽回航线。λ2.8 的旧写法
+        // 0.4s 就把机头拧回去了，这就是「像平移、不像滑翔」的第二个来源。
+        bankNow += (-kYaw * TUNING.bank - bankNow) * (1 - Math.exp(-5.5 * dt));
+        driveYaw += (-bankNow / TUNING.bank) * TUNING.yawRate * dt;
+        // 松手后的回正：旧的 λ0.18（半衰 3.9s）读起来是「被吸回轨道」——
+        // 实测松手 1.2s 航向 69°、8s 后只剩 18.7°，机头整个减速段都在自己
+        // 往航线方向拧。真实飞机松杆是保持航向，所以现在分三段：先保持，
+        // 再把机头指向航线飞回去（见下面的 aim）。
+        if (kYaw) turnIdle = 0;
+        else if (turnIdle < 99) turnIdle += dt;
+        if (!kYaw) {
+          // 松手后航向归你：2.5s 内一动不动（这段是「松手就吸附回去」的解药）。
+          // 之后的目标航向**不是 0，而是「指向航线」**：机头转回去、飞回去，
+          // 而不是把位置横着拽回去。位置回拉上限只有 10m/s（4° 侧滑），
+          // 光靠它收敛 800m 要一分半——那段时间读起来就是「被扔在外面」。
+          // 回正力道按离航线多远给：350m 以内 λ0.06（半衰 11.5s，读不出来），
+          // 900m 以上 λ0.61（半衰 1.1s，明确把你领回来）。
+          const offNow = driveOff.length();
+          const far = _s01((offNow - 350) / 550);
+          if (driving) {
+            if (turnIdle > TUNING.hold) {
+              let aim = 0;
+              if (offNow > 30) {
+                _aimV.copy(driveOff).multiplyScalar(-1); _aimV.y = 0; _aimV.normalize();
+                // dir = R(−yaw)·t̂，所以让 dir 指向 _aimV 需要 yaw = −angle(t̂→aim)
+                const angFrom = Math.atan2(_t0.z * _aimV.x - _t0.x * _aimV.z,
+                                           _t0.x * _aimV.x + _t0.z * _aimV.z);
+                // 上限 17°：再小回程要 40s，再大就是硬拐回航线
+                aim = THREE.MathUtils.clamp(-angFrom, -0.30, 0.30);
+              }
+              const lam = 0.06 + TUNING.recover * far;
+              driveYaw += (aim - driveYaw) * (1 - Math.exp(-lam * dt));
+            }
+          } else {
+            driveYaw -= driveYaw * (1 - Math.exp(-3.0 * dt));
+          }
+        }
+        // 航向是**绕一圈的量**，不夹在 ±π：夹住的话按住 2.7s 就到头，
+        // 「一直按住就一直转」变成「转满 180° 就卡住」。折返到 (−π,π] 之后
+        // 按住不放就是真的在空中绕圈。
+        if (driveYaw > Math.PI) driveYaw -= Math.PI * 2;
+        else if (driveYaw < -Math.PI) driveYaw += Math.PI * 2;
+        // 升降：按住按**速度**积分（45 → 140 m/s 爬升、45 → 110 下降），
+        // 上限随离城堡的距离放开（见 downLim）。
+        // **松手就停在当前高度**——高度是「设定值」，和航向同一类量；
+        // 旧版松手用 -driveLift×1.7 的弹簧回位（0.6s 掉回巡航高度），
+        // 读起来是「刚爬上去就被拽回来」。只有脱离驾驶/落地才回零位。
+        if (kLift) {
+          liftV = kLift * (kLift > 0 ? 45 + 95 * _s01(holdLift / 1.4)
+                                     : 45 + 65 * _s01(holdLift / 1.4));
+        } else if (restPhase === 'air') {
+          // 判据用「在飞」而不是「在驾驶」：中途点空白进自由机位再跟回来，
+          // 高度不该被悄悄收回巡航。
+          // 触控板那一路不在这里积分——它在 wheel 事件里按增量直接改 driveLift。
+          liftV = 0;
+        } else {
+          liftV = -driveLift * 6;
+        }
+        {
+          const next = driveLift + liftV * dt;
+          const cl = THREE.MathUtils.clamp(next, -downLim, TUNING.liftUp);
+          const hit = cl !== next;
+          // 顶到限位：给一个反向的位移脉冲，由下面的阻尼弹簧收回。
+          // 硬 clamp 的体感是「凭空被一堵墙挡住」，回弹才读得出「到头了」。
+          // 只在「刚撞上」那一下弹（liftAtLim 记忆）：按住不放时每帧都 hit，
+          // 但不会连弹；松手再按一次，会再弹一下——那正是「已经到顶了」的回应。
+          if (hit) {
+            if (!liftAtLim) liftBounceV = liftV > 0 ? -34 : 34;
+            liftAtLim = true;
+          } else liftAtLim = false;
+          if (hit) liftV = 0;              // 撞到上下限就不再给视线读数
+          driveLift = cl;
+          // 视线读数取**实测**高度变化率：两帧之间高度差了多少（键盘的积分、
+          // 触控板在 wheel 事件里写的那一笔，都算在里面）。平滑 ~70ms。
+          liftRate += ((driveLift - liftPrevFrame) / Math.max(dt, 1e-4) - liftRate)
+            * (1 - Math.exp(-14 * dt));
+          liftPrevFrame = driveLift;
+        }
+        // 回弹弹簧：ω≈12 rad/s、ζ≈0.46 —— 弹出去一次、晃两下，0.5s 收干净
+        liftBounceV += (-liftBounce * 150 - liftBounceV * 11) * dt;
+        liftBounce += liftBounceV * dt;
+        // 油门：按住累积到 2.2 倍（约 3s 到顶），松手 0.3s 回落；
+        // S 只刹到 0.4，**不倒退**——鸟倒着飞就是视频倒放。
+        // 到顶时间 3s → 1.6s：原本 goal 自己走一条 3s 的 smoothstep、实际值
+        // 再追一次，两层平滑叠起来，按下去前一秒半几乎读不出在加速。
+        // 触控板油门：⌘+⇧+双指上下 直接给倍率，松手后 ~3s 滑回巡航。
+        // 它和键盘走同一条 thrGoal，所以面板里的「油门上限」对两者都成立。
+        thrWheel *= Math.exp(-0.7 * dt);
+        if (Math.abs(thrWheel) < 1e-3) thrWheel = 0;
+        const thrKbd = kThr > 0 ? 1 + (TUNING.throttleMax - 1) * _s01(holdThr / TUNING.throttleHold)
+                     : kThr < 0 ? 0.4 : 1;
+        const thrGoal = THREE.MathUtils.clamp(thrKbd + thrWheel, 0.4, TUNING.throttleMax);
+        driveThr += (thrGoal - driveThr) * (1 - Math.exp(-((kThr || thrWheel) ? 9.0 : 3.2) * dt));
+        // 到顶给一次读数：屏幕上没有速度表，加速的唯一线索是地景流速——
+        // 高空那点流速差读不出来，用户只能怀疑「按了半天没反应」。
+        if ((kThr > 0 || thrWheel > 0.02) && driveThr >= TUNING.throttleMax - 0.03) {
+          if (!thrTopShown) { thrTopShown = true; toast(`油门到顶 · ×${(+TUNING.throttleMax).toFixed(1)}`); }
+        } else if (!kThr && Math.abs(thrWheel) < 0.02) thrTopShown = false;
+        // 时钟先走，再把**这一帧**的航线切线取出来给位移用。
+        // 顺序很重要：位移积分和鸟的姿态必须用同一个切线。用上一帧的切线
+        // 时，转弯最急的那一段（掠过主堡，R≈76m）切线的每帧转动就有 1.7°，
+        // 航迹会比机头多转这么多——实测滑角峰到 7°，读起来还是「横着飘」。
+        // 空格俯冲的包络：前 50% 扎下去，后 50% 拉回来。
+        // 吃真实秒（dt 累加），不吃 elapsed——后者被油门/提速按比例放大，
+        // 滑杆上的「秒」就不是墙上的秒。它仍然只吃时间、不攒别的状态。
+        {
+          diveAge += dt;
+          const dA = driving ? diveAge / TUNING.diveDur : 9;
+          diveK = dA > 0 && dA < 1
+            ? (dA < DIVE_SPLIT
+              ? _s01(dA / DIVE_SPLIT)
+              : 1 - _s01((dA - DIVE_SPLIT) / (1 - DIVE_SPLIT)))
+            : 0;
+        }
+        const dtw = dt * (1 + boost * TUNING.boostMul) * driveThr * (1 + TUNING.diveBoost * diveK);
+        elapsed += dtw;
+        t = elapsed;
+        // 航线时钟只在空中走：落地期间冻结，起飞时鸟回到的还是刚才那段航线。
+        // 世界时钟（t）不停——云影和旗子跟着一起冻住的话，整片天像按了空格键。
+        if (restPhase === 'air') flightT += dtw;
+        path.getTangentAt((((flightT / LAP + PHASE) % 1) + 1) % 1, _t0);
+        // 位移由**世界航向**积分：总速度 = v·dir，dir = 航线切线绕 Y 转 θ。
+        // 偏移量的变化率就是 v·(dir − 切线)——机头和实际速度方向严格一致，
+        // 不再有「机头转了但身体横着走」的割裂。
+        // θ=0 偏移不动（贴着航线飞）；θ=90° 整份速度横着走；θ=180° 真的掉头。
+        // 速度用航线自己的地面速度（含 boost 与油门），不是常数 140：
+        // 两路速度不一致时，合速度方向就不是 dir，机头又和航迹分家了。
+        const vDrv = LAP_SPEED * (1 + boost * TUNING.boostMul) * driveThr * (1 + TUNING.diveBoost * diveK);
+        _dirV.copy(_t0).normalize().applyAxisAngle(_up, -driveYaw);
+        // t̂ 绕 Y 转θ 的 y 分量不变，所以 dir−t̂ 天然是水平的，不会给
+        // driveOff 带来竖直分量（有的话会直接顶进 bird.position.y）。
+        _offV.copy(_dirV).addScaledVector(_t0, -1).multiplyScalar(vDrv);
+        driveOff.addScaledVector(_offV, dt);
+        // 回航线：只在**松手**时接管，而且很轻（2%/s，上限 10m/s）。
+        // 旧版是 20%/s、上限 160m/s，而且按住时还留 30%——那就是「被绳子拽」
+        // 的体感：还没飞出去就被拉回来了，所以怎么拐都像在轨道上横移。
+        // 上限 10m/s 也是给「机头-航迹夹角」留的：回拉是横着走的，18m/s 叠在
+        // 140m/s 上就是 7° 的侧滑，读起来又是「平移」。10m/s = 4°。
+        {
+          const offLen = driveOff.length();
+          if (!kYaw && offLen > 1) {
+            const pull = Math.min(offLen * 0.02, 10) * dt;
+            driveOff.multiplyScalar(Math.max(0, 1 - pull / offLen));
+          }
+        }
+        // 点翼侧飞：一次点击给一段**有始有终**的压坡转弯，不是一次冲量。
+        // 冲量的峰值偏移只有 4m、压坡 2.5°——在 110m/s 的巡航上看不出来，
+        // 这就是「点右翼没反应」的真身。改成 2.8s 的包络：
+        //   0~0.45s 压进去，0.45~1.95s 保持，1.95~2.8s 回正。
+        // 保持段的幅度是面板上的「点翼转弯」（默认 34m）并配 0.34rad 压坡，
+        // 读起来才是「拐了一下」而不是「抖了一下」。
+        // 默认 34 而不是 26：巡航 140m/s，26m 的横移折成航向只有 ~4°，画面里挪不满一个
+        // 翼展；34m ≈ 5°，加上压坡和机头偏转才够看一眼就认出「往那边走了」。
+        turnAge += dt;
+        const env = turnAge < 0.45 ? turnAge / 0.45
+          : turnAge < 1.95 ? 1
+            : Math.max(0, 1 - (turnAge - 1.95) / 0.85);
+        const steerGoal = turnDir * TUNING.wingTurn * env;
+        const prevSteer = steer;
+        steer += (steerGoal - steer) * (1 - Math.exp(-8 * dt));
+        steerV = (steer - prevSteer) / dt;
+      } else {
+        elapsed = t;
+        flightT = t;    // 截图路径：两个时钟对齐，状态仍是 t 的纯函数
+      }
+
+      // 云影与水面涟漪共用同一个时钟。必须是 t 而不是 performance.now()，
+      // 否则 ?shot&t=N 出来的每一帧都不一样。
+      world.uniforms.uTime.value = t;
+      // 驱动的插值时钟也吃 dt：截图路径 dt=0 时参数原地不动，
+      // URL 组合已经直接进了构造函数，所以首帧就是目标帧。
+      applyClimate(climate.update(dt));
+      // 粒子同样吃 t：位置是闭式解，与 dt 无关，截图路径 dt=0 也照样在动（按 t）。
+      fx.update(t, climate.params);
+      skyMat.uniforms.uTime.value = t;
+      world.uniforms.uDebugClass.value = window.__climateDebug === 'class' ? 1 : 0;
+
+      // 变焦做指数平滑：滚一格是一小步，连滚才走远。
+      // dt=0 是截图路径（状态必须是 t 的纯函数），这时不动 fov。
+      if (dt > 0) {
+        // 加速时把 fov 顶开 2.6°：视野一撑，速度感就有了，
+        // 比加风线便宜，也不会把平涂画面弄脏。
+        fovNow += (fovTarget - fovNow) * (1 - Math.exp(-9 * dt));
+        // 加速的视野读数：点鸟（boost）和按住 W/↑（driveThr）走同一条通道。
+        // 2.4° 实测读不出来（50 → 52.9，得拿尺子量），放到 7° 才有「视野被拉开」
+        // 的那一下：满油门 50 → 58.4。这是屏幕上唯一不会骗人的速度线索——
+        // 高度 300m 以上，地景流速本身就看不出来。
+        // 俯冲再叠 4.5°：一次俯冲是「扎下去」，视野要跟着张开。
+        // 速度读数封顶 +16°：油门上限放到 ×4 之后 (thr−1)×7 会顶到 +21°，
+        // 广角一过 70° 边缘就拉成鱼眼，速度感变成畸变感。
+        // 这个 16° 现在做成滑杆「加速张角」（fovThr）：斜率按同一个比例缩放，
+        // 所以把 16 改成 24 只是把整条曲线拉高，涨满的时机（油门几倍）不变。
+        // 俯冲那 4.5° 不跟着缩——它是俯冲的形状，不是油门的速度读数。
+        const fovK = TUNING.fovThr / 16;
+        camera.fov = fovNow
+          + Math.max(boost * 5.0 * fovK, Math.min((driveThr - 1) * 7.0 * fovK, TUNING.fovThr))
+          + diveK * 4.5;
+        camera.updateProjectionMatrix();
+      }
+      const u = ((flightT / LAP + PHASE) % 1 + 1) % 1;
+
+      path.getPointAt(u, _p);
+      path.getTangentAt(u, _t0);
+      path.getTangentAt((u + 0.004) % 1, _t1);
+
+      _fwd.copy(_t0).normalize();
+      _right.crossVectors(_fwd, _up).normalize();
+      _upv.crossVectors(_right, _fwd).normalize();
+
+      // ── 鸟 ──
+      _m.makeBasis(_right, _upv, _fwd.clone().negate());
+      bird.quaternion.setFromRotationMatrix(_m);
+
+      // 转弯侧倾：水平面内的转向速度
+      const turn = _t0.z * _t1.x - _t0.x * _t1.z;
+      // 侧滑要压坡：向右滑 = 右翼下沉 = rotateZ 取负（与转弯同号规则相反）。
+      // 航线压坡和侧飞压坡必须**各自先饱和、再相加**。旧版是一起塞进
+      // clamp(turn*90 - steer*0.019, -0.6, 0.6)：巡航段实测 |turn| 中位数
+      // 0.0153，×90 = 1.38rad，早就顶死在 0.6 上限，steer 那 ±0.49 加进去
+      // 等于没加——整圈鸟都是一个恒定的 34° 坡，「点右翼不往右滑」的真身
+      // 就是这个，不是点击没接上（steer 实测确实到了 ±26）。
+      // 现在：航线给 0~0.40（23°），侧飞再叠 ±0.40（23°），合计限 0.78（45°）。
+      // 再进一步：二者**同向相加、反向相消**。巡航整圈都在压坡，遇上反向
+      // 的点击时 0.40 抵 0.40 正好抵消到水平（实测 3.9°）——读起来还是
+      // 「点了没反应」。所以点击期间把航线压坡按系数退让（最多退到 25%），
+      // 让侧飞那一路始终占主导：反向时净剩 0.30（17°）仍朝点击方向，同向时 0.50。
+      const bankPath = THREE.MathUtils.clamp(turn * 34, -0.40, 0.40);
+      // 手动转向和点翅膀是**同一件事的两种驱动**：都写「横向 + 转向」，
+      // 所以让位系数也共用——任一路在动，航线自带的压坡就退到 25%。
+      const steerW = Math.max(Math.abs(steer) / 34, Math.min(1, Math.abs(bankNow) / TUNING.bank));
+      // 压坡直接用 bankNow：它就是驱动航向的那个状态，画面里的坡和转弯
+      // 严格同步（旧版用 -sin(θ)×0.85，θ 是角度的积分，坡度比转弯慢半拍，
+      // 而且 θ=180° 时坡自动收平，掉头过程中读完像「卡住了」）。
+      const bank = bankPath * (1 - 0.75 * steerW) - steer * 0.0118 + bankNow;
+      // **先偏航、再压坡**，顺序不能反。
+      // rotateZ 会把机身的局部 Y 轴一起压歪 41°，之后再做 rotateY，转轴是
+      // 那根歪掉的轴——水平面里只转得出 θ·cos(坡) 的角度。实测 θ=45° 时机头
+      // 只转了 39°，而航迹是真的 45°：机头指向和实际去向差 6°，读起来就是
+      // 侧着平移。先偏航（转轴还是竖直的）再压坡，机头才和航迹对得上。
+      bird.rotateY(-steer * 0.008 - driveYaw);
+      bird.rotateZ(THREE.MathUtils.clamp(bank, -0.85, 0.85));
+      // 俯冲：机头压下去的角度**就是**面板上的俯冲角度（rotateX 正 = 抬头，
+      // 和落地那段的 0.32 同号规则）。掉高也是按同一个 tan(角度) 算的，
+      // 所以机头和航迹不会各说各的——旧版机头钉死 20°、时长拉长后航迹只有 3°，
+      // 读起来是「20° 的姿势在平飞」，时长那一根滑杆自然就「没用」了。
+      // 满油门再压 5°：提速时鸟自己会低头收成一条流线，这是「快了」的剪影读数。
+      const thrK = THREE.MathUtils.clamp((driveThr - 1) / 1.2, 0, 1);
+      const divePitch = THREE.MathUtils.degToRad(TUNING.diveAngle);
+      bird.rotateX(Math.sin(t * 1.6) * 0.05 - divePitch * diveK - 0.09 * thrK);
+
+      bird.position.copy(_p);
+      // 俯冲同时往下扎：光低头不掉高，读起来是「贴着航线磕了个头」。
+      // 掉高 = tan(俯冲角度) × 俯冲速度 × 扎下去那半程的秒数，见 diveDropWanted。
+      // liftBounce 是撞上下限那一下的回弹，只动位置不动 driveLift——
+      // 限位本身还是硬的，回弹只是「撞上了」的读数。
+      // 掉高按 diveRoom 收：贴着谷地/城堡按空格会一头扎进地里，余量这一帧就有。
+      bird.position.y += Math.sin(t * 1.55) * 0.9 + driveLift + liftBounce
+        - Math.min(diveDropWanted(), diveRoom) * diveK;
+      // 点翼侧飞：那 34m 是贴着机身的，跟着航线系的 right 轴走。
+      // （手动驾驶的位移不走这里——它存在世界坐标里，见 driveOff。）
+      _lat.copy(_right).multiplyScalar(steer);
+      bird.position.add(_lat);
+      // 驾驶位移是**世界坐标**的，直接加，不再按航线系投影
+      bird.position.add(driveOff);
+      _fwdH.set(_t0.x, 0, _t0.z);
+      if (_fwdH.lengthSq() > 1e-6) _fwdH.normalize(); else _fwdH.set(0, 0, 0);
+      // 相机与 QA 读的两个标量：偏移在机身右向 / 航线切向上的投影。
+      // 只是读数，位置本身已经由 driveOff 决定了。
+      driveLat = driveOff.dot(_right);
+      driveFwd = driveOff.dot(_fwdH);
+      driveLatV = _offV.dot(_right);
+      // 世界半径边界。**只推位置**读起来是「被一堵看不见的墙挡住、侧着滑走」，
+      // 用户的原话是「靠近山脉的时候会自动掉头」。真实飞机被山挡住是
+      // **转**：所以越界时同时把机头顺着边界掰回来（选减小外指分量的那一侧），
+      // 位置回推只留一半——转弯先到位，位置自然就不出界了。
+      if (dt > 0) {
+        const r = Math.hypot(bird.position.x, bird.position.z);
+        if (r > TUNING.radius) {
+          const over = r - TUNING.radius;
+          const nx = bird.position.x / r, nz = bird.position.z / r;
+          // 选转向：把当前速度方向试转 +0.1rad，哪边外指分量更小就往哪边转
+          _edgeT.copy(_dirV).applyAxisAngle(_up, 0.1);
+          const out0 = _dirV.x * nx + _dirV.z * nz;
+          const out1 = _edgeT.x * nx + _edgeT.z * nz;
+          driveYaw += (out1 < out0 ? -1 : 1) * 0.55 * dt;
+          turnIdle = 0;                      // 这是「被边界带着转」，不算闲置
+          const back = Math.min(over, (10 + over) * dt);
+          bird.position.x -= nx * back;
+          bird.position.z -= nz * back;
+          // 修正量写回世界偏移——只改这一帧的位置，下一帧又会从旧偏移重建出去
+          driveOff.x -= nx * back;
+          driveOff.z -= nz * back;
+          if (!edgeShown) { edgeShown = true; toast('到头了 · 前面是群山'); }
+        } else if (edgeShown && r < TUNING.radius - 220) {
+          edgeShown = false;                 // 退回内圈才重新武装，贴着边界不反复弹
+        }
+      }
+
+      // ── 净空：山体 / 地形 / 城堡 ───────────────────────────────
+      // 飞行边界放开到 3km 之后，航线会切进近山，而近山是独立的网格——
+      // heightAt 里查不到它，「离地限位」那一套完全不管用。城堡同理：主堡屋顶
+      // 322m，地形才 152m，落到「地形净空」上等于没有。三层各取一份余量，
+      // 谁高听谁的，最后把鸟抬到最上面那层 + 余量。
+      // 往上快、往下慢：抬起来是气流托着，落回去是滑翔，而不是一秒掉四百米。
+      // 硬钳（直接把 y 设成山高）读起来是撞天花板，不做。
+      //
+      // 地形和城堡只在 air 相位套：起降是编排好的航线，台面就在院内、城墙内侧，
+      // 按「地形 + 15m」抬会把降落顶回去。山体那一层照旧全程有效——降落航线
+      // 是从当前位置现做的，也可能跨过山脚。
+      {
+        const px = bird.position.x, pz = bird.position.z;
+        let need = ridgeAt(px, pz) + TUNING.ridgeClear;
+        if (restPhase === 'air') {
+          need = Math.max(need,
+            world.heightAt(px, pz) + GROUND_CLEAR,
+            castleTopAt(px, pz) + TUNING.castleClear);
+        }
+        const want = Math.max(0, need - bird.position.y);
+        if (dt > 0) {
+          const lam = want > terrLift ? 2.6 : 0.9;
+          const prev = terrLift;
+          terrLift += (want - terrLift) * (1 - Math.exp(-lam * dt));
+          terrLiftV = (terrLift - prev) / dt;
+        } else {
+          terrLift = want;      // 截图路径：状态必须仍然是 t 的纯函数
+          terrLiftV = 0;
+        }
+        bird.position.y += terrLift;
+        // 被山托着爬升时抬一点机头。只位移不抬头，读起来是坐电梯。
+        if (terrLiftV > 0.5) bird.rotateX(Math.min(0.26, terrLiftV * 0.006));
+      }
+
+      // ── 起降 ──────────────────────────────────────────────────
+      // 这里先记下这一帧的「空中位姿」：起飞的终点就是它。
+      // flightT 在落地期间冻结，所以它是个常量，不会在过渡中漂。
+      _airPos.copy(bird.position);
+      _airQ.copy(bird.quaternion);
+      restW = 0;
+      if (dt > 0 && (restPhase === 'descend' || restPhase === 'ascend')) {
+        restK = Math.min(1, restK + dt / restDur);
+      }
+      if (restPhase === 'descend') {
+        // 过渡期间位置由航线接管：侧飞偏移要同时从鸟和机位上退掉，
+        // 不然机位还带着一段 stale 的横移，画面会歪着落下来
+        _lat.set(0, 0, 0); steer = 0;
+        const s = restK;                       // 曲线按弧长采样 = 匀速，落地才稳
+        _path.at(s, _rp);
+        _path.tangent(s, _rt);
+        _path.tangent(Math.min(1, s + 0.012), _rt2);
+        bird.position.copy(_rp);
+        // 朝向取切线。旧版是「位置走直线、姿态 slerp 到终点朝向」，
+        // 速度方向和机头差着 180°，读出来就是倒着退下去。
+        _fwd.copy(_rt).normalize();
+        _right.crossVectors(_fwd, _up).normalize();
+        _upv.crossVectors(_right, _fwd).normalize();
+        _m.makeBasis(_right, _upv, _fwd.clone().negate());
+        bird.quaternion.setFromRotationMatrix(_m);
+        // 压坡：与巡航段同一套「切线叉乘」判据，只是系数按环绕半径重新标定——
+        // 环绕一圈的曲率只有掠过城堡时的十分之一，用 90 会一路压满。
+        const turnR = _rt.z * _rt2.x - _rt.x * _rt2.z;
+        bird.rotateZ(THREE.MathUtils.clamp(turnR * 14, -0.45, 0.45));
+        // 拉平：最后 15% 抬头，触地时已经是 18° 仰角
+        bird.rotateX(_s01((s - 0.85) / 0.15) * 0.32);
+        // 最后 6% 把姿态并回「站在台面上」那个朝向，触地不跳
+        if (s > 0.94) bird.quaternion.slerp(_padQ, _s01((s - 0.94) / 0.06));
+        // 机位不在进场途中切基向。它要一直跟着鸟的机头，直到触地那一刻——
+        // 在离地 100m 处就把「落地机位」的固定朝向混进来，等于换了一台
+        // 卡在城墙内侧、对着主堡的摄影机：塔楼会横切画面，鸟跟城堡糊在一起。
+        // 触地之后再花 0.8s 把机位摆正（下面 ground 分支），那才是它该出现的时候。
+        restW = restWStart;
+        legW = _s01((s - 0.80) / 0.13);
+        foldW = _s01((s - 0.93) / 0.07);
+        if (restK >= 1) {
+          groundT0 = t;
+          setRest('ground', 1);
+          toast('休息中 · 点它叫它起飞');
+        }
+      } else if (restPhase === 'ground') {
+        // 落地相机的基向是「架好的摄影机」：不跟鸟的朝向走，永远对着主堡。
+        // 但**第一帧必须接住俯冲末段的朝向**——空气段每帧都会把 _fwd 改回航线
+        // 切线，这里要是直接写 _gFwd，俯冲时的向下分量（45°）会在触地一帧内
+        // 被抹平，机位跳十米。用进入 ground 那一刻记下的 _restFwd 起步，
+        // 剩下的 5° 由 restW 的 1.5s 斜坡慢慢并到 _gFwd。
+        _fwd.copy(_restFwd);
+        _right.crossVectors(_fwd, _gUp).normalize();
+        _upv.crossVectors(_right, _fwd).normalize();
+        // 小范围散步：台面上一个极慢的椭圆环，机头朝切线。
+        // 半径 5×3.4 刚好在落地圈里，走多久都掉不下台面。
+        // 它必须是 t 的纯函数——落地状态下截图也得是确定的一帧。
+        // 圆弧用 2.5s 渐入：触地那一刻鸟正好在台心，直接套椭圆会瞬移三米。
+        const w = t * 0.24, er = _s01((t - groundT0) / 2.5);
+        const wx = Math.cos(w) * 4.2 * er, wz = Math.sin(w) * 2.9 * er;
+        bird.position.set(PAD_POS.x + wx,
+          PAD_STAND + Math.abs(Math.sin(t * 2.1)) * 0.16 * er, PAD_POS.z + wz);
+        // 本地 -Z 是机头：朝向取速度方向，它才像在「走」而不是在原地转
+        _walkV.set(-Math.sin(w) * 4.2, 0, Math.cos(w) * 2.9).normalize();
+        _restE.set(0.05, Math.atan2(-_walkV.x, -_walkV.z), Math.sin(t * 0.9) * 0.03);
+        bird.quaternion.setFromEuler(_restE);
+        restW = _s01((t - groundT0) / 1.5);
+        legW = 1; foldW = 1;
+      } else if (restPhase === 'ascend') {
+        _lat.set(0, 0, 0); steer = 0;
+        const s = restK;
+        _path.at(s, _rp);
+        _path.tangent(Math.min(1, s + 0.012), _rt);
+        _path.tangent(Math.min(1, s + 0.024), _rt2);
+        bird.position.copy(_rp);
+        _fwd.copy(_rt).normalize();
+        _right.crossVectors(_fwd, _up);
+        // 起飞第一段几乎是垂直的，叉乘会退化——用台面朝向兜底
+        if (_right.lengthSq() < 1e-4) _right.crossVectors(_gFwd, _gUp);
+        _right.normalize();
+        _upv.crossVectors(_right, _fwd).normalize();
+        _m.makeBasis(_right, _upv, _fwd.clone().negate());
+        bird.quaternion.setFromRotationMatrix(_m);
+        const turnR = _rt.z * _rt2.x - _rt.x * _rt2.z;
+        bird.rotateZ(THREE.MathUtils.clamp(turnR * 14, -0.45, 0.45));
+        // 起步的 30% 并回「站在台面上」的姿态：不然一离地机头就跳 180°
+        if (s < 0.30) bird.quaternion.slerp(_restFromQ, _s01(1 - s / 0.30));
+        restW = THREE.MathUtils.lerp(restWStart, 0, _s01(s / 0.35));
+        legW = 1 - _s01(s / 0.10);
+        foldW = 1 - _s01(s / 0.14);
+        if (restK >= 1) {
+          setRest('air', 1);
+          restW = 0; legW = 0; foldW = 0;
+        }
+      }
+
+      // ── 翅膀 ──
+      // 振幅压到 0.38：再大翼面会立起来，把身体和骑手整个挡住。
+      // 相位让 t=4 落在大致展平的姿态上——那是主镜头的构图。
+      // 基线抬到 0.26（≈15°上反角）：完全展平时追尾机位只看得到一片平板，
+      // 上反角让两翼从背后读成 V 形，身体和骑手才不会全被翼面盖住。
+      // 进场/离场不能一直按巡航的振幅扇：滑翔时翼几乎不动（贴着一片平板滑下来），
+      // 触地前那两秒才猛扇几下刹车。频率不动、只动振幅——改频率会让相位跳一下。
+      let flapMod = 1;
+      if (restPhase === 'descend') flapMod = THREE.MathUtils.lerp(0.22, 1.3, _s01((restK - 0.74) / 0.14));
+      else if (restPhase === 'ascend') flapMod = THREE.MathUtils.lerp(1.3, 0.9, _s01(restK / 0.35));
+      const flap = Math.sin(t * 3.1) * 0.38 * flapMod + 0.26;
+      const fold = Math.cos(t * 3.1) * 0.09;
+      // 落地收翼。三个参数各管一件事，缺一个都不像：
+      //   rotation.y（后掠）——翼尖指向尾巴，不然两片 7m 板会像伞一样撑在身侧；
+      //   rotation.z（下沉）——翼面垂下来贴在身侧，不是平摊在台面上；
+      //   rotation.x（扭转）——把翼面转成斜面，收起来的翅膀是「一叠」不是「一张」。
+      // 后掠不能给到 73°：两翼会在尾巴上合拢成一张桌子，把身体和腿全挡在下面。
+      // 比例放到 0.72——真实的收翼是折在腕关节上的，全长的一半才是露在外面的那截。
+      const rk = foldW;
+      const breath = Math.sin(t * 1.7) * 0.025;
+      wingR.rotation.x = 0.35 * rk;
+      wingR.rotation.y = THREE.MathUtils.lerp(-0.14 + fold, -0.95, rk);
+      wingR.rotation.z = THREE.MathUtils.lerp(flap, -0.25 + breath, rk);
+      wingL.rotation.x = 0.35 * rk;
+      wingL.rotation.y = THREE.MathUtils.lerp(0.14 - fold, 0.95, rk);
+      wingL.rotation.z = THREE.MathUtils.lerp(-flap, 0.25 - breath, rk);
+      const ws = THREE.MathUtils.lerp(1, 0.62, rk);
+      wingR.scale.setScalar(ws);
+      wingL.scale.set(-ws, ws, ws);
+      // 腿：飞行时收在腹下（1.05 ≈ 水平后收），落地撑直。
+      // 少了这一下，鸟会像「站在两根不存在的柱子上」。
+      // 伸腿比收翼早：鸟是先把脚递到前面去迎地面，再折翅膀。
+      if (legW > 0.001) {
+        for (let i = 0; i < birdLegs.length; i++) {
+          birdLegs[i].rotation.x = THREE.MathUtils.lerp(1.05, 0.10, legW);
+        }
+      } else if (birdLegs.length) {
+        birdLegs[0].rotation.x = 1.05;
+        birdLegs[1].rotation.x = 1.05;
+      }
+
+      // ── 鸟头 ──
+      // 慢速左右张望：主镜头下 t=4 约 0.9rad，喙正好侧向剪影
+      if (headPivot) headPivot.rotation.y = 0.55 + Math.sin(t * 0.42) * 0.34;
+      if (headPivot) headPivot.rotation.z = Math.sin(t * 0.31 + 1.1) * 0.07;
+
+      // ── 骑手 ──
+      updateScarf(t);
+      updateSkirtHem(t);
+      if (hairStrandsRef) {
+        // 马尾是挂在耳后的两束，风一吹主要往两侧甩——只动 rotation.x
+        // 会变成两条前后点头的虫子。
+        for (const h of hairStrandsRef) {
+          // 摆动加在 mount 的局部欧拉角上（默认 0），基线由四元数定死
+          h.mesh.rotation.z = Math.sin(t * 4.6 + h.phase) * 0.16;
+          h.mesh.rotation.x = -Math.sin(t * 3.7 + h.phase * 1.4) * 0.09;
+        }
+      }
+
+      // ── 鸟群扇翅 ──
+      for (const b of flockBirds) {
+        const f = Math.sin(t * 6.2 + b.phase) * 0.85;
+        const sy = Math.sin(f) * 0.55;
+        for (let i = 0; i < b.pos.count; i++) b.pos.setY(i, b.oy[i] + b.ax[i] * sy);
+        b.pos.needsUpdate = true;
+      }
+
+      // ── 风车 ──
+      for (let i = 0; i < windmills.length; i++) {
+        windmills[i].rotation.z = -t * (i ? 0.42 : 0.58);
+      }
+
+      // ── 旗 ──
+      for (const f of flags) {
+        f.mesh.rotation.y = Math.sin(t * 2.1 + f.phase) * 0.28;
+        f.mesh.rotation.z = Math.sin(t * 3.0 + f.phase) * 0.10;
+        f.mesh.position.y = f.base.y + Math.sin(t * 2.6 + f.phase) * 0.25 * f.s;
+      }
+      // 起降架的三角旗：频率比城头那几面快一点，才算「空地上的风」
+      PERCH.flag.rotation.y = Math.sin(t * 1.9) * 0.42;
+      PERCH.flag.rotation.z = Math.sin(t * 2.7 + 0.6) * 0.12;
+
+      // ── 相机 ──
+      // 挂在鸟的正后方。这条路成立的前提是航线本身「朝城堡飞」——
+      // 相机与切线平行，所以只有航线指向城堡时，城堡才落在鸟的背后。
+      // 略向右 3 个单位错开正中，得到 3/4 后侧视角，翼面和身体不会互相重叠。
+      if (followCam) {
+        // 机位基：空中沿航线（与原来逐像素一致），落地切到「固定朝向」。
+        // 鸟在院子里会转圈，相机要是跟着它的机头转，画面就成了绕着鸟公转；
+        // 落地之后该是「一架架好的摄影机」，只跟位置不跟朝向。
+        _gRight.crossVectors(_gFwd, _gUp).normalize();
+        // 方位角**跟航向走**（追尾机位），只往城堡那侧偏 17°。
+        // 早先为了让城堡常驻画框，机位锁在「城堡→鸟」径向——代价是机位
+        // 一直在侧着看，读者看不到「鸟往哪飞」，画面背景常常只剩远山。
+        // 现在改回追尾：视线顺着鸟的机头，背景就是它要飞进去的地方。
+        // 三条纪律不能丢：
+        //   ① 起飞第一段航线近乎竖直，切线水平分量只剩 0.57，方位角是噪声
+        //      （曾实测交班单帧机位横移 34m）。所以按水平分量长度在
+        //      azG（地面罗盘方位）与航向之间混：hl < 0.45 纯 azG。
+        //   ② 机头偏角要算进去——driveYaw 已经让鸟转身，机位不跟就等于
+        //      鸟横着飞，掉头时更会变成「镜头看着它飞远」。
+        //   ③ 侧偏用 sin(差角)：城堡在正前/正后时偏置归零，侧对时最大。
+        //      这样既能把村庄带进画框，又不会在城堡绕到背后时突然翻边。
+        // 仰角仍按 restW 在「航线切线」与「台面朝向」之间混，只钳上侧 22°：
+        // 再陡的爬升也不会把机位甩到鸟正下方，下侧不钳，俯冲段的机位形状
+        // （diveW 摊平）保持原样。
+        const azG = Math.atan2(-_gFwd.x, -_gFwd.z);
+        const elF = Math.asin(THREE.MathUtils.clamp(_fwd.y, -1, 1));
+        const elG = Math.asin(THREE.MathUtils.clamp(_gFwd.y, -1, 1));
+        const el = Math.min(elF + (elG - elF) * restW, 0.38);  // 0.38rad ≈ 22°
+        // 地面：机位是架好的固定机位，方位一律 azG（跟航向会绕鸟公转）
+        const groundW = restPhase === 'ground' ? 1 : 0;
+        const hl = Math.hypot(_fwd.x, _fwd.z);
+        // 再来一道**高度闸**：鸟还在院墙里时（起降台到塔尖有 55m），机位必须
+        // 留在 azG 那一侧——院里的鸟被塔楼挡住，镜头跟着航向转过去就是
+        // 「看着一座城堡、鸟没了」。高过塔尖之后才允许并到航向。
+        const hw = (1 - groundW) * _s01((hl - 0.45) / 0.30)
+          * _s01((bird.position.y - PAD_STAND) / 55);
+        // 航迹方位（不含机头偏角）：起飞段的切线方位会在 hl 门限附近一帧翻
+        // 110°，实测机位瞬移 71m。所以这一项**只给它限速平滑**，手动机头偏角
+        // 不参与平滑（否则按键转向会拖泥带水）。
+        let dH = Math.atan2(-_fwd.x, -_fwd.z) - azG;
+        dH = Math.atan2(Math.sin(dH), Math.cos(dH));
+        const azBaseGoal = azG + dH * hw;
+        if (dt <= 0 || camAzS === null) {
+          camAzS = azBaseGoal;          // 截图路径：方位必须是 t 的纯函数
+        } else {
+          const d = Math.atan2(Math.sin(azBaseGoal - camAzS), Math.cos(azBaseGoal - camAzS));
+          const step = THREE.MathUtils.clamp(
+            d * (1 - Math.exp(-9 * dt)), -2.6 * dt, 2.6 * dt);  // ≤149°/s
+          camAzS += step;
+        }
+        // 机头偏角按 hw 加权：起飞竖直段机位还钉在 azG 上，转头不该带着它甩
+        let az = camAzS - (driveYaw + steer * 0.008) * hw;
+        {
+          // 侧偏朝城堡：dC 是「城堡方向」相对机位方位的差角
+          let dC = Math.atan2(bird.position.x, bird.position.z) - az;
+          dC = Math.atan2(Math.sin(dC), Math.cos(dC));
+          az += CAM_SIDE * Math.sin(dC) * (1 - groundW) * (1 - restW);
+        }
+        const ce = Math.cos(el);
+        _camFwd.set(-Math.sin(az) * ce, Math.sin(el), -Math.cos(az) * ce);
+        _camUp.copy(_up).lerp(_gUp, restW).normalize();
+        // 必须正交化：机位 = 鸟 − camFwd·back + camUp·high，up 只要带一丝沿视线的
+        // 分量，就会被 back 一起放大。俯冲时视线下压 45°，世界 up 与视线夹角 135°，
+        // 14m 的 up 里有 10m 顺着视线往后——挂距实测 51m；而俯冲末段 `diveW>0`
+        // 那段又把 _camUp 重算出垂直版本，于是 `restK` 一过 0.84，机位一帧收回 13m。
+        // 那不是「俯冲的强调」，是一帧瞬移。
+        _camRight.crossVectors(_camFwd, _camUp).normalize();
+        _camUp.crossVectors(_camRight, _camFwd).normalize();
+        // 落地后机位收短并压低：庭院只有 100m 见方，40m 的后退位快贴到城墙了；
+        // 高度也不能照搬——14m 高看下去全是台面，主堡和天空全被挤出画框。
+        //
+        // 最后那 16% 的俯冲段要单独处理，两件事：
+        //   1) 方向摊平——切线是 45° 往下的，机位照着切线挂就等于挂到城墙
+        //      雉堞的高度上，塔顶横切画面。只保留方位角（往哪个方向进院子），
+        //      仰角自己定，摄影机不跟着扎下去；
+        //   2) 退 18m、升 10m——从「贴着塔顶」拉到「越过矮墙看整个庭院」。
+        // 触地之后再花 1.5s 把机位收回来（ground 分支的 restW 斜坡）。
+        // 触地之后 diveW 不能立刻归零：它在俯冲末段已经推到 1（机位退了 18m、
+        // 升了 10m），而 restW 要 1.5s 才爬到 1——中间这一帧机位会瞬间掉 20m。
+        // 让它和 restW 用同一条斜坡收，交接就是连续的。
+        const diveW = restPhase === 'descend'
+          ? _s01((restK - 0.84) / 0.16)
+          : restPhase === 'ground' ? 1 - _s01((t - groundT0) / 1.5) : 0;
+        if (diveW > 0) {
+          _camFwd.y *= (1 - 0.85 * diveW);
+          _camFwd.normalize();
+          _camUp.crossVectors(_camRight, _camFwd).normalize();
+        }
+        // 触地前把「俯冲加长」和那 40m 后退**一起**收回。
+        // 之前只收 diveW、40m 一直挂到 restW 爬到 1 才收到 24：可鸟停在台面
+        // 上时它离城堡轴心只有 104m，机位在它外侧 40m 就是 r=144~153——
+        // 城墙正好在 r≈150、高 152~191，落地后那一秒画面整屏是墙的背面
+        // （实测 cam r=153.0 / y=190.6，雉堞顶 191，一条暗缝是墙板拼缝）。
+        // 现在用 tuck 在最后 12% 航程把机位收到落地位形：鸟 r=150 那一帧
+        // 机位在 r≈183、y≈217（城墙外侧、雉堞顶之上），进院子后才落到 r=128。
+        // 只有 descend/ground 用 tuck：air 和 ascend 必须保持原来的 40−16·restW，
+        // 否则巡航那 40m 的挂距、起飞那段由近到远的拉开全被它压成 24。
+        const tuck = restPhase === 'ground' ? 1
+          : restPhase === 'descend' ? _s01((restK - 0.88) / 0.12) : 0;
+        // 加速时挂距拉长 7m：速度翻倍如果只在「地面跑得更快」上体现，
+        // 坐着看只有背景变糊；机位退后一点点，画面里能读到「被甩在后面」。
+        const back = THREE.MathUtils.lerp(
+          40 - 16 * restW + 18 * diveW + 7 * Math.max(0, driveThr - 1), 24, tuck);
+        const high = restPhase === 'ground'
+          ? 14 - 6 * restW
+          : THREE.MathUtils.lerp(14 - 6 * restW + 10 * diveW, 14, tuck);
+        // 画幅补偿：three 的 fov 是**竖直**的，横屏 16:9 与竖屏 0.85 的水平
+        // 视角差 1.7 倍。实测同一只鸟（翼展 22m）在横屏占画宽 20%，竖屏就占
+        // 34%——背景只剩两条边，「往前飞」没有可参照的地景窗口，读出来是
+        // 「飞不动」。按画幅整体后退（back/high/side 同比缩，构图不变只是站远）。
+        // 横屏 aspect ≥ 1.35 时 frameK = 1，桌面端构图一点不动。
+        const frameK = THREE.MathUtils.clamp(1.35 / Math.min(camera.aspect || 1.78, 1.35), 1, 1.62);
+        _camGoal
+          .copy(bird.position)
+          .addScaledVector(_camFwd, -back * frameK)
+          .addScaledVector(_camUp, high * frameK)
+          .addScaledVector(_camRight, (8.0 + 8.0 * restW) * frameK);
+
+        // 手持感：两个不同周期的微小抖动，比单正弦更像呼吸
+        _camGoal.x += Math.sin(t * 0.63) * 0.55 + Math.sin(t * 1.47) * 0.22;
+        _camGoal.y += Math.sin(t * 0.91 + 1.3) * 0.42;
+
+        // 用户偏移：绕鸟做 yaw/pitch（默认视角已经不错，这里只是微调）
+        _camGoal.sub(bird.position);
+        _camGoal.applyAxisAngle(_up, viewYaw);
+        _camGoal.applyAxisAngle(_right, viewPitch);
+        _camGoal.add(bird.position);
+
+        // 侧滑时相机只跟 35%：鸟在画框里偏出去一点，侧飞才读得出来；
+        // 全跟等于没发生，一点不跟又会把鸟甩出画面。
+        // **只补点击这一路**：驾驶的横移不能补。机位是从 bird.position 推出来的，
+        // 鸟已经带着 driveLat 走了，再补就等于让镜头额外侧移 90m——机位挂在鸟
+        // 侧后方 45°、挂距从 42m 拉到 56m，鸟在画面里一下缩掉三分之一。
+        _camGoal.addScaledVector(_right, steer * 0.35 * (1 - restW));
+
+        // ── 起飞段不许把机位挂到院墙外 ────────────────────────────
+        // 鸟的起飞航线是往外走的（r 105→126），机位又是「鸟 + 24~40m 外推」，
+        // 两下一加正好抵到院墙。实测 y≈178 那一帧相机离墙只剩 0.57m——而墙的
+        // 描边是「反面渲染 + 放大 3.5%」的壳（150m 的环就是 5m 厚一层），相机
+        // 一进这层壳，整屏就是墨紫，这就是「起飞蓝屏、卡顿闪烁」。
+        // 收法：起飞段把「超出院子的那截半径」压到 12%，爬到塔尖之上
+        // （y 240→285）再整个放开；压缩量按 restK 渐入，起飞第一帧不位移。
+        if (restPhase === 'ascend') {
+          const rad = Math.hypot(_camGoal.x, _camGoal.z);
+          if (rad > YARD_R) {
+            const open = _s01((_camGoal.y - 240) / 45);
+            const sq = _s01(restK / 0.12) * (1 - open);
+            const rT = rad + (YARD_R + (rad - YARD_R) * 0.12 - rad) * sq;
+            _camGoal.x *= rT / rad;
+            _camGoal.z *= rT / rad;
+          }
+        }
+
+        // 看点不能用「鸟与城堡在世界坐标里按比例插值」——两者相距四百多米，
+        // 插值 5% 就是二十多米的位移，在三十米外的相机上等于几十度的视角跳变，
+        // 鸟会直接被甩出画面。改成**两个归一化方向的线性混合**，偏移量是角度。
+        // 城堡离得远时才往它那边偏一点（远看要把城堡留在画面里）；
+        // 掠到城堡跟前就收掉偏置，否则相机会向下压、鸟被顶到画面顶端。
+        // 看点用鸟的真实位置（不减掉上下浮动）：它该在画框里轻轻起伏，
+        // 把 bob 也跟住等于把它熨平。
+        _toBird.copy(bird.position).sub(_camGoal).normalize();
+        _toCastle.subVectors(CASTLE_FOCUS, _camGoal).normalize();
+        const dCastle = Math.hypot(bird.position.x, bird.position.z);
+        const bias = 12 * THREE.MathUtils.clamp((dCastle - 260) / 380, 0, 1);
+        _look.copy(_camGoal).addScaledVector(_toBird, 100).addScaledVector(_toCastle, bias);
+        _look.y -= 2.0;
+        // 侧飞时视线往弯内偏 ≤6°：机位被城堡锁住、鸟又钉在正中，
+        // 横移在画面上就只剩压坡一条线。偏这么一点，鸟会滑到画框一侧，
+        // 「往哪边飞」才读得出来。符号实测：绕 +Y 正转 = 视线偏左 = 鸟偏右。
+        const lookW = THREE.MathUtils.clamp(driveLatV / 140, -1, 1);
+        if (Math.abs(lookW) > 1e-3) {
+          _toBird.copy(_look).sub(_camGoal).normalize();
+          _toBird.applyAxisAngle(_up, lookW * 0.13);
+          _look.copy(_camGoal).addScaledVector(_toBird, 100);
+        }
+        // 升降同样要读数：机位硬挂在鸟身上，爬升时鸟在画面里一动不动，
+        // 只有地面往下滑——远处 300m 高空那点位移读不出来。视线往上避开
+        // 一点，鸟就升到画框上方、地平线沉下去，「在爬」一眼可见。
+        // 读数用实测速率（liftRate），键盘和触控板才是同一套手感。
+        const liftLook = THREE.MathUtils.clamp(liftRate / 220, -1, 1);
+        if (Math.abs(liftLook) > 1e-3) {
+          _toBird.copy(_look).sub(_camGoal).normalize();
+          _toBird.applyAxisAngle(_right, -liftLook * 0.09);
+          _look.copy(_camGoal).addScaledVector(_toBird, 100);
+        }
+        // 俯冲：视线跟着往下压 0.12rad（7°）。机位本身不跟——视线一压，
+        // 地面就在画框里铺开、「要扎下去了」有了方向；机身抬头低头
+        // 单独靠 bird.rotateX，两者分开才不像镜头被人推了一把。
+        if (diveK > 1e-3) {
+          _toBird.copy(_look).sub(_camGoal).normalize();
+          _toBird.applyAxisAngle(_right, -diveK * 0.18);
+          _look.copy(_camGoal).addScaledVector(_toBird, 100);
+        }
+        // 落地时把视点抬一点：站在台面上的鸟只有画面下三分之一，
+        // 抬 7m 让它陪着主堡和天空一起入画
+        _look.y += 12.0 * restW;
+
+        // ── 抬头一拍 ────────────────────────────────────────────
+        // 整圈只有一次：镜头抬到接近水平，太阳和云隙光扇才真正进画。
+        // 不抬的时候太阳永远在画外 42~49°——天空 shader 的光扇再好也只是
+        // 画面边缘的一小条。抬起来这一拍，鸟落到画框下沿、天光占上半屏，
+        // 是这条片子里唯一的「大场面」。
+        //
+        // 用**环形高斯**而不是正弦：正弦段的两端有拐点，镜头会在进出时抖一下；
+        // 高斯进出都是零斜率。宽度按环长算（sigma 0.045 ≈ 2.9 秒），
+        // 峰位对齐太阳最正的那一段（u≈0.886，t≈48）。
+        // 落地时 u 是冻结的，这个高斯会停在某个非零值上不动——乘 (1-restW) 关掉它，
+        // 否则落地期间镜头会一直歪着一个固定的角度。
+        const liftW = ((((u - 0.886) % 1) + 1.5) % 1) - 0.5;
+        const lift = 0.24 * Math.exp(-(liftW * liftW) / (2 * 0.045 * 0.045)) * (1 - restW);
+        if (lift > 1e-4) {
+          _toBird.copy(_look).sub(_camGoal).normalize();
+          _toBird.applyAxisAngle(_right, lift);   // 绕机体右轴「抬头」（符号实测：+ 才是抬头）
+          _look.copy(_camGoal).addScaledVector(_toBird, 100);
+        }
+
+        camera.position.copy(_camGoal);
+        camera.lookAt(_look);
+      } else {
+        // 自由视野只负责「看」：位置由拖拽/右键拖平移给出。
+        // 键盘不再能飞相机——驾驶键一律先跟回鸟（见 keydown），
+        // 否则按下 ↑ 会发现手里握着的是一台没有油门曲线的摄影机，
+        // 而人根本不知道自己已经脱离跟随了。
+        if (dt > 0) {
+          // 钳制：钻到地形下面会看到一片空洞，飞出世界半径会看到边界
+          freePos.y = THREE.MathUtils.clamp(freePos.y, TUNING.freeMinY, TUNING.freeMaxY);
+          const fr = Math.hypot(freePos.x, freePos.z);
+          if (fr > TUNING.freeMaxR) {
+            freePos.x *= TUNING.freeMaxR / fr;
+            freePos.z *= TUNING.freeMaxR / fr;
+          }
+        }
+        camera.position.copy(freePos);
+        camera.rotation.set(freePitch, freeYaw, 0, 'YXZ');
+      }
+
+      // ── 景深 ──
+      // 焦点锁鸟（主体永远清楚）。但滚轮拉长焦看地面时要收光圈：
+      // 「放大看清村镇和城堡」是这条片子的硬需求，长焦下还压一档虚化，
+      // 远处建筑就永远是一团糊——观察权和电影感在这里选观察权。
+      if (ctx.pipeline) {
+        const bp = ctx.pipeline.bokehPass;
+        if (followCam) {
+          ctx.pipeline.setFocus(Math.max(4, camera.position.distanceTo(bird.position)));
+          if (bp) {
+            const zoomIn = THREE.MathUtils.clamp((TUNING.fovBase - camera.fov) / 22, 0, 1);
+            bp.uniforms.aperture.value = 3.6e-6 * (1 - zoomIn * 0.9);
+          }
+        } else {
+          // 自由视野里没有「主体」，焦点概念失效：焦点推远 + 光圈收到几乎全清晰，
+          // 把「站在空中观察」这个用途做实。
+          ctx.pipeline.setFocus(300);
+          if (bp) bp.uniforms.aperture.value = 3.6e-6 * 0.12;
+        }
+      }
+
+      // ── 体积光强度 ──
+      // 逆光才看得见光柱：镜头越接近「朝着太阳看」，散射越强。
+      // 但不做全有全无——顺光时留三成，光柱是空气里的水汽，不是灯。
+      camera.getWorldDirection(_shaftDir);
+      const align = THREE.MathUtils.smoothstep(_shaftDir.dot(sunDir), -0.25, 0.62);
+      for (let i = 0; i < shafts.length; i++) {
+        shafts[i].uniforms.uAlign.value = 0.55 + 0.45 * align;
+        shafts[i].uniforms.uTime.value = t;
+      }
+
+      // 太阳跟着城堡（阴影相机要覆盖固定目标），但方向固定
+      sun.target.position.set(0, 150, 0);
+      sun.target.updateMatrixWorld();
+      // 灯位必须每帧跟着 sunDir 重算：换光照（HUD / URL）时只改颜色和强度、
+      // 不改灯位的话，漫反射与阴影仍指着旧太阳，画面会「金光照着午后的影子」。
+      // 位置 = 方向 × 1400 + 固定抬升，围着城堡转。
+      sun.position.copy(sunDir).multiplyScalar(1400).add(_SUN_OFFSET);
+    }
+
+    // ── 释放 ────────────────────────────────────────────────────
+    function dispose() {
+      const seenGeo = new Set();
+      const seenMat = new Set();
+      scene.traverse((o) => {
+        if (o.geometry && !seenGeo.has(o.geometry)) {
+          seenGeo.add(o.geometry);
+          o.geometry.dispose();
+        }
+        const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+        for (const m of mats) {
+          if (seenMat.has(m)) continue;
+          seenMat.add(m);
+          m.dispose();
+        }
+      });
+      RAMP.dispose();
+      RAMP_M.dispose();
+      skyMat.dispose();
+      fx.dispose();
+    }
+
+    // bird 交给截图工具：人小得像指甲盖，验收脸只能把相机怼到跟前看。
+    // hitRay / state 同理，是给 QA 验交互用的，主流程不读。
+    window.__world = world;
+    // 季节 uniform 的对外把手：截图/调试可以直接推值，不必改代码等重编译
+    window.__worldUniforms = world.uniforms;
+    // 气候驱动器的对外把手。set 挂在这里而不是面板那段：面板代码在 build 里
+    // 先跑，那时 __climate 还没创建，写在那里只会是一次空赋值。
+    window.__climate = {
+      driver: climate,
+      set: setClimate,
+      cycle: cycleClimate,
+      get params() { return climate.params; },
+    };
+    return {
+      update,
+      dispose,
+      uniforms: world.uniforms,
+      bird,
+      hitRay,
+      // QA：近山的解析剖面（不给 UI 用）。净空是否成立靠它取样核对。
+      ridgeAt,
+      castleTopAt,
+      state: () => ({
+        boost, diveK, steer, steerV, elapsed, fov: camera.fov,
+        followCam, freeYaw, freePitch, viewYaw, viewPitch,
+        restPhase, restK, restW, foldW, legW, flightT, restLen, restDur,
+        turnDir, turnAge,
+        driveYaw, driveLat, driveLatV, driveFwd, driveLift, liftV, liftRate, driveThr,
+        downLim, liftBounce, tuning: TUNING,
+        // 净空读数：terrLift 是被山托起来的高度，ridgeY 是脚下山面的上界，
+        // r 是世界半径。三个数一起看就知道「是被边界挡住还是被山托着」。
+        terrLift, ridgeY: ridgeAt(bird.position.x, bird.position.z), diveRoom,
+        // 城堡占位：脚下这一列最高建筑的上表面（-1e9 = 不在城堡上）
+        castleTop: castleTopAt(bird.position.x, bird.position.z),
+        r: Math.hypot(bird.position.x, bird.position.z), y: bird.position.y,
+        bankNow,
+        pad: PERCH.pos.toArray(), padStand: PERCH.stand,
+        cam: camera.position.toArray(),
+      }),
+    };
+  },
+);
+
+// ── 配乐 ────────────────────────────────────────────────────────
+// 默认开——但得知道这条边界在哪：**没有用户手势，Chrome/Safari 一律拒绝
+// 带声的 play()**（实测连 `muted = true` 的 <audio> 也照拒，静音豁免只对
+// <video> 成立），这不是代码能绕过去的。所以「默认开」落到实现上是三件事：
+//   1) 进页立刻尝试一次 play()——部分环境（站点已授权、桌面 PWA）会放行；
+//   2) 被拒就挂到第一次真正的手势上（pointerdown / keydown / touchstart），
+//      在同一个同步调用栈里 play()，浏览器才认；wheel 不算用户激活，
+//      只挂一份无害的重试，真正生效的是点或按键；
+//   3) 还没出声时按钮上的 ♪ 呼吸——静默失败比拒绝播放更糟，得让人知道
+//      「点一下就有声音」。
+// 用户点按钮关掉就是关掉（want=false），之后任何手势都不会再把音乐拉起来。
+// 淡入/淡出用 requestAnimationFrame 而不是 CSS——音量是音频图里的量，不是样式。
+{
+  const btn = document.getElementById('bgm-btn');
+  const el = document.getElementById('bgm');
+  const isCapture = document.body.classList.contains('capture');
+
+  if (btn && el && !isCapture) {
+    const PEAK = 0.5;
+    // 背景音乐的目标比例（不是实际音量）。起降时压下去给 cue 让位，
+    // 回到巡航再抬起来——音乐本身不中断，接上的是同一个播放位置。
+    // 实测绝对值：巡航 0.5，起飞/降落 0.025~0.03（约 −26dB），
+    // 再高就会和 cue 抢同一片频段，落地那一下的「解决」就听不出来了。
+    const BED = { air: 1, descend: 0.05, ground: 0.16, ascend: 0.06 };
+    const CUE_PEAK = 0.5;
+    let bed = BED.air;
+    const bedVol = () => PEAK * bed;
+    let live = false;      // 真的在出声
+    let running = false;   // 带子在走（切后台会暂停）
+    let want = true;       // 用户意图：默认要听
+    let starting = false;  // 一次点击会同时发 pointerdown+click，别重复 play
+    // 每个 <audio> 一条独立的淡变：BGM 和起降 cue 会同时淡，共用一个 raf
+    // 句柄时后启动的会把先启动的 cancel 掉，音量就停在半路。
+    const faders = new Map();
+
+    // rAF 回调拿到的时间戳是**这一帧的开始时刻**，可能比这里刚取的 t0 还早：
+    // (now - t0) 于是为负，k 也为负，音量越过 0 算成 −2.5e-5。赋给 volume
+    // 直接抛 IndexSizeError，而异常是在 rAF 回调里抛的——这一道淡变当场中断，
+    // 不再排下一帧，元素就永远停在 0 音量、按钮却显示「开」。
+    // 实测到的就是「关了再开没声音」：再开的那道淡变第一帧就死在越界上。
+    // 所以 k 和结果都夹在 [0,1]；ms 非正（stopCues(0)）直接落值，别除以 0。
+    const fadeTo = (to, ms, node = el) => {
+      cancelAnimationFrame(faders.get(node));
+      const from = node.volume;
+      const end = Math.min(1, Math.max(0, to));
+      if (!(ms > 0)) { node.volume = end; faders.delete(node); return; }
+      const t0 = performance.now();
+      const step = (now) => {
+        const k = Math.min(1, Math.max(0, (now - t0) / ms));
+        node.volume = Math.min(1, Math.max(0, from + (end - from) * k));
+        if (k < 1) faders.set(node, requestAnimationFrame(step));
+        else faders.delete(node);
+      };
+      faders.set(node, requestAnimationFrame(step));
+    };
+
+    const lbl = btn.querySelector('.lbl');
+    // 一次点击必须有回音：光靠按钮自己变样式，没声的机器上还是「点了没反应」。
+    // 复用画面中央那条 toast，和机位提示同一个位置、同一套节奏。
+    const modeEl = document.querySelector('.hud-mode');
+    let sayT = 0;
+    const say = (msg) => {
+      if (!modeEl) return;
+      modeEl.textContent = msg;
+      modeEl.classList.add('show');
+      clearTimeout(sayT);
+      sayT = setTimeout(() => modeEl.classList.remove('show'), 1700);
+    };
+    const setLive = (v) => {
+      live = v;
+      btn.setAttribute('aria-pressed', String(v));
+      btn.setAttribute('aria-label', v ? '配乐：开' : (want ? '配乐：还没放行，点一下播放' : '配乐：关'));
+      btn.classList.toggle('waiting', !v && want);
+      // 状态直接写在按钮上：实心暖色 + 「开」，暗描边 + 打叉喇叭 + 「关」。
+      if (!btn.disabled) lbl.textContent = v ? '配乐 · 开' : (want ? '点开配乐' : '配乐 · 关');
+    };
+
+    // 起播。play() 必须在手势的同步调用栈里调用，所以它在第一个 await
+    // 之前就已经发出去了——异步的是「等它成功」，不是调用本身。
+    // floor：用户**亲手**点的「开」不该被起降ducking压成 0.025（那和没声没区别）。
+    // 自动起播（进页那一次）不给 floor，让 BED 照常工作。
+    const startNow = async (fadeMs = 900, floor = 0) => {
+      if (live) return true;
+      if (starting) return false;
+      starting = true;
+      el.muted = false;
+      el.volume = 0;
+      try {
+        await el.play();
+      } catch {
+        // 没有手势 / 解码失败：留着监听，下一次再试。
+        // 同时把按钮刷成「轻点开声」——被拒时按钮不能毫无变化。
+        setLive(false);
+        return false;
+      } finally {
+        starting = false;
+      }
+      running = true;
+      setLive(true);
+      fadeTo(Math.max(bedVol(), floor), fadeMs);
+      removeGestures();
+      return true;
+    };
+
+    const GESTURES = ['pointerdown', 'keydown', 'touchstart', 'wheel'];
+    const onGesture = (e) => {
+      // M 键自己就是配乐开关（见 keydown 里的 ride:bgm-toggle）：
+      // 这里再抢着起播一次，就成了「开 + 关」两个动作。
+      if (e.type === 'keydown' && e.code === 'KeyM') return;
+      if (!want || live) return;
+      // 合成事件（自动化测试/脚本）的 target 可能是 window，不是 Node——
+      // contains 会直接抛 TypeError。真事件不会走到这条，但一条判断的事。
+      if (e.target instanceof Node && btn.contains(e.target)) return;   // 按钮有自己的一套，别抢
+      startNow();
+    };
+    const removeGestures = () => {
+      for (const ev of GESTURES) window.removeEventListener(ev, onGesture, true);
+    };
+    for (const ev of GESTURES) window.addEventListener(ev, onGesture, { passive: true, capture: true });
+
+    el.addEventListener('error', () => {
+      // 两个源都不认（或文件缺失）：按钮置灰，别让用户点了没反应
+      btn.disabled = true;
+      btn.classList.remove('waiting');
+      btn.setAttribute('aria-label', '配乐不可用');
+      lbl.textContent = '无配乐';
+    });
+
+    // 进页就试一次。世界还在建，别抢主线程，等 300ms。
+    setTimeout(() => {
+      if (want && !live) startNow(2400);
+    }, 300);
+
+    // 开声这一路要能重试：进页那一次 play() 可能还悬着（大文件在下载），
+    // 此时 startNow 会因为 starting 直接返回 false——按钮看上去就「没反应」。
+    // 所以点在「还没出声」上时，等着在飞的那次落定，最多再补试 1.2s。
+    const tryStart = async () => {
+      if (live) return true;
+      want = true;
+      btn.classList.add('waiting');
+      for (let i = 0; i < 13; i++) {
+        if (await startNow(900, PEAK * 0.5)) return true;
+        if (live) return true;
+        if (!starting) return false;   // 没有在飞的尝试，就是真被浏览器拒了
+        await new Promise(r => setTimeout(r, 100));
+      }
+      return live;
+    };
+
+    const toggleBgm = async () => {
+      if (!live) {
+        const ok = await tryStart();
+        say(ok ? '配乐 · 开' : '浏览器没放行 · 再点一下试试');
+      } else {
+        want = false;
+        setLive(false);
+        fadeTo(0, 450);
+        stopCues(450);
+        say('配乐 · 关');
+        // 等淡出走完再停带子。必须连 want 一起判：0.47s 内又被点开的话，
+        // 这一次 pause 会把刚 play() 成功的元素按死在后台，音量淡上来却是静音。
+        setTimeout(() => {
+          if (!live && !want) {
+            el.pause();
+            running = false;
+          }
+        }, 470);
+      }
+    };
+    btn.addEventListener('click', toggleBgm);
+    // M 键（见上游的 keydown）走同一个入口
+    window.addEventListener('ride:bgm-toggle', toggleBgm);
+
+    // 切后台就停，回来按用户最后的意图恢复（cue 是一次性的，不补播）
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        stopCues(0);
+        if (running) {
+          el.pause();
+          running = false;
+        }
+      } else if (want && live) {
+        // 回前台补播也可能被拒（长时间切走、浏览器重置了激活）：
+        // 真拒了就把按钮退回「点开配乐」，别留一个写着「开」的静音开关。
+        el.play().then(() => { running = true; }).catch(() => setLive(false));
+      }
+    });
+
+    // ── 起飞/降落配乐 ─────────────────────────────────────────
+    // 巡航 BGM 是 95 秒的循环，它不会为「落地」这件事改形状。起降各配一段
+    // 短 cue（10.2s 下行解决 / 5.4s 上行推进），走独立的 <audio>：不打断
+    // BGM 的播放位置，回来接上的是同一段旋律。
+    // 同相位把 BGM 压到 BED 比例，cue 才站得到前面；回巡航再抬回 1。
+    const cues = {
+      land: document.getElementById('cue-land'),
+      takeoff: document.getElementById('cue-takeoff'),
+    };
+
+    const stopCues = (ms) => {
+      for (const node of Object.values(cues)) {
+        if (!node || node.paused) continue;
+        fadeTo(0, ms, node);
+        setTimeout(() => {
+          if (node.volume === 0) { node.pause(); node.currentTime = 0; }
+        }, ms + 60);
+      }
+    };
+
+    const playCue = (node) => {
+      if (!node || !want) return;   // 用户关掉的音乐不因按了降落自己冒出来
+      // 连按 L 时从头重放，不叠成两轨
+      try { node.pause(); node.currentTime = 0; } catch {}
+      node.volume = 0;
+      // 已经播过 BGM 的页面不再受自动播放限制；还没解锁时这里会被拒，
+      // 静默失败即可——下一次手势起 BGM 时相位多半已经不是起降段了。
+      node.play().then(() => fadeTo(CUE_PEAK, 220, node)).catch(() => {});
+    };
+
+    window.addEventListener('ride:phase', (e) => {
+      const phase = e.detail;
+      if (phase === 'descend') playCue(cues.land);
+      else if (phase === 'ascend') {
+        stopCues(500);              // 落地余音若还在拖尾，先让位
+        playCue(cues.takeoff);
+      }
+      // ground 不掐 cue：它自己会在 10.2s 收尾，落地后那几秒余音正好
+      bed = BED[phase] ?? BED.air;
+      if (live) fadeTo(bedVol(), 1200);
+    });
+
+    setLive(false);   // 初始态：意图是要听，但还没出声 → 呼吸 + 「轻点开声」
+  }
+}

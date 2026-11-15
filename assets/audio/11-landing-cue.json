@@ -1,0 +1,8 @@
+{
+  "prompt": "Gentle orchestral descent cue: warm strings and harp arpeggios settling into a soft resolving cadence, a solo flute line that steps down and lands, low cello pad underneath, gentle timpani roll, calm nostalgic animated-film fantasy mood, acoustic, airy wide reverb.",
+  "seed": 1275017101,
+  "model": "medium + same-l",
+  "bpm": 68,
+  "duration_s": 10.2,
+  "post": "trim 0-10.2s, loudnorm -16 LUFS, fade 120/900ms, peak -1 dBFS"
+}
