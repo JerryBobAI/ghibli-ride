@@ -1148,6 +1148,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
   // 城墙环——院子里的井/马厩/民居、镇上的房子、树和风车都在 55m 净空带以下，
   // 地面抬升那一层已经把它们兜住了，不必逐个建碰撞体。
   const castleVolumes = [];
+  // 院子里挡路的地物：[x, z, 半径]，半径已含鸟身余量。落地后可以走到院子里，
+  // 上面那层 castleVolumes 只管高过净空带的东西，井/马厩/草垛不在里面——
+  // 不给这份清单，鸟会直接从马厩屋顶和马厩之间的空气里穿过去。
+  const yardBlocks = [];
   {
     setClass(CLS.stone);
     const B = newBatch();
@@ -1276,6 +1280,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
     {
       const a = 2.15, r = 116;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      yardBlocks.push([x, z, 6.5]);
       const tang = -a + Math.PI / 2;
       // 井圈与井水都按石质：没有 water 类，井水归 stone 最稳
       cyl(B, 3.7, 4.2, 2.7, 12, x, KEEP_Y + 1.35, z, P.stone);
@@ -1297,6 +1302,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
     setClass(CLS.ground);
     for (const [a, r] of [[4.35, 106], [4.95, 121], [3.75, 129]]) {
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      yardBlocks.push([x, z, 7.5]);
       addGeo(B, coneGeo(5.0, 7.2, 9), xf(x, KEEP_Y + 3.6, z), P.wheat);
       addGeo(B, coneGeo(0.85, 3.0, 6), xf(x, KEEP_Y + 8.4, z), P.wheatDeep);
     }
@@ -1355,6 +1361,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
     // 马厩：一间矮房，屋顶压深色石板。门朝院子，背靠城墙。
     {
       const a = 1.48, r = 118;
+      yardBlocks.push([Math.cos(a) * r, Math.sin(a) * r, 16.2]);
       addHouse(B, Math.cos(a) * r, Math.sin(a) * r, KEEP_Y - 0.3, a + Math.PI / 2,
         24, 15, 10.5, P.stoneWarm, P.roofSlate);
     }
@@ -2140,6 +2147,8 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
     uniforms: WU,       // main.js 每帧推进 uTime：云影与涟漪都靠它
     waterY: WATER_Y,
     heightAt,
+    // 院子里挡路的地物（井 / 马厩 / 草垛）：落地后走路用，别让鸟穿过去。
+    yardBlocks,
     // 近山的解析剖面（圆锥近似，偏保守）：main.js 用它算「山体净空」，
     // heightAt 只管地形，这两层山是独立的网格，地形函数里查不到。
     ridgePeaks: nearPeaks,
