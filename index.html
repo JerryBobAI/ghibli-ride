@@ -9,9 +9,10 @@
 <body>
 <div class="loader"><div class="loader-ring"></div></div>
 
-<!-- 右上角一行：跟回（只在脱离跟随时出现）→ 配乐 → 手感 → 设置。
+<!-- 右上角一行：跟回（只在脱离跟随时出现）→ 配乐 → 设置。
      跟回只在脱离跟随时出现，排在同一行最左边——它和配乐/设置是一类「动作」，
-     没有理由单独占一行。起降挪到了右下角，和操作说明同一行（见 .hud-helpbar）。 -->
+     没有理由单独占一行。手感参数已经并进设置的第二页，不再单独占一颗按钮。
+     起降挪到了右下角，和操作说明同一行（见 .hud-helpbar）。 -->
 <div class="hud hud-actions">
   <button class="hud-btn hud-follow" id="follow-btn" type="button" hidden>
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 11.5a8 8 0 1 1 3 6.1"/><path d="M4 4.6v6.9h6.9"/></svg></span><span class="lbl">跟回大鸟</span>
@@ -21,10 +22,7 @@
     <span class="ico ico-off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L13 5.5v13L7.5 14.5H4z"/><path d="M17 9.5l5 5"/><path d="M22 9.5l-5 5"/></svg></span>
     <span class="lbl">配乐</span>
   </button>
-  <button class="hud-btn" id="tune-btn" type="button" aria-expanded="false" aria-controls="tune-panel" aria-label="手感参数面板">
-    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="17" r="2"/></svg></span><span class="lbl">手感</span>
-  </button>
-  <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音">
+  <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音与手感">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.4v2.2M12 18.4v2.2M3.4 12h2.2M18.4 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6"/></svg></span><span class="lbl">设置</span>
   </button>
 </div>
@@ -42,7 +40,7 @@
   <source src="./assets/audio/11-takeoff-cue.ogg" type="audio/ogg">
 </audio>
 <div class="hud hud-title">
-  <div class="idx">EXTRA — SKY RIDE<span class="build">build 20261120d</span></div>
+  <div class="idx">EXTRA — SKY RIDE<span class="build">build 20261120e</span></div>
   <h1>骑着大鸟飞过城堡</h1>
   <p>平涂色块、体积积云与逆光轮廓。看点：卡通渲染的形，而不是写实的光。</p>
 </div>
@@ -95,9 +93,13 @@
     </div>
     <div class="help-grp">
       <div class="help-grp-k">面板</div>
-      <div class="help-row"><span class="help-key">P</span><span class="help-dsc">手感参数</span></div>
+      <div class="help-row"><span class="help-key">,</span><span class="help-dsc">设置 · 声音 / 手感</span></div>
       <div class="help-row"><span class="help-key">M</span><span class="help-dsc">配乐开关</span></div>
-      <div class="help-row"><span class="help-key">,</span><span class="help-dsc">设置 · 声音</span></div>
+    </div>
+    <div class="help-grp">
+      <div class="help-grp-k">截图</div>
+      <div class="help-row"><span class="help-key">P</span><span class="help-dsc">截图 · 存到下载目录</span></div>
+      <div class="help-row"><span class="help-key">P P</span><span class="help-dsc">录屏开始 / 结束 · MP4</span></div>
     </div>
   </div>
 </div>
@@ -126,37 +128,46 @@
     <button data-dim="light" data-value="golden">黄金时刻</button>
   </div>
 </div>
-<!-- 设置：只放声音。三个开关（总开关 / 配乐 / 环境音）加两根音量，
-     写在 localStorage 里，进页默认全开——用户关过一次才算「他说不要」。 -->
+<!-- 设置：两页。声音（三个开关 + 两根音量）与手感（24 根参数滑杆，
+     原来那颗「手感」按钮独立成面板，现在并进这里当第二页）。
+     全部写在 localStorage 里，进页默认全开——用户关过一次才算「他说不要」。 -->
 <div class="hud sound-panel" id="sound-panel" hidden>
-  <div class="tune-head"><b>设置</b><span>声音 · 自动记住</span></div>
-  <div class="sound-body">
-    <div class="sound-row">
-      <span class="sound-k">声音总开关</span>
-      <button class="sw" id="sw-master" type="button" role="switch" aria-checked="true" aria-label="声音总开关"></button>
-    </div>
-    <div class="sound-sep"></div>
-    <div class="sound-row">
-      <span class="sound-k">背景音乐</span>
-      <button class="sw" id="sw-bgm" type="button" role="switch" aria-checked="true" aria-label="背景音乐"></button>
-    </div>
-    <div class="sound-row sound-vol">
-      <span class="sound-k">音乐音量</span>
-      <input type="range" id="vol-bgm" min="0" max="1" step="0.05" value="1" aria-label="背景音乐音量">
-      <span class="sound-v" id="vol-bgm-v">100%</span>
-    </div>
-    <div class="sound-sep"></div>
-    <div class="sound-row">
-      <span class="sound-k">环境音</span>
-      <button class="sw" id="sw-amb" type="button" role="switch" aria-checked="true" aria-label="环境音"></button>
-    </div>
-    <div class="sound-row sound-vol">
-      <span class="sound-k">环境音量</span>
-      <input type="range" id="vol-amb" min="0" max="1" step="0.05" value="0.55" aria-label="环境音量">
-      <span class="sound-v" id="vol-amb-v">55%</span>
-    </div>
-    <div class="sound-note">风声跟空速走，雨雪跟气候走；总开关同时管两路。</div>
+  <div class="tune-head"><b>设置</b><span>自动记住</span></div>
+  <div class="set-tabs" role="tablist" aria-label="设置分类">
+    <button class="set-tab is-on" id="set-tab-sound" type="button" role="tab" aria-selected="true" aria-controls="set-pane-sound">声音</button>
+    <button class="set-tab" id="set-tab-tune" type="button" role="tab" aria-selected="false" aria-controls="set-pane-tune">手感</button>
   </div>
+  <div class="set-pane" id="set-pane-sound" role="tabpanel" aria-labelledby="set-tab-sound">
+    <div class="sound-body">
+      <div class="sound-row">
+        <span class="sound-k">声音总开关</span>
+        <button class="sw" id="sw-master" type="button" role="switch" aria-checked="true" aria-label="声音总开关"></button>
+      </div>
+      <div class="sound-sep"></div>
+      <div class="sound-row">
+        <span class="sound-k">背景音乐</span>
+        <button class="sw" id="sw-bgm" type="button" role="switch" aria-checked="true" aria-label="背景音乐"></button>
+      </div>
+      <div class="sound-row sound-vol">
+        <span class="sound-k">音乐音量</span>
+        <input type="range" id="vol-bgm" min="0" max="1" step="0.05" value="1" aria-label="背景音乐音量">
+        <span class="sound-v" id="vol-bgm-v">100%</span>
+      </div>
+      <div class="sound-sep"></div>
+      <div class="sound-row">
+        <span class="sound-k">环境音</span>
+        <button class="sw" id="sw-amb" type="button" role="switch" aria-checked="true" aria-label="环境音"></button>
+      </div>
+      <div class="sound-row sound-vol">
+        <span class="sound-k">环境音量</span>
+        <input type="range" id="vol-amb" min="0" max="1" step="0.05" value="0.55" aria-label="环境音量">
+        <span class="sound-v" id="vol-amb-v">55%</span>
+      </div>
+      <div class="sound-note">风声跟空速走（带阵风起伏），掠水面有流水声；雨雪跟气候走。总开关同时管两路。</div>
+    </div>
+  </div>
+  <!-- 手感页的内容由 main.js 建（24 根滑杆 + 底部说明/重置） -->
+  <div class="set-pane set-pane-tune" id="set-pane-tune" role="tabpanel" aria-labelledby="set-tab-tune" hidden></div>
 </div>
 <style>
 /* 只属于这一页：站点级样式表不因为一个番外新增规则 */
@@ -230,18 +241,22 @@
   background: rgba(241,226,193,1);
   border-color: rgba(241,226,193,1);
 }
-/* 聚焦环：默认那圈是系统蓝（Chrome 的 -webkit-focus-ring-color），在暖米色
-   的「配乐 · 开」上像贴了一条胶带——用户截图里的蓝边就是它。
-   换成同一套暖色 + 2px 偏移，只在**键盘聚焦**时出现（:focus-visible 自己
-   会区分鼠标点击与 Tab），无障碍不因此丢。*/
-.hud-btn:focus:not(:focus-visible),
-.tune-foot button:focus:not(:focus-visible) {
-  outline: none;
-}
+/* 聚焦环：一律不出。默认那圈是系统描边（Chrome 的 -webkit-focus-ring-color）；
+   上一版把它换成了暖色描边 + 2px 偏移，但鼠标点过的按钮在部分 Chrome 里
+   也会命中 :focus-visible，按钮外面就多了一圈「双线」——用户截图里的高亮
+   描边就是它。HUD 的状态本来就有自己的表达（.is-active 实心、面板 visible），
+   不需要再叠一层焦点环。输入类控件（滑杆/开关）同理，拖动时的拇指就是反馈。 */
+.hud-btn:focus,
 .hud-btn:focus-visible,
-.tune-foot button:focus-visible {
-  outline: 2px solid rgba(226,207,166,0.92);
-  outline-offset: 2px;
+.tune-foot button:focus,
+.tune-foot button:focus-visible,
+.sw:focus,
+.sw:focus-visible,
+.set-tab:focus,
+.set-tab:focus-visible,
+.sound-row input[type="range"]:focus,
+.tune-row input[type="range"]:focus {
+  outline: none;
 }
 /* 起降与跟回是「动作」，给一点暖色的边，和配乐/手感区分开 */
 .hud-follow,
@@ -279,7 +294,12 @@
 .hud-audio[aria-pressed="true"] .ico-off { display: none; }
 .hud-audio[aria-pressed="false"] .ico-on { display: none; }
 /* 等手势开声：浏览器不允许无声起播，喇叭呼吸一下，等于「点一下就有声音」 */
+/* 还没出声（自动播放被拦）时，图标仍然是「开」的那颗，只做呼吸：
+   打叉只留给用户亲手关掉。否则进页第一眼读到的是「配乐默认关了」，
+   而实际意图是开——只是浏览器还没放行。 */
 .hud-audio.waiting { color: var(--text); border-color: rgba(226,207,166,0.5); }
+.hud-audio.waiting .ico-on { display: flex; }
+.hud-audio.waiting .ico-off { display: none; }
 .hud-audio.waiting .ico { animation: bgm-wait 1.8s ease-in-out infinite; }
 @keyframes bgm-wait { 0%, 100% { opacity: 1; } 50% { opacity: 0.26; } }
 /* 右下角常驻条：起降 + 说明，两颗一排。底部对齐，说明在右——手指/鼠标
@@ -366,19 +386,19 @@
   transition: opacity 0.35s, transform 0.35s;
 }
 .hud-mode.show { opacity: 1; transform: translate(-50%, 0); }
-.tune-panel {
+/* 设置面板（原来只有「声音」，现在是 声音 / 手感 两页）：
+   高度跟视口走，超出时只滚手感页的 .tune-body，标题、tab 和重置页脚常驻。 */
+.sound-panel {
   top: 70px;
   right: 24px;
   width: 288px;
-  /* 高度跟内容走，只有超出视口才滚：上下同时锚会产生一大截空白底。
-     max-height 用 94 = 70(顶) + 24(底)，页脚永远在视口内。 */
   max-height: calc(100vh - 94px);
   display: flex;
   flex-direction: column;
   padding: 12px 12px 10px;
   border: 1px solid rgba(255,255,255,0.14);
   border-radius: 14px;
-  background: rgba(10,11,14,0.72);
+  background: rgba(10,11,14,0.74);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   color: var(--text);
@@ -387,7 +407,32 @@
   pointer-events: auto;
   overflow: hidden;
 }
-.tune-panel[hidden] { display: none; }
+.sound-panel[hidden] { display: none; }
+/* 两个 tab：实心暖色 = 当前页，和 .hud-btn.is-active 同一套语言 */
+.set-tabs { display: flex; gap: 6px; padding: 0 2px 10px; }
+.set-tab {
+  flex: 1;
+  padding: 6px 0;
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 8px;
+  background: rgba(255,255,255,0.04);
+  color: rgba(233,230,223,0.7);
+  font: inherit;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s, color 0.2s;
+}
+.set-tab:hover { background: rgba(255,255,255,0.1); }
+.set-tab.is-on {
+  background: rgba(226,207,166,0.92);
+  border-color: rgba(226,207,166,0.92);
+  color: #211b13;
+}
+.set-pane { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+.set-pane[hidden] { display: none; }
+.set-pane-tune { overflow: hidden; }
+.set-pane-tune .tune-body { flex: 1 1 auto; min-height: 0; }
 .tune-head { display: flex; align-items: baseline; gap: 8px; padding: 0 2px 8px; }
 .tune-head b { font-size: 12px; letter-spacing: 0.08em; }
 .tune-head span { font-size: 9.5px; opacity: 0.45; letter-spacing: 0.04em; }
@@ -445,22 +490,7 @@
   transition: background 0.2s, border-color 0.2s;
 }
 .tune-foot button:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.34); }
-/* 设置面板：只放声音三项 + 两根音量。和手感面板同角同宽，同一时间只开一张。 */
-.sound-panel {
-  top: 70px;
-  right: 24px;
-  width: 268px;
-  padding: 12px 12px 10px;
-  border: 1px solid rgba(255,255,255,0.14);
-  border-radius: 14px;
-  background: rgba(10,11,14,0.74);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  color: var(--text);
-  font-family: var(--mono);
-  pointer-events: auto;
-}
-.sound-panel[hidden] { display: none; }
+/* 声音页：三个开关 + 两根音量。容器尺寸在上面的 .sound-panel 里。 */
 .sound-body { display: flex; flex-direction: column; }
 .sound-row {
   display: grid;
@@ -506,12 +536,11 @@
   border-color: rgba(226,207,166,0.9);
 }
 .sw[aria-checked="true"]::after { transform: translateX(14px); background: #211b13; }
-.sw:focus-visible { outline: 2px solid rgba(226,207,166,0.92); outline-offset: 2px; }
 @media (max-width: 720px) {
   /* 一行五颗在窄屏会顶到标题：标题下沉到动作行下面，仍然贴左 */
   .hud-title { top: 70px; left: 16px; max-width: 62vw; }
   .hud-title h1 { font-size: 20px; }
-  .tune-panel { width: calc(100vw - 40px); right: 20px; top: 64px; max-height: calc(100vh - 88px); }
+  .sound-panel { width: calc(100vw - 40px); right: 20px; top: 64px; max-height: calc(100vh - 88px); }
   /* 窄屏一行四颗会挤：字号和横向内边距收一点，仍然保持「一行」 */
   .hud-actions { gap: 5px; right: 16px; top: 18px; }
   .hud-btn { padding: 8px 9px; font-size: 11px; gap: 4px; }
@@ -534,7 +563,7 @@
     max-width: 330px;
     max-height: 62vh;
   }
-  .sound-panel { width: calc(100vw - 40px); right: 20px; top: 64px; }
+  .sound-panel { width: calc(100vw - 40px); right: 20px; top: 64px; max-height: calc(100vh - 88px); }
   /* 构建号单独占一行：和 idx 挤在一行会折成「build」+ 一串数字两截 */
   .hud-title .build { display: block; margin: 3px 0 0; letter-spacing: 0.06em; }
 }
@@ -597,6 +626,6 @@
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261120d"></script>
+<script type="module" src="./main.js?v=20261120e"></script>
 </body>
 </html>

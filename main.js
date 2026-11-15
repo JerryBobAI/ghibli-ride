@@ -73,6 +73,14 @@ boot(
   async (ctx) => {
     const { scene, camera, renderer, rng } = ctx;
 
+    // 渲染后同帧钩子：截图必须落在 pipeline.render 的同一个任务里。
+    // WebGL 的 drawing buffer 一旦交给合成器就被清空，等到下一帧再
+    // toDataURL 只会拿到一张黑图；preserveDrawingBuffer 常开会白白吃掉
+    // 每一帧的带宽，所以这里只在 render 之后顺手抓一次。
+    let afterRender = null;
+    const _pipeRender = ctx.pipeline.render.bind(ctx.pipeline);
+    ctx.pipeline.render = (dt) => { _pipeRender(dt); afterRender?.(); };
+
     // 暗部抬到 0.48：吉卜力的阴影是「同色的冷版」，不是把颜色乘 0.4 压成黑块。
     // 0.42 时草地背光面已经黑到读不出绿，城堡石墙的接缝也糊成一条脏线。
     const RAMP = makeRamp([0.48, 0.64, 0.84, 1.0]);
@@ -1797,6 +1805,8 @@ boot(
         d: '捏合 / 滚轮平时能撑到多广；加速时的额外张角见下一行' },
       { k: 'fovThr', label: '加速张角', min: 0, max: 40, step: 1, unit: '°', g: '镜头',
         d: '满油门 / 点鸟加速时视野在基准上再张开多少，这是速度感的主要来源；0 = 不张开' },
+      { k: 'aperture', label: '虚化光圈', min: 0, max: 2.5, step: 0.05, unit: '×', g: '镜头',
+        d: '跟随大鸟时背景虚化的强度。1× 是默认那档；0 = 全清晰，2.5× 只剩鸟是实的（自由视野不受影响）' },
       { k: 'radius', label: '飞行边界', min: 600, max: 3800, step: 50, unit: 'm', g: '范围',
         d: '离世界中心最远能飞多远。2800 左右到山脚，再往上就得爬坡——飞得进山体时鸟会被山托高，不会穿石头' },
       { k: 'ridgeClear', label: '山体净空', min: 5, max: 130, step: 5, unit: 'm', g: '范围',
@@ -1815,9 +1825,11 @@ boot(
       throttleMax: 2.2, throttleHold: 1.6, boostMul: 1.7,
       bank: 0.72, yawRate: 1.15, hold: 2.5, recover: 0.55, wingTurn: 34,
       diveAngle: 15, diveDur: 1.7, diveBoost: 0.55,
-      fovMin: 8, fovMax: 88, fovBase: 50, fovThr: 16,
+      fovMin: 8, fovMax: 88, fovBase: 50, fovThr: 16, aperture: 1,
       radius: 2900, ridgeClear: 45, castleClear: 14, freeMaxY: 2600, freeMaxR: 3400,
-      landSpeed: 130, takeoffSpeed: 140,
+      // 起飞默认放慢到 80：140 时整段只有 2 秒上下，读起来是「瞬间腾空、
+      // 镜头一下拉远」。慢一点才像一只大鸟真的把自己抬起来。
+      landSpeed: 130, takeoffSpeed: 80,
       wheelLift: 0.25, freeMinY: 90, fovBaseLock: 0,
       ambience: 0.55,
     };
@@ -1838,8 +1850,9 @@ boot(
       try { localStorage.setItem(TUNE_KEY, JSON.stringify(TUNING)); } catch { }
     };
     tuningLoad();
-    // 面板：默认收起。改一下 = 立刻生效 + 记住；重置 = 回到实测默认值。
-    let tunePanel = null;
+    // 面板：内容挂在设置面板的「手感」页里。改一下 = 立刻生效 + 记住；
+    // 重置 = 回到实测默认值。行是首次打开设置时建一次，之后只同步读数。
+    let tuneBuilt = false;
     // 俯冲一段换算成人话：扎多陡、掉多少、往前冲多远。
     // **「掉高」不做滑杆**——和「前冲」一样，它 = 角度 × 速度 × 时间，是算出来的。
     // 旧版把掉高钉成滑杆（默认 34m），于是时长只管「同一个凹陷拉多慢」：
@@ -1875,15 +1888,11 @@ boot(
       tuningSave();
     };
     window.__tuning = { TUNING, DEF: TUNE_DEF, get: (k) => TUNING[k], set: applyTune };
-    const buildTunePanel = () => {
-      if (tunePanel) return tunePanel;
-      const wrap = document.createElement('div');
-      wrap.className = 'hud tune-panel';
-      wrap.id = 'tune-panel';
-      wrap.hidden = true;
-      const head = document.createElement('div');
-      head.className = 'tune-head';
-      head.innerHTML = '<b>手感</b><span>改完即生效 · 自动记住</span>';
+    const buildTuneInto = () => {
+      if (tuneBuilt) return;
+      const pane = document.getElementById('set-pane-tune');
+      if (!pane) return;
+      tuneBuilt = true;
       const body = document.createElement('div');
       body.className = 'tune-body';
       // 每根滑杆管什么，写在面板底部的一行里，而不是塞在标签后面：
@@ -1959,36 +1968,10 @@ boot(
         }
       });
       foot.append(bReset, bCopy);
-      wrap.append(head, body, note, foot);
-      document.body.appendChild(wrap);
-      tunePanel = wrap;
-      return wrap;
+      pane.append(body, note, foot);
     };
-    const toggleTune = (on) => {
-      const p = buildTunePanel();
-      p.hidden = on === undefined ? !p.hidden : !on;
-      // 按钮高亮 = 面板开着。关掉的路径有很多（Esc / 点空白 / 被别的面板挤掉），
-      // 高亮必须在**每一处**回写，所以统一从 p.hidden 推导，不各自记状态。
-      const open = !p.hidden;
-      const tb = document.getElementById('tune-btn');
-      tb?.classList.toggle('is-active', open);
-      tb?.setAttribute('aria-expanded', String(open));
-      // 气候面板在同一个角上（下面再 48px），手感面板一展开就把它收起来。
-      // 用 getElementById 而不是外层那个 const：toggleTune 定义在它之前，
-      // 初始化顺序改了的话裸引用会撞 TDZ。
-      const cp = document.getElementById('climate-panel');
-      if (cp && open) {
-        cp.hidden = true;
-        document.getElementById('climate-btn')?.setAttribute('aria-expanded', 'false');
-      }
-      // 设置面板也在同一个角（70px），同样不能两张叠着
-      if (open) {
-        document.getElementById('sound-panel')?.setAttribute('hidden', '');
-        const sb = document.getElementById('settings-btn');
-        sb?.setAttribute('aria-expanded', 'false');
-        sb?.classList.remove('is-active');
-      }
-    };
+    // 建一次就够：设置面板里两个 tab 的切换只改 hidden，不重建 24 根滑杆
+    buildTuneInto();
 
 
     // ── 起降 ────────────────────────────────────────────────────
@@ -2354,7 +2337,9 @@ boot(
       path.getPointAt(u0, _airPos);
       path.getTangentAt(u0, _airT);
       restLen = buildTakeoffRoute();
-      setRest('ascend', THREE.MathUtils.clamp(restLen / TUNING.takeoffSpeed, 1.8, 14));
+      // 下限从 1.8 提到 3.4：哪怕把「起飞速度」拉满，也不该一帧从台面
+      // 弹到航线高度——镜头要跟得上这一下。
+      setRest('ascend', THREE.MathUtils.clamp(restLen / TUNING.takeoffSpeed, 3.4, 18));
       toast('起飞');
     };
     const toggleRest = () => {
@@ -2383,10 +2368,119 @@ boot(
     // ── 自由机位的键盘/右键平移 ────────────────────────────────
     // 右键菜单必须吃掉：自由机位里右键是「平移」，不屏蔽的话一拖就弹菜单。
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // ── 截图 / 录屏 ──────────────────────────────────────────────
+    // 单按 P = 截一张画布 PNG；P P（280ms 内两下）= 开始 / 结束录屏。
+    // 两件都只抓 canvas：HUD 是 DOM、画面在 WebGL 里，硬拼要么时刻开着
+    // preserveDrawingBuffer，要么 html2canvas（WebGL 会 taint 画布），
+    // 都不如「画面就是画面」干净。下载交给浏览器，默认落「下载」目录。
+    const TAG = 'ghibli-ride';
+    const stamp = () => {
+      const d = new Date(), p = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`
+        + `-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+    };
+    let shotPending = false;
+    let pTapTimer = 0;
+    let recorder = null;
+    let recChunks = [];
+    let lastCapture = null;
+    const saveBlob = (blob, ext) => {
+      const name = `${TAG}-${stamp()}.${ext}`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      return name;
+    };
+    const grabPng = () => {
+      shotPending = false;
+      try {
+        const url = dom.toDataURL('image/png');
+        const name = `${TAG}-${stamp()}.png`;
+        const a = document.createElement('a');
+        a.href = url; a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        lastCapture = { kind: 'png', name, bytes: Math.round(url.length * 0.75), at: Date.now() };
+        toast(`截图已保存 · ${name}`);
+      } catch (err) {
+        console.warn('[shot]', err);
+        toast('截图失败');
+      }
+    };
+    // 在 render 之后的同一个任务里抓：晚一帧 drawing buffer 就被清空了
+    afterRender = () => { if (shotPending) grabPng(); };
+
+    const startRec = () => {
+      if (recorder) return;
+      if (!dom.captureStream || !window.MediaRecorder) { toast('这台设备不支持录屏'); return; }
+      let stream;
+      try { stream = dom.captureStream(60); } catch { toast('录屏不可用'); return; }
+      // 优先 MP4（H.264）：Chrome 126+ 的 MediaRecorder 已经能直接封装 MP4，
+      // 移动端相册/剪辑软件都认。不支持时退回 webm，不静默失败。
+      const mimes = [
+        'video/mp4;codecs=avc1.640028',
+        'video/mp4;codecs=avc1',
+        'video/mp4',
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm',
+      ];
+      const mime = mimes.find((m) => window.MediaRecorder.isTypeSupported?.(m));
+      const isMp4 = !!mime && mime.startsWith('video/mp4');
+      // 最佳分辨率 = canvas 的绘制缓冲原尺寸（captureStream 默认就是它，
+      // 也就是 devicePixelRatio × 窗口）。码率按像素数给：0.12 bit/px/帧，
+      // 1080p60 约 15Mbps，2× DPR 的 2560×1600 约 30Mbps；夹在 12~40Mbps。
+      const w = dom.width || 1920, h = dom.height || 1080;
+      const bps = Math.round(Math.min(40e6, Math.max(12e6, w * h * 60 * 0.12)));
+      try {
+        recorder = new MediaRecorder(stream,
+          mime ? { mimeType: mime, videoBitsPerSecond: bps } : undefined);
+      } catch { toast('录屏不可用'); return; }
+      recChunks = [];
+      recorder.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(recChunks, { type: isMp4 ? 'video/mp4' : 'video/webm' });
+        stream.getTracks().forEach((t) => t.stop());
+        recorder = null; recChunks = [];
+        if (blob.size > 0) {
+          const name = saveBlob(blob, isMp4 ? 'mp4' : 'webm');
+          lastCapture = { kind: isMp4 ? 'mp4' : 'webm', name, bytes: blob.size, w, h, at: Date.now() };
+          toast(`录屏已保存 · ${name}`);
+        } else toast('录屏为空');
+      };
+      recorder.start(1000);
+      const res = `${w}×${h}`;
+      toast(`录屏开始 ${res} · ${isMp4 ? 'MP4' : 'WebM'} · 再按两次 P 结束`);
+    };
+    const stopRec = () => { if (recorder && recorder.state !== 'inactive') recorder.stop(); };
+    // QA 把手：headless 里读最后一笔产物和录制状态，不必翻下载目录
+    window.__capture = {
+      shot: () => { shotPending = true; },
+      start: startRec,
+      stop: stopRec,
+      get recording() { return !!recorder; },
+      get last() { return lastCapture; },
+    };
+
     addEventListener('keydown', (e) => {
-      // P = 手感面板（Esc 收起）。放在最前面：面板开着时也要能关掉。
-      if (e.code === 'KeyP' && !e.repeat) { toggleTune(); return; }
-      if (e.code === 'Escape' && tunePanel && !tunePanel.hidden) { toggleTune(false); return; }
+      if (e.code === 'KeyP' && !e.repeat) {
+        // 双击窗口 280ms：第一下先不截，第二下到了就当成「PP」。
+        // 录屏中第一下也只是待命，280ms 内没有再按就照常截一张。
+        if (pTapTimer) {
+          clearTimeout(pTapTimer);
+          pTapTimer = 0;
+          if (recorder) stopRec(); else startRec();
+        } else {
+          pTapTimer = setTimeout(() => { pTapTimer = 0; shotPending = true; }, 280);
+        }
+        return;
+      }
       // M = 配乐开关。直接点那颗按钮，不复刻一份状态——两份「开没开」早晚会打架
       // （按钮的实心/打叉、aria-pressed、呼吸提示全挂在它自己的状态上）。
       // 键盘事件本身算用户手势，play() 不会被自动播放策略拦。
@@ -2662,11 +2756,12 @@ boot(
       const open = cliPanel.hidden;
       cliPanel.hidden = !open;
       cliBtn.setAttribute('aria-expanded', String(open));
-      // 三张面板都挂在右上角（手感 70px、设置 70px、气候 118px），同时开会互盖
+      // 两张面板都挂在右上角（设置 70px、气候 118px），同时开会互盖
       if (open) {
-        toggleTune(false);
         document.getElementById('sound-panel')?.setAttribute('hidden', '');
-        document.getElementById('settings-btn')?.setAttribute('aria-expanded', 'false');
+        const sb = document.getElementById('settings-btn');
+        sb?.setAttribute('aria-expanded', 'false');
+        sb?.classList.remove('is-active');
       }
     });
     cliPanel?.addEventListener('click', (e) => {
@@ -2728,7 +2823,6 @@ boot(
       setFollow(true);
       toast('跟随镜头');
     });
-    document.getElementById('tune-btn')?.addEventListener('click', () => toggleTune());
 
     dom.addEventListener('pointerdown', (e) => {
       dragging = true;
@@ -3378,7 +3472,10 @@ boot(
         bird.rotateZ(THREE.MathUtils.clamp(turnR * 14, -0.45, 0.45));
         // 起步的 30% 并回「站在台面上」的姿态：不然一离地机头就跳 180°
         if (s < 0.30) bird.quaternion.slerp(_restFromQ, _s01(1 - s / 0.30));
-        restW = THREE.MathUtils.lerp(restWStart, 0, _s01(s / 0.35));
+        // 机位从「落地那套 24m 挂距」拉回空中 40m 的速度跟着全程走：
+        // 0.35 时前三分之一就拉完，画面读作「镜头猛拉远」；0.55 摊到
+        // 一半航程上，鸟的上升和镜头的后退是同一件事。
+        restW = THREE.MathUtils.lerp(restWStart, 0, _s01(s / 0.55));
         legW = 1 - _s01(s / 0.10);
         foldW = 1 - _s01(s / 0.14);
         if (restK >= 1) {
@@ -3415,12 +3512,16 @@ boot(
       // 比例放到 0.72——真实的收翼是折在腕关节上的，全长的一半才是露在外面的那截。
       const rk = foldW;
       const breath = Math.sin(t * 1.7) * 0.025;
+      // 收翼的终点是「贴在背侧」不是「摊在地上」：早先 z 给 −0.25（往下垂），
+      // 翼尖落到膝下、两片翼面横铺开，从后侧看身体被翼面盖住一半（用户截图
+      // 「降落时翅膀被遮盖」）。现在 z 反过来往上抬（右 +0.55 / 左 −0.55），
+      // 翼面沿体侧立起来收进背线；后掠收到 0.86，翼尖不会在尾巴上合拢成桌子。
       wingR.rotation.x = 0.35 * rk;
-      wingR.rotation.y = THREE.MathUtils.lerp(-0.14 + fold, -0.95, rk);
-      wingR.rotation.z = THREE.MathUtils.lerp(flap, -0.25 + breath, rk);
+      wingR.rotation.y = THREE.MathUtils.lerp(-0.14 + fold, -0.86, rk);
+      wingR.rotation.z = THREE.MathUtils.lerp(flap, 0.55 + breath, rk);
       wingL.rotation.x = 0.35 * rk;
-      wingL.rotation.y = THREE.MathUtils.lerp(0.14 - fold, 0.95, rk);
-      wingL.rotation.z = THREE.MathUtils.lerp(-flap, 0.25 - breath, rk);
+      wingL.rotation.y = THREE.MathUtils.lerp(0.14 - fold, 0.86, rk);
+      wingL.rotation.z = THREE.MathUtils.lerp(-flap, -0.55 - breath, rk);
       const ws = THREE.MathUtils.lerp(1, 0.62, rk);
       wingR.scale.setScalar(ws);
       wingL.scale.set(-ws, ws, ws);
@@ -3739,7 +3840,9 @@ boot(
           ctx.pipeline.setFocus(Math.max(4, camera.position.distanceTo(bird.position)));
           if (bp) {
             const zoomIn = THREE.MathUtils.clamp((TUNING.fovBase - camera.fov) / 22, 0, 1);
-            bp.uniforms.aperture.value = 3.6e-6 * (1 - zoomIn * 0.9);
+            // 用户可调的光圈：1× 是标定档，0 = 关景深，2.5× 只剩鸟是实的。
+            // 乘在这里而不是改管线配置——滑杆一动下一帧就生效，不用重建 pass。
+            bp.uniforms.aperture.value = 3.6e-6 * (1 - zoomIn * 0.9) * (TUNING.aperture ?? 1);
           }
         } else {
           // 自由视野里没有「主体」，焦点概念失效：焦点推远 + 光圈收到几乎全清晰，
@@ -3849,7 +3952,11 @@ boot(
 // 环境音量不单独存——它就是手感参数里的 ambience，两个面板同改一个数。
 // 配乐与环境音的音频实现分属后面两个闭包，这里只做状态 + 面板 + 广播。
 {
-  const KEY = 'ghibli-ride.sound.v1';
+  const KEY = 'ghibli-ride.sound.v2';
+  // v1 把「点一下配乐按钮关掉」也写进了存储：那本来是这一次会话的临时开关，
+  // 结果刷新后一直是静的——用户读到的是「默认配乐怎么关了」。v2 迁移时
+  // 只带 master / amb / bgmVol，bgm 回到默认的「开」；以后照常记住。
+  const OLD_KEY = 'ghibli-ride.sound.v1';
   const DEF = { master: true, bgm: true, amb: true, bgmVol: 1 };
   const S = { ...DEF };
   try {
@@ -3859,13 +3966,50 @@ boot(
       for (const k of Object.keys(DEF)) {
         if (typeof v[k] === typeof DEF[k]) S[k] = v[k];
       }
-      S.bgmVol = Math.min(1, Math.max(0, S.bgmVol));
+    } else {
+      const old = localStorage.getItem(OLD_KEY);
+      if (old) {
+        const v = JSON.parse(old);
+        for (const k of ['master', 'amb']) {
+          if (typeof v[k] === typeof DEF[k]) S[k] = v[k];
+        }
+        if (typeof v.bgmVol === 'number') S.bgmVol = v.bgmVol;
+        S.bgmVol = Math.min(1, Math.max(0, S.bgmVol));
+        localStorage.setItem(KEY, JSON.stringify(S));
+      }
     }
+    S.bgmVol = Math.min(1, Math.max(0, S.bgmVol));
   } catch { /* 隐私模式：用默认值 */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } };
 
   const panel = document.getElementById('sound-panel');
   const btn = document.getElementById('settings-btn');
+  // 设置里两页：声音 / 手感。手感那一页的行由上面的 TUNE 块建好塞进来，
+  // 这里只负责切 hidden——切 tab 不重建 24 根滑杆，也不丢当前拖动。
+  const tabs = {
+    sound: document.getElementById('set-tab-sound'),
+    tune: document.getElementById('set-tab-tune'),
+  };
+  const panes = {
+    sound: document.getElementById('set-pane-sound'),
+    tune: document.getElementById('set-pane-tune'),
+  };
+  let curTab = 'sound';
+  const setTab = (name) => {
+    if (!panes[name]) name = 'sound';
+    curTab = name;
+    for (const k of Object.keys(panes)) {
+      const on = k === name;
+      if (panes[k]) panes[k].hidden = !on;
+      tabs[k]?.classList.toggle('is-on', on);
+      tabs[k]?.setAttribute('aria-selected', String(on));
+    }
+  };
+  for (const [k, el] of Object.entries(tabs)) {
+    el?.addEventListener('click', () => setTab(k));
+  }
+  setTab('sound');
+
   const sws = {
     master: document.getElementById('sw-master'),
     bgm: document.getElementById('sw-bgm'),
@@ -3914,11 +4058,7 @@ boot(
     btn?.classList.toggle('is-active', open);
     if (open) {
       paint();
-      // 同一角上只开一张：手感面板与气候面板先收起来
-      document.querySelector('.tune-panel')?.setAttribute('hidden', '');
-      const tb = document.getElementById('tune-btn');
-      tb?.setAttribute('aria-expanded', 'false');
-      tb?.classList.remove('is-active');
+      // 同一角上只开一张：气候面板在下面 48px，先收起来
       const cp = document.getElementById('climate-panel');
       if (cp) {
         cp.hidden = true;
@@ -3927,6 +4067,8 @@ boot(
     }
   };
   btn?.addEventListener('click', () => toggle());
+  // QA / 调试把手：直接开设置到指定页，不用模拟两次点击
+  window.__settings = { toggle, setTab, tab: () => curTab };
 
   sws.master?.addEventListener('click', () => window.__sound.set('master', !S.master));
   sws.bgm?.addEventListener('click', () => window.__sound.set('bgm', !S.bgm));
@@ -4244,6 +4386,7 @@ boot(
   let master = null;
   let windBP = null, windMid = null, windLow = null, windHigh = null;
   let rainGain = null, snowGain = null;
+  let waterBP = null, waterGain = null, waterBody = null;
   let hidden = document.hidden;
 
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -4319,6 +4462,24 @@ boot(
     snowGain.gain.value = 0;
     loopSource(white).connect(snowLP).connect(snowGain).connect(master);
 
+    // 水面：两层。「嘶」是带通白噪（掠过的水皮/水花），「哗」是低通褐噪
+    // （河床和湖面本身的那层厚度）。只有真的飞到水面上空且贴水时才给量，
+    // 且带一点 1.6Hz 的慢起伏——恒定白噪听着是「坏掉的风扇」，不是水。
+    waterBP = ctx.createBiquadFilter();
+    waterBP.type = 'bandpass';
+    waterBP.frequency.value = 780;
+    waterBP.Q.value = 0.55;
+    waterGain = ctx.createGain();
+    waterGain.gain.value = 0;
+    loopSource(white).connect(waterBP).connect(waterGain).connect(master);
+
+    const waterLP = ctx.createBiquadFilter();
+    waterLP.type = 'lowpass';
+    waterLP.frequency.value = 260;
+    waterBody = ctx.createGain();
+    waterBody.gain.value = 0;
+    loopSource(brown).connect(waterLP).connect(waterBody).connect(master);
+
     armStateWatcher();
     built = true;
     return true;
@@ -4372,18 +4533,43 @@ boot(
     // 落地/起降段速度本来就低；俯冲反而要更明显（真的在往下扎）
     const phaseK = st.restPhase === 'ground' ? 0.35
       : st.restPhase === 'descend' ? 1.1 : 1.0;
-    const base = spdK * wind * altK * phaseK;
+    // 阵风：两个互不成倍数的慢正弦相乘 → 十几秒一次起伏，能落到接近安静
+    // 再涨满。之前是恒定值，读起来「风一直在吹」，像条底噪而不是风。
+    // 低谷留在 0.1 而不是 0：完全静音会显得风停了，0.1 是「风小了」。
+    const gt = ctx.currentTime;
+    const gust = 0.10 + 0.90 * Math.pow(
+      (0.5 + 0.5 * Math.sin(gt * 0.31 + 0.7))
+      * (0.55 + 0.45 * Math.sin(gt * 0.73 + 2.1)), 0.75);
+    const base = spdK * wind * altK * phaseK * gust;
 
     set(master.gain, 0.45 * vol);
     set(windMid.gain, clamp(base * 0.50, 0, 1));
     set(windLow.gain, clamp(base * 0.75, 0, 1));
     // 细嘶只留给高速段：低速时出现会读成「沙沙的底噪」
-    set(windHigh.gain, clamp((spdK - 0.6) * 0.35 * wind, 0, 1));
+    set(windHigh.gain, clamp((spdK - 0.6) * 0.35 * wind * gust, 0, 1));
     // 中心频率 260Hz（慢）→ 900Hz（快），这是「越飞越快」最主要的听感线索
     set(windBP.frequency, 260 + 640 * clamp((spdK - 0.4) / 1.8, 0, 1));
 
     set(rainGain.gain, clamp((p?.rain ?? 0) * 1.0, 0, 1));
     set(snowGain.gain, clamp((p?.snowfall ?? 0) * 0.25, 0, 1));
+
+    // 水面：heightAt 在水面以下是湖盆/河床（-40m 级），水皮在 y=0。
+    // 判据用「脚下是水」而不是「世界里有水」——飞在城堡上空不该听到水声。
+    // 高度淡出给 90m：贴着水皮掠过去最响，爬升到云下就没了。
+    const bp = window.__demo?.controller?.bird?.position;
+    let water = 0;
+    if (bp) {
+      const gh = window.__world?.heightAt?.(bp.x, bp.z);
+      if (typeof gh === 'number' && gh < -2) {
+        water = clamp(1 - Math.max(0, bp.y) / 90, 0, 1);
+        water *= 0.75 + 0.25 * clamp(spdK, 0, 1.4);
+      }
+    }
+    // 慢起伏（1.6Hz × 0.63Hz 的拍频）：水面在动，不是一根恒定白噪
+    const lap = 0.72 + 0.28 * Math.sin(ctx.currentTime * 1.6)
+      * Math.sin(ctx.currentTime * 0.63 + 1.2);
+    set(waterGain.gain, clamp(water * 0.55, 0, 1));
+    set(waterBody.gain, clamp(water * 0.45 * lap, 0, 1));
   }, 100);
 
   // QA 把手：headless 里没有真手势，靠它手动建图并读实际增益。
@@ -4398,6 +4584,8 @@ boot(
       windHigh: windHigh?.gain.value ?? 0,
       rain: rainGain?.gain.value ?? 0,
       snow: snowGain?.gain.value ?? 0,
+      water: waterGain?.gain.value ?? 0,
+      waterBody: waterBody?.gain.value ?? 0,
       bp: windBP?.frequency.value ?? 0,
       speed: window.__demo?.controller?.state?.().speed ?? 0,
     }),
