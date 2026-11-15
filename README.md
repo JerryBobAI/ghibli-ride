@@ -45,6 +45,7 @@ tools/          CDP 截图、气候单测
 docs/           迭代规格、气候实现计划、技术教训
 PROJECT_BACKGROUND.md  决策记录（为什么这么定）
 PROJECT_STATUS.md      状态事实源（哪一版、验证过什么、还缺什么）
+GAME.md                游戏化草案（定位、美术先行清单、必备改动；未实施）
 ```
 
 ## 测试与截图
