@@ -1,13 +1,37 @@
 # 项目状态
 
-更新时间：2026-11-16（build `20261120c`）
+更新时间：2026-11-16（build `20261120d`）
 
-## 当前阶段：美术打磨（build `20261120c`）
+## 当前阶段：美术打磨（build `20261120d`）
 
 下一阶段顺序见 `GAME.md` §6：美术 → 触屏 + 暂停 + 存档 → 一局状态机 → 收集结算 → 发布。
 美术基线与待修清单见 `ART.md`（8 帧基线、6 项问题、修复顺序：树影 → 远山 → 云）。
 
-## 本轮（build `20261120c`）：HUD 收口 + 声音设置 + 自由视野跟回
+## 本轮（build `20261120d`）：就地落脚 + 面板高亮 + 驾驶不跟回
+
+| 项 | 位置 | 状态 |
+|---|---|---|
+| 手感 / 设置面板打开时图标高亮（暖色实心 + `aria-expanded`） | `index.html` `.hud-btn.is-active`，`main.js` `toggleTune` / 声音 `toggle` | ✅ 高亮统一从面板 `hidden` 推导，Esc / 点外 / 互斥收起都回写 |
+| 自由视野下驾驶键不再强制跟回：Space / 方向键 / `⌘`+双指三处去掉 `setFollow` | `main.js` keydown / wheel | ✅ 驾驶门槛改为只看 `restPhase === 'air'` |
+| 就地落脚：压到下降限位后按 `L`，在脚下收翅落地（不再拉出去绕 20 秒） | `main.js` `startLand` / `buildDropRoute` | ✅ 判据是「最近 1.5s 到过限位」（`floorT`），远郊 `castleLim` 限位同样算 |
+| 落点前移 12~45m：垂直末段切线会让姿态基向量退化 | `buildDropRoute` | ✅ 末段倾角 60°~70°，往机头方向收翅 |
+| 水面 / 城堡建筑上不落脚，回起降架走环绕进场 | `startLand` | ✅ 湖盆 `heightAt < 0`、`castleTopAt` 包围盒命中 |
+| 就地站立的朝向 / 呼吸 / 机位高度闸 | `main.js` ground 分支、`groundBaseY` | ✅ 站在 `groundAnchor` 不散步（坡地会穿土） |
+| 机位不许埋进实体：低于 `groundAt` 沿「鸟→机位」连线二分收回 | `main.js` 机位段 | ✅ 落在院墙根不再整屏墨紫 |
+| QA 状态：`groundFree` / `clearance` / `anchor` | `state()` | ✅ |
+
+验证（headless CDP，1280×800）：
+
+| 检查 | 结果 |
+|---|---|
+| 自由视野按 `W` | 速度 140 → 198 m/s，`followCam` 保持 `false`（不再顺手跟回） |
+| 按住 `Q` 压到限位（`driveLift −40` / `downLim 40`）后按 `L` | `restPhase=descend`、`groundFree=true`、时长 2.3s |
+| 触地 | `restPhase=ground`、`clearance≈1.63`（= 站位离地 1.62）、鸟停在落点 |
+| 按 `T` | 回到 `air`，`groundFree=false`，爬回航线 |
+| 巡航帧 `t=6` 回归 | 构图与改动前一致 |
+| 无 console 错误、无运行时异常 | ✅ |
+
+## 上一轮（build `20261120c`）：HUD 收口 + 声音设置 + 自由视野手势
 
 | 项 | 位置 | 状态 |
 |---|---|---|
@@ -17,7 +41,7 @@
 | 右上新增「设置」齿轮：声音总开关 / 背景音乐 / 环境音 + 音乐音量 / 环境音量 | `index.html` `.sound-panel`，`main.js` 声音设置块 | ✅ 默认全开，localStorage `ghibli-ride.sound.v1` |
 | 环境音与配乐解耦：各留自己的开关，总开关一票否决 | `main.js` 环境音块读 `window.__sound` | ✅ 可只留风、也可只留音乐 |
 | 环境音量与手感面板的 `ambience` 同源 | `window.__tuning.set`（`applyTune`） | ✅ 两边滑杆互相同步 |
-| 修复：自由视野（视角不跟大鸟）下 ⌘+双指手势按了没反应 | `main.js` wheel 的 `metaKey` 分支 | ✅ 先 `setFollow(true)` 再应用这一下 |
+| 修复：自由视野（视角不跟大鸟）下 ⌘+双指手势按了没反应 | `main.js` wheel 的 `metaKey` 分支 | ✅ 门槛去掉 `followCam`（d 版进一步去掉「先跟回」） |
 | 美术基线与待修清单 | `ART.md`（新建） | ✅ 8 帧路径 + 6 项问题 + 顺序 + 验收口径 |
 
 验证（headless CDP，1280×800 与 390×844 两档）：
