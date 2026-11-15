@@ -439,6 +439,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
     uSnowLine: { value: 4000 },
     uWet: { value: 0 },
     uIce: { value: 0 },
+    uFoam: { value: 1 },   // 岸线泡沫强度：默认开，A/B 验收时可推到 0
     uSkyLow: { value: new THREE.Vector3(0.72, 0.83, 0.94) },
     uSkyHigh: { value: new THREE.Vector3(0.36, 0.58, 0.84) },
   };
@@ -486,14 +487,17 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
       sh.uniforms.uCloud = WU.uCloud;
       sh.uniforms.uDebugClass = WU.uDebugClass;
       const wN = mode !== 'water' ? 'varying vec3 vWNrm;\n' : '';
+      // 水深只给水面用：岸线泡沫按「水深几米」画白线，见 color_fragment 的 water 分支
+      const wD = mode === 'water' ? 'attribute float aLakeDepth;\nvarying float vLakeDepth;\n' : '';
       sh.vertexShader =
-        'attribute float aCls;\nvarying float vCls;\nvarying vec3 vWPos;\nvarying float vWDist;\n' + wN +
+        'attribute float aCls;\nvarying float vCls;\nvarying vec3 vWPos;\nvarying float vWDist;\n' + wN + wD +
         sh.vertexShader.replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
           vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
           vWDist = -(modelViewMatrix * vec4(transformed, 1.0)).z;
           vCls = aCls;` +
+            (mode === 'water' ? '\n          vLakeDepth = aLakeDepth;' : '') +
             (mode !== 'water' ? '\n          vWNrm = normalize(mat3(modelMatrix) * normal);' : ''),
         );
 
@@ -501,7 +505,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
       // 整个材质编译失败、网格直接不见——水面就是这么「消失」成一片沙地的。
       let head = WORLD_HEAD + 'uniform float uCloud;\n';
       head += 'varying float vCls;\nuniform float uDebugClass;\n';
-      if (mode === 'water') head += 'uniform vec3 uSunDir;\nuniform vec3 uSkyLow, uSkyHigh;\nuniform float uIce;\n';
+      if (mode === 'water') head += 'uniform vec3 uSunDir;\nuniform vec3 uSkyLow, uSkyHigh;\nuniform float uIce, uFoam;\nvarying float vLakeDepth;\n';
       if (mode !== 'water') head += 'varying vec3 vWNrm;\n';
       // 季节分级只用 vWNrm / vCls，water 分支没有这两个 varying，
       // 所以声明和挂载都得跟着非 water 分支走。
@@ -590,7 +594,26 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
           diffuseColor.rgb *= mix(1.0, g, fade);
           diffuseColor.rgb *= mix(1.0, uCloud, cloudShadow(vWPos.xz, vWDist));`;
       } else if (mode === 'water') {
-        body = `diffuseColor.rgb *= mix(1.0, uCloud, cloudShadow(vWPos.xz, vWDist));`;
+        body = `diffuseColor.rgb *= mix(1.0, uCloud, cloudShadow(vWPos.xz, vWDist));
+        {
+          // 岸线泡沫：学 03-ocean 浪花的思路，但缺的不是浪尖泡沫，是**岸线**——
+          // 吉卜力的水边几乎都有一条白沫线，没有它湖就是一块蓝色玻璃。
+          // 带宽按水深给（缓坡处宽、陡岸处窄），不是按屏幕宽度给：
+          // 岸边坡度约 0.2，十几米深折算几十米宽，刚好盖住水面网格的插值台阶
+          // （岸边一格 60~130m），读作「浪」而不是「描边」。
+          // vLakeDepth 在岸上为负（水面平面被地形盖住），这里顺带把它挡掉。
+          float shore = smoothstep(0.0, 1.5, vLakeDepth) * (1.0 - smoothstep(1.5, 12.0, vLakeDepth));
+          float nfz = 1.0 - smoothstep(900.0, 2600.0, vWDist);
+          float fa = vn2(vWPos.xz * 0.055 + vec2(uTime * 0.14, uTime * 0.09));
+          float fb = vn2(vWPos.xz * 0.19 + vec2(-uTime * 0.22, uTime * 0.17));
+          // 远处高频噪声会闪：打断换成一条 160m 波长的慢噪声——
+          // 白线还在，但绕湖一圈会断成几段，不像刷上去的一道白漆。
+          float farN = vn2(vWPos.xz * 0.006 + vec2(uTime * 0.02, uTime * 0.013));
+          float farB = 0.55 + 0.45 * smoothstep(0.30, 0.80, farN);
+          float breakup = mix(farB, smoothstep(0.30, 0.78, fa * 0.72 + fb * 0.28), nfz);
+          float foam = shore * breakup * (1.0 - 0.85 * uIce) * uFoam;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.97, 0.99), clamp(foam * 0.95, 0.0, 0.68));
+        }`;
       } else {
         // 远景（山、林、镇）补一层三平面噪声。山体只有 14~20 个径向分段，
         // 平涂之后就是一整块灰蓝纸板；这一层纹理是让它读成「有岩理的山」的最短路径。
@@ -628,6 +651,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
         sh.uniforms.uSkyLow = WU.uSkyLow;
         sh.uniforms.uSkyHigh = WU.uSkyHigh;
         sh.uniforms.uIce = WU.uIce;
+        sh.uniforms.uFoam = WU.uFoam;
         // 反射要在光照之后叠加：水面不是「发光的蓝漆」，它是一面很差的镜子。
         sh.fragmentShader = sh.fragmentShader.replace(
           'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
@@ -658,6 +682,16 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
             float fres = pow(1.0 - clamp(dot(V, Nw), 0.0, 1.0), 4.5);
             fres *= 1.0 - 0.70 * uIce;
             vec3 skyR = mix(uSkyLow, uSkyHigh, smoothstep(0.0, 0.6, R.y));
+            // 方位色温：和天空本体（main.js 天空 shader 的 warm/cool 两项）同一套公式。
+            // 只有天顶/地平两色时，落日那半边的湖面不偏暖，湖和天之间会裂出
+            // 一道一眼可见的色差；把方位项抄过来，两边读作同一片天。
+            vec2 hzW = normalize(vec2(R.x, R.z) + vec2(1e-5));
+            float azW = dot(hzW, normalize(uSunDir.xz));
+            float bandW = smoothstep(-0.18, 0.60, R.y);
+            float wWarm = pow(max(azW, 0.0), 1.6) * bandW;
+            float wCool = pow(max(-azW, 0.0), 1.6) * bandW;
+            skyR *= 1.0 + wWarm * vec3(0.11, 0.035, -0.075);
+            skyR *= 1.0 + wCool * vec3(-0.055, -0.012, 0.065);
             // 云的倒影：湖面上几片很淡的亮斑。没有这一层，湖就是一整块蓝色渐变，
             // 「水」的信息全靠边界；有了它，眼睛立刻读出「天上也有东西」。
             // 波长 ~300m、随 uTime 极慢漂——云在动，倒影就该在动。
@@ -673,6 +707,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
             float glit = vn2(vWPos.xz * 0.055 + vec2(uTime * 0.21, -uTime * 0.13));
             gl *= (0.45 + 1.15 * smoothstep(0.30, 0.78, glit)) * (1.0 - uIce);
             outgoingLight += vec3(1.0, 0.95, 0.82) * gl * 0.95 * nf;
+            // 太阳光路再补一圈宽雾（pow 18）：只剩 150 次方时，太阳在湖面上
+            // 是一串等距白点，没有「光路」的连通感。波瓣宽、强度低，只垫底。
+            float glWide = pow(max(dot(R, uSunDir), 0.0), 18.0);
+            outgoingLight += vec3(1.0, 0.95, 0.82) * glWide * 0.05 * nf * (1.0 - uIce);
             // 冰面：压掉反射与碎光之后，用一道低频「裂纹」叠白蓝色。
             // 不做几何替换——冻湖是这一帧的颜色，不是新的网格。
             float crack = 1.0 - smoothstep(0.0, 0.012, abs(vn2(vWPos.xz * 0.085 + 11.0) - 0.5));
@@ -810,8 +848,11 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
   // 岸边浅绿松石、深处压深，轮廓自然就有了。水体是单层的，
   // 所以「深」只取决于地形高出水面多少——直接把 heightAt 拿来用。
   {
-    const RINGS = 46, SEG = 220, RAD = 4600;
-    const pos = [], idx = [], col = [];
+    // 岸边约 60~130m 一格：岸线泡沫和深浅色带都沿这个网格插值，
+    // 46/220 时泡沫线在远处会读出明显的折线段；加密一倍，顶点数才 2 万，
+    // 仍然是单个 draw call。
+    const RINGS = 64, SEG = 320, RAD = 4600;
+    const pos = [], idx = [], col = [], dep = [];
     const cShallow = new THREE.Color(0xaddbe0), cMid = new THREE.Color(0x6fb0c9), cDeep = new THREE.Color(0x3f7b9e);
     for (let i = 0; i <= RINGS; i++) {
       const r = RAD * Math.pow(i / RINGS, 1.6);
@@ -820,6 +861,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
         const x = Math.cos(a) * r, z = Math.sin(a) * r;
         pos.push(x, WATER_Y, z);
         const depth = WATER_Y - heightAt(x, z);
+        dep.push(depth);
         const k = clamp(depth / 30, 0, 1);
         _c2.copy(cShallow).lerp(cMid, clamp(k * 4.5, 0, 1));
         _c2.lerp(cDeep, clamp((k - 0.30) * 1.8, 0, 1));
@@ -841,6 +883,8 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
     g.computeVertexNormals();
     g.setAttribute('aCls', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3), 1));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    // 水深原值（可负：岸上被地形盖住），岸线泡沫在片元里按米数画白线
+    g.setAttribute('aLakeDepth', new THREE.Float32BufferAttribute(dep, 1));
     const water = new THREE.Mesh(g, MAT.water);
     water.position.y = WATER_Y;
     water.receiveShadow = false;
