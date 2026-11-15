@@ -1808,9 +1808,27 @@ boot(
     const _shaftDir = new THREE.Vector3();
     const CASTLE_FOCUS = world.focus;
 
-    // 拖动：只绕「鸟与相机的连线」调 yaw/pitch，不打断跟随
+    // 机位角度分两层，别合回一个数：
+    //   ① viewYaw —— 设置页「视角」里选的预设角，**只有设置页写它**，落盘；
+    //      跟随 → 自由 → 跟回来回切都原样带着，刷新后也还在。
+    //   ② viewYawOff —— 拖拽 / 双指攒出来的临时偏移，不落盘。它叠在预设上
+    //      用来随手环顾，但不把预设改掉——松手再切一次跟随，回到的仍是预设。
+    // 相机用的是合成角 viewYaw + viewYawOff。
+    const VIEW_KEY = 'ghibli-ride.view.v1';
+    const wrapPi = (a) => Math.atan2(Math.sin(a), Math.cos(a));
     let viewYaw = 0;
+    let viewYawOff = 0;
     let viewPitch = 0;
+    // 预设角是唯一落盘的视角状态：读坏了就当正面（0）。
+    try {
+      const saved = JSON.parse(localStorage.getItem(VIEW_KEY) || 'null');
+      if (saved && typeof saved.yaw === 'number' && Number.isFinite(saved.yaw)) {
+        viewYaw = wrapPi(saved.yaw);
+      }
+    } catch { /* 隐私模式 / localStorage 禁用：用默认正面 */ }
+    const saveViewPreset = () => {
+      try { localStorage.setItem(VIEW_KEY, JSON.stringify({ yaw: viewYaw })); } catch { }
+    };
 
     // ── 两种机位 ────────────────────────────────────────────────
     // 跟随（默认）：追尾机位挂在鸟身后，构图由航线决定。
@@ -1873,7 +1891,7 @@ boot(
       { k: 'landSpeed', label: '降落速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
         d: '进场航线按这个速度折算时长：调小 = 慢慢绕过去（镜头更长），调大 = 一头扎下来' },
       { k: 'takeoffSpeed', label: '起飞速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
-        d: '起飞航线按这个速度折算时长：调小 = 缓缓爬回航线，调大 = 蹿上去' },
+        d: '起飞时长 ≈ 航程 ÷ (0.4 × 这个值)：默认 80 约 10 秒缓缓爬回航线，调大 = 蹿上去，调小 = 更慢' },
       { k: 'fovMin', label: '最近变焦', min: 2, max: 30, step: 1, unit: '°', g: '镜头',
         d: '捏合 / 滚轮能拉到多近；数值是视角，越小越近' },
       { k: 'fovMax', label: '最广视角', min: 55, max: 120, step: 2, unit: '°', g: '镜头',
@@ -2453,9 +2471,12 @@ boot(
       rcT.getPointAt(u0, _airPos);
       rcT.getTangentAt(u0, _airT);
       restLen = buildTakeoffRoute();
-      // 下限从 1.8 提到 3.4：哪怕把「起飞速度」拉满，也不该一帧从台面
-      // 弹到航线高度——镜头要跟得上这一下。
-      setRest('ascend', THREE.MathUtils.clamp(restLen / TUNING.takeoffSpeed, 3.4, 18));
+      // 时长 = 航程 / (0.4 × 起飞速度)。起飞航线本身是近乎竖直的 200m 爬升，
+      // 按 1× 折算（旧版）默认 80 只有 4 秒：读作「一按 T 就蹿到高空」，
+      // 和 E 键自己爬升的手感完全对不上。0.4 倍把默认压到 10 秒上下
+      // （≈20m/s 爬升），设大了照样能快，只是默认先慢下来。
+      // 下限 5.5s 保底：哪怕拉到最大值也不会一帧起飞。
+      setRest('ascend', THREE.MathUtils.clamp(restLen / (TUNING.takeoffSpeed * 0.4), 5.5, 26));
       toast('起飞');
     };
     const toggleRest = () => {
@@ -2623,7 +2644,8 @@ boot(
       if (e.code === 'KeyR' && !e.repeat) {
         if (!followCam) setFollow(true);
         fovTarget = TUNING.fovBase;
-        viewYaw = 0;
+        // 只清临时偏移，不动设置里选的预设角：预设只能从设置页改。
+        viewYawOff = 0;
         viewPitch = 0;
         toast('视角复位 · 基准变焦');
         return;
@@ -2947,8 +2969,11 @@ boot(
       const d = e.detail || {};
       if (typeof d.yaw === 'number') {
         setFollow(true);
-        viewYaw = d.yaw;
+        // 设置页是预设角的**唯一**写入口：写预设、落盘、清掉临时偏移。
+        viewYaw = wrapPi(d.yaw);
+        viewYawOff = 0;
         viewPitch = 0;
+        saveViewPreset();
         return;
       }
       if (d.mode === 'free') enterFree();
@@ -2999,9 +3024,9 @@ boot(
         // yaw 不设上限：默认机位在鸟的正后方，想「正着看鸟」要绕到 180°，
         // 夹在 ±86° 就永远差四分之一圈。绕满一圈也不会穿帮——机位是绕鸟转的球面。
         const pg = panGain();
-        viewYaw -= (e.clientX - lastX) * 0.005 * pg;
-        if (viewYaw > Math.PI) viewYaw -= Math.PI * 2;
-        else if (viewYaw < -Math.PI) viewYaw += Math.PI * 2;
+        viewYawOff -= (e.clientX - lastX) * 0.005 * pg;
+        if (viewYawOff > Math.PI) viewYawOff -= Math.PI * 2;
+        else if (viewYawOff < -Math.PI) viewYawOff += Math.PI * 2;
         viewPitch = THREE.MathUtils.clamp(viewPitch - (e.clientY - lastY) * 0.004 * pg, -0.6, 0.9);
       } else if (panning) {
         // 右键拖 = 平移：沿屏幕的右/上两个轴推机位，走多少像素就挪多少米。
@@ -3097,9 +3122,9 @@ boot(
       // 长焦端再乘 panGain()，否则收近以后双指轻轻一带就是满屏横移。
       const pg = panGain();
       if (followCam) {
-        viewYaw += e.deltaX * 0.0022 * pg;
-        if (viewYaw > Math.PI) viewYaw -= Math.PI * 2;
-        else if (viewYaw < -Math.PI) viewYaw += Math.PI * 2;
+        viewYawOff += e.deltaX * 0.0022 * pg;
+        if (viewYawOff > Math.PI) viewYawOff -= Math.PI * 2;
+        else if (viewYawOff < -Math.PI) viewYawOff += Math.PI * 2;
         viewPitch = THREE.MathUtils.clamp(viewPitch + e.deltaY * 0.0018 * pg, -0.6, 0.9);
       } else {
         freeYaw += e.deltaX * 0.0022 * pg;
@@ -3732,7 +3757,13 @@ boot(
         legW = 1; foldW = 1;
       } else if (restPhase === 'ascend') {
         _lat.set(0, 0, 0); steer = 0;
-        const s = restK;
+        // 起步 soft-in：前 18% 用二次曲线把速度从 0 拉到匀速，之后线性。
+        // s 仍是弧长采样，只是「一离台面就满速直上」变成「先把自己抬起来，
+        // 再稳步爬」；镜头随 s 走的几段斜坡也一起变柔。
+        const RAMP = 0.18;
+        const s = restK < RAMP
+          ? (restK * restK / (2 * RAMP)) / (1 - RAMP / 2)
+          : (restK - RAMP / 2) / (1 - RAMP / 2);
         _path.at(s, _rp);
         _path.tangent(Math.min(1, s + 0.012), _rt);
         _path.tangent(Math.min(1, s + 0.024), _rt2);
@@ -3960,8 +3991,20 @@ boot(
           : restPhase === 'descend' ? _s01((restK - 0.88) / 0.12) : 0;
         // 加速时挂距拉长 7m：速度翻倍如果只在「地面跑得更快」上体现，
         // 坐着看只有背景变糊；机位退后一点点，画面里能读到「被甩在后面」。
+        //
+        // 起飞段单独按**爬升高度**拉挂距（24m → 40m），不用 restW：
+        // restW 在航程 55% 就退完了，鸟才爬到一半、镜头已经退到底，
+        // 读作「镜头把鸟甩开了」。按高度走，镜头是跟着鸟一起慢慢抬起来的，
+        // 爬到 220m 才回到巡航那 40m，交接处数值连续。
+        const backLift = restPhase === 'ascend'
+          ? 24 + 16 * Math.max(
+            _s01((bird.position.y - groundBaseY) / 220),
+            // 矮处起飞（山脊/草地，爬升只有几十米）靠高度永远走不到 40：
+            // 末段再按进度补一道，交接那一帧才不会从 26 跳回 40。
+            _s01((restK - 0.55) / 0.45))
+          : 40 - 16 * restW;
         const back = THREE.MathUtils.lerp(
-          40 - 16 * restW + 18 * diveW + 7 * Math.max(0, driveThr - 1), 24, tuck);
+          backLift + 18 * diveW + 7 * Math.max(0, driveThr - 1), 24, tuck);
         const high = restPhase === 'ground'
           ? 14 - 6 * restW
           : THREE.MathUtils.lerp(14 - 6 * restW + 10 * diveW, 14, tuck);
@@ -3983,7 +4026,7 @@ boot(
 
         // 用户偏移：绕鸟做 yaw/pitch（默认视角已经不错，这里只是微调）
         _camGoal.sub(bird.position);
-        _camGoal.applyAxisAngle(_up, viewYaw);
+        _camGoal.applyAxisAngle(_up, viewYaw + viewYawOff);
         _camGoal.applyAxisAngle(_right, viewPitch);
         _camGoal.add(bird.position);
 
@@ -4211,7 +4254,7 @@ boot(
       castleTopAt,
       state: () => ({
         boost, diveK, steer, steerV, elapsed, fov: camera.fov,
-        followCam, freeYaw, freePitch, viewYaw, viewPitch,
+        followCam, freeYaw, freePitch, viewYaw, viewYawOff, viewPitch,
         restPhase, restK, restW, foldW, legW, flightT, restLen, restDur,
         turnDir, turnAge,
         driveYaw, driveLat, driveLatV, driveFwd, driveLift, liftV, liftRate, driveThr,
@@ -4306,7 +4349,8 @@ boot(
       b.setAttribute('aria-pressed', String(on));
     }
     for (const b of viewYawBtns) {
-      // 拖动环顾攒出来的角度落在预设附近就算选中，免得点完一拖就全部灭掉
+      // 高亮的是**预设**（落盘的那层），不是合成角：拖拽环顾只动临时偏移，
+      // 预设有没被改掉一眼就能看出来。
       const on = st.followCam && Math.abs(wrapPi(st.viewYaw - +b.dataset.yaw)) < 0.1;
       b.classList.toggle('is-on', on);
       b.setAttribute('aria-pressed', String(on));

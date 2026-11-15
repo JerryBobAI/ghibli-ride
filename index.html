@@ -39,7 +39,7 @@
   <source src="./assets/audio/11-takeoff-cue.ogg" type="audio/ogg">
 </audio>
 <div class="hud hud-title">
-  <div class="idx">GHIBLI RIDE OVER THE CASTLE<span class="build">build 20261120k</span></div>
+  <div class="idx">GHIBLI RIDE OVER THE CASTLE</div>
   <h1>飞越吉卜力城堡</h1>
 </div>
 <!-- 右下角常驻只有两颗：起降 + 说明。说明不再把 20 条键位摊成两行文字——
@@ -180,25 +180,19 @@
       <button class="view-opt" type="button" data-yaw="-1.768" aria-pressed="false">左侧方</button>
       <button class="view-opt" type="button" data-yaw="2.944" aria-pressed="false">正前方</button>
     </div>
-    <div class="sound-note">机位是绕鸟转的：拖动 / 双指还能继续环顾，R 回默认。自由视野里驾驶键改开镜头：WASD 前后左右、QE 升降、Shift 加速（⌥ + 拖拽同效）；鸟交给自动驾驶接着飞。</div>
+    <div class="sound-note">机位跟着这个预设走，刷新后仍记得。拖动 / 双指只是临时环顾（不改预设），R 回到预设。自由视野里驾驶键改开镜头：WASD 前后左右、QE 升降、Shift 加速（⌥ + 拖拽同效）；鸟交给自动驾驶接着飞。</div>
   </div>
 </div>
 <style>
 /* 只属于这一页：站点级样式表不因为一个番外新增规则 */
-/* 构建号：静态服务只发 Last-Modified，改了 JS 而页面吃缓存时
-   看到的就是「按了没反应」。有这一行就能一眼认出自己在哪一版 */
+/* 构建号只在 <script src="main.js?v=…"> 上（改 JS 必须递增，否则页面吃
+   缓存读到的还是旧模块）；标题里不再外露 build 号 */
 /* 标题搬去左上：底部留给说明文字，顶部左边原来只挂着一个返回键，
    现在返回键进了右上动作行，左上就空出来了。 */
 .hud-title {
   top: 22px;
   left: 24px;
   bottom: auto;
-}
-.hud-title .build {
-  margin-left: 8px;
-  font-size: 9.5px;
-  letter-spacing: 0.06em;
-  opacity: 0.7;
 }
 /* 左上角压着的是一片**亮天**，不是深色地面：站点的 cream 色文字在那上面
    本来就没有亮度差，全靠阴影把字从背景里抠出来。而 h1 那层 0 2px 24px 的
@@ -208,7 +202,6 @@
   color: rgba(240,232,214,0.95);
   text-shadow: 0 1px 2px rgba(14,16,22,0.62);
 }
-.hud-title .build { text-shadow: 0 1px 2px rgba(14,16,22,0.55); }
 .hud-title h1 {
   text-shadow: 0 1px 2px rgba(14,16,22,0.55), 0 2px 20px rgba(14,16,22,0.38);
 }
@@ -560,7 +553,7 @@
   .hud-title { top: 70px; left: 16px; max-width: 62vw; }
   .hud-title h1 { font-size: 20px; }
   /* 英文标题在 62vw 里会折成两行（宽度只够 20 来个字母）：窄屏收字距，
-     保证它仍是一行——折行后加上 build 就是「三行标题」，那是要避免的。 */
+     保证它仍是一行——折行就成了「三行标题」，那是要避免的。 */
   .hud-title .idx { font-size: 10px; letter-spacing: 0.14em; }
   .sound-panel { width: calc(100vw - 40px); right: 20px; top: 64px; max-height: calc(100vh - 88px); }
   /* 窄屏一行三颗（跟回 / 气候 / 设置）会挤：字号和横向内边距收一点，仍然保持「一行」 */
@@ -586,8 +579,6 @@
     max-height: 62vh;
   }
   .sound-panel { width: calc(100vw - 40px); right: 20px; top: 64px; max-height: calc(100vh - 88px); }
-  /* 构建号单独占一行：和 idx 挤在一行会折成「build」+ 一串数字两截 */
-  .hud-title .build { display: block; margin: 3px 0 0; letter-spacing: 0.06em; }
 }
 /* 气候：胶囊是右上动作行里的一颗（跟回 / 气候 / 设置），不再自己定位；
    面板从动作行下面（22 + 40 + 12 = 74）往下展开。
@@ -649,6 +640,6 @@
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261120k"></script>
+<script type="module" src="./main.js?v=20261120l"></script>
 </body>
 </html>
