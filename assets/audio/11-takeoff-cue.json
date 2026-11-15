@@ -1,0 +1,8 @@
+{
+  "prompt": "Orchestral lift-off cue: rising string ostinato building upward with a bright flute and oboe flourish, light snare and timpani accents, warm brass swell opening out, joyful adventurous animated-film fantasy energy, acoustic, wide airy reverb.",
+  "seed": 690162448,
+  "model": "medium + same-l",
+  "bpm": 112,
+  "duration_s": 5.4,
+  "post": "trim 0-5.4s, loudnorm -16 LUFS, fade 80/800ms, peak -1 dBFS"
+}

@@ -1,0 +1,2115 @@
+// 吉卜力世界：一座长在山丘上的城堡，山脚的镇子、拼布农田、森林、湖与河谷。
+//
+// 和别的 demo 最大的不同是**物件密度**。一帧里要同时读到：
+// 城堡的石缝、镇子的瓦顶、田地的拼块、森林的树冠、远山的雪线。
+// 逐个建 Mesh 就是上万次 draw call——所以全部烤进带顶点色的 BufferGeometry，
+// 一类东西一次 draw call。地形是极坐标网格（近处密、远处疏），
+// 城堡/民居/树用「模板几何 + 实例变换」合批。
+import * as THREE from 'three';
+import { CLS } from './climate.js?v=20261119e';
+
+// 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
+// 每个 addGeo 多传一个参数更不容易漏标。
+let CUR_CLS = CLS.ground;
+function setClass(c) { CUR_CLS = c; }
+
+const TAU = Math.PI * 2;
+const clamp = THREE.MathUtils.clamp;
+const smoothstep = THREE.MathUtils.smoothstep;
+
+const P = {
+  // 石材
+  stone: 0xefe3c9, stoneWarm: 0xe7d3b0, stoneCool: 0xdacaa9, stoneDeep: 0xc3ac88,
+  trim: 0xfcf5e6,
+  // 屋顶
+  roof: 0xc4553f, roofAlt: 0xa94636, roofBlue: 0x4d7587, roofSlate: 0x6f6a72,
+  gold: 0xe8b64a, winDark: 0x3b3247, winWarm: 0xf4c274,
+  // 地面
+  meadowA: 0x8bbb5f, meadowB: 0x77a852, meadowC: 0xa1c873, meadowD: 0x6d9a4c,
+  sand: 0xd6c8a2, rock: 0x9c8a72, rockDark: 0x7f6f5b, rockLight: 0xb3a189,
+  snow: 0xf3f6f8,
+  // 农田
+  wheat: 0xdfc36c, wheatDeep: 0xc7a955, soilA: 0xa88c62, soilB: 0x93795a,
+  cropA: 0x7fae4c, cropB: 0x5d8c3c, cropC: 0x6f9c4c, fallow: 0xc9c08f,
+  hedge: 0x3f6137, hayStack: 0xd9c27a,
+  // 树
+  bark: 0x7a5b41, barkDark: 0x5d4532,
+  leafA: 0x5f9c4a, leafB: 0x477f3e, leafC: 0x7cb45c, leafD: 0x63994d, leafE: 0x8cbf63,
+  water: 0x8fc0d6, waterEdge: 0xc9e3ea,
+  road: 0xc9b28c, roadEdge: 0xb09a78,
+  mist: 0xf2f8fc, flag: 0xd8563f,
+};
+
+// ─── 噪声：地形与颜色抖动的唯一随机源（确定性） ──────────────────
+function hash2(x, y) {
+  let h = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+function vnoise(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash2(xi, yi), b = hash2(xi + 1, yi), c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
+  return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+}
+function fbm(x, y, oct = 4) {
+  let s = 0, amp = 0.5, f = 1, tot = 0;
+  for (let i = 0; i < oct; i++) { s += vnoise(x * f, y * f) * amp; tot += amp; amp *= 0.5; f *= 2.03; }
+  return s / tot;
+}
+
+// ─── 地形高度场 ───────────────────────────────────────────────────
+// 三组科层噪声 = 缓丘 + 中丘 + 碎波；城堡山用径向剖面直接替换（避免山脊高过城堡）；
+// 河谷与湖盆分别用「向低值混合」切开，水面统一在 WATER_Y。
+const ISLE = 3800;          // 地形半径
+const WATER_Y = 0;
+const PLATEAU_Y = 152;      // 山顶平台高度
+const LAKE = { x: -1500, z: 1000 };
+const RIVER = [
+  [2350, -1750], [1550, -900], [1180, -100], [820, 900],
+  [-100, 1560], [-950, 1400], [-1500, 1050],
+];
+
+function segDist(px, pz, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az;
+  const t = clamp(((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz), 0, 1);
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+}
+function riverDist(x, z) {
+  let d = 1e9;
+  for (let i = 0; i < RIVER.length - 1; i++) {
+    d = Math.min(d, segDist(x, z, RIVER[i][0], RIVER[i][1], RIVER[i + 1][0], RIVER[i + 1][1]));
+  }
+  return d;
+}
+
+export function heightAt(x, z) {
+  const r = Math.hypot(x, z);
+  // 四层频率：5000m 的大地貌、1500m 的丘陵、500m 的坡坎、200m 的碎起伏。
+  // 只留两层地面会像一张揉皱的纸；补上中频才有「一片一片的坡」。
+  let h = 72
+    + (fbm(x * 0.00070 + 13.2, z * 0.00070 - 4.7, 4) - 0.5) * 175
+    + (fbm(x * 0.00190 - 7.1, z * 0.00190 + 2.3, 4) - 0.5) * 66
+    + (fbm(x * 0.00520 + 3.4, z * 0.00520 - 8.8, 4) - 0.5) * 26
+    + (fbm(x * 0.01400, z * 0.01400, 3) - 0.5) * 8;
+  // 城堡山：外圈是缓坡，顶上压平
+  const hw = 1 - smoothstep(r, 760, 1560);
+  const prof = PLATEAU_Y - 96 * smoothstep(r, 170, 980)
+    + (fbm(x * 0.0062, z * 0.0062, 3) - 0.5) * 34
+    + (fbm(x * 0.0145 + 4.4, z * 0.0145 - 1.9, 2) - 0.5) * 11;
+  h = h * (1 - hw) + prof * hw;
+  h += (PLATEAU_Y - h) * (1 - smoothstep(r, 170, 300));
+  // 软地板：谷底自然摊平，不会冒出莫名其妙的水坑
+  h = 8 + Math.log(1 + Math.exp((h - 8) / 10)) * 10;
+  // 湖盆：半径先被噪声扭曲，否则湖岸是一个完美的圆——一眼就看出是程序生成的
+  const lakeD = Math.hypot(x - LAKE.x, z - LAKE.z)
+    * (0.80 + 0.40 * fbm(x * 0.0026 + 3.3, z * 0.0026 - 7.1, 3));
+  const lb = 1 - smoothstep(lakeD, 380, 1150);
+  h = h * (1 - lb) + -40 * lb;
+  // 河谷：河宽同样随位置变化，时收时放
+  const rw = 280 * (0.68 + 0.64 * fbm(x * 0.0040 + 1.7, z * 0.0040 + 5.3, 2));
+  const rb = Math.exp(-Math.pow(riverDist(x, z) / rw, 2));
+  h = h * (1 - rb) + -30 * rb;
+  return h;
+}
+
+export function waterAt() { return WATER_Y; }
+
+// ─── 拼布农地：一块地 = 抖动格心上的一块旋转矩形 ──────────────────
+// 关键决定：田地**不单独建面片**，而是把颜色直接写进地形顶点色。
+// 面片贴在解析高度场上，而地形网格是分段线性的，两者永远对不齐——
+// 要么陷进坡里，要么在坡上浮空。写进顶点色则天然贴着地面，零多余几何。
+// 篱笆仍是有厚度的立方体，但和颜色共用同一个 fieldCell()，边界严丝合缝。
+const FCELL = 132;
+// 颜色配比本身就是设计：金黄与翻过的土各占三分之一，绿色只留两种。
+// 全是绿的「农田」在俯视角下就是一片草地，拼布感全靠明度差撑。
+const FCOLS = [
+  P.wheat, P.wheatDeep, P.soilA, P.fallow, P.cropA,
+  P.wheat, P.soilB, P.cropB, P.fallow, P.wheat,
+];
+const _fc = { cx: 0, cz: 0, ang: 0, w: 0, d: 0, ci: 0, lx: 0, lz: 0 };
+
+function fieldCell(gx, gz, o) {
+  const r1 = hash2(gx * 97 + 13, gz * 89 + 7);
+  const r2 = hash2(gx * 61 + 31, gz * 43 + 19);
+  const r3 = hash2(gx * 29 + 5, gz * 71 + 23);
+  const r4 = hash2(gx * 11 + 37, gz * 53 + 41);
+  // 抖动收窄到 ±20m：抖得太狠时相邻田块的树篱对不上，
+  // 空地界会碎成一地斜着躺的绿色小棍。
+  o.cx = (gx + 0.5) * FCELL + (r1 - 0.5) * 20;
+  o.cz = (gz + 0.5) * FCELL + (r2 - 0.5) * 20;
+  // 朝向只取「吸附到 22.5° 的径向」+ 小抖动。同一扇区里的田块因此近似平行，
+  // 树篱能连成长线——地是照坡向和路网切的，本来也不会一块一个方向。
+  const step = Math.PI / 8;
+  o.ang = Math.round(Math.atan2(o.cz, o.cx) / step) * step + (r3 - 0.5) * 0.20;
+  // 田块铺到几乎相接：从空中看，农区是一整张拼布，草只留在田埂和牧地里。
+  // 早先留 40% 的空档，草地反而成了主角，田成了撒在草地上的色斑。
+  o.w = FCELL * (0.80 + r4 * 0.18);
+  o.d = FCELL * (0.78 + r1 * 0.20);
+  o.ci = Math.floor(r2 * FCOLS.length) % FCOLS.length;
+  return o;
+}
+
+// 林地掩码：低频噪声的高值区。地形着色与树的播撒共用同一个判据，
+// 否则会出现「漆成深绿的地方一棵树没有、草地正中长出一片森林」。
+function forestAt(x, z) {
+  return clamp((fbm(x * 0.0013 + 9.4, z * 0.0013 - 3.1, 3) - 0.55) * 4.6, 0, 1);
+}
+// 某点该不该铺农田（0~1）。半径两端渐隐、乘一层低频牧地噪声、
+// 避开林地和陡坡——屋顶上不会长田，树荫下也不该。
+function farmAt(x, z, ny, y) {
+  const r = Math.hypot(x, z);
+  // 外圈也要铺田：t=16~40 那段航线在 r≈2km，全是牧草地的话整段画面没有细节
+  const band = smoothstep(r, 190, 250) * (1 - smoothstep(r, 2450, 3100));
+  if (band <= 0.02 || y <= 12 || y >= 230) return 0;
+  const patchy = clamp((fbm(x * 0.0022 + 21.7, z * 0.0022 - 11.3, 3) - 0.12) * 3.2, 0, 1);
+  return band * patchy * (1 - forestAt(x, z)) * (1 - smoothstep(1 - ny, 0.34, 0.66));
+}
+
+// 返回命中田块（带 lx/lz 局部坐标），否则 null
+function fieldAt(x, z, o = _fc) {
+  const gx0 = Math.floor(x / FCELL), gz0 = Math.floor(z / FCELL);
+  for (let j = -1; j <= 1; j++) {
+    for (let i = -1; i <= 1; i++) {
+      fieldCell(gx0 + i, gz0 + j, o);
+      const dx = x - o.cx, dz = z - o.cz;
+      if (dx * dx + dz * dz > 135 * 135) continue;   // 早退：格心太远不可能命中
+      // three 的 Ry(a)：local x → (cos, -sin)。逆变换要按这个方向写，
+      // 否则田块的命中区和树篱的位置会差一个镜像。
+      const cs = Math.cos(o.ang), sn = Math.sin(o.ang);
+      const lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
+      if (Math.abs(lx) < o.w * 0.5 && Math.abs(lz) < o.d * 0.5) {
+        o.lx = lx; o.lz = lz;
+        return o;
+      }
+    }
+  }
+  return null;
+}
+
+// ─── 顶点色批次 ──────────────────────────────────────────────────
+const _m4 = new THREE.Matrix4();
+const _m3 = new THREE.Matrix3();
+const _v = new THREE.Vector3();
+const _n = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _p = new THREE.Vector3();
+const _s = new THREE.Vector3();
+const _c2 = new THREE.Color();
+
+function newBatch() {
+  return { pos: [], nor: [], col: [], cls: [] };
+}
+function xf(x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx) {
+  _e.set(rx, ry, rz);
+  _q.setFromEuler(_e);
+  return _m4.compose(_p.set(x, y, z), _q, _s.set(sx, sy, sz));
+}
+// color 传 null = 沿用几何自带的顶点色（瓦垄、雪山这类已经在别处烤好颜色的部件）
+function addGeo(B, geo, m, color) {
+  const pos = geo.attributes.position;
+  const nor = geo.attributes.normal;
+  const srcCol = geo.attributes.color;
+  const ac = geo.attributes.aCls;
+  const useVC = color === null && !!srcCol;
+  const idx = geo.index;
+  _m3.getNormalMatrix(m);
+  if (!useVC) _c2.set(color);
+  const n = idx ? idx.count : pos.count;
+  for (let k = 0; k < n; k++) {
+    const i = idx ? idx.getX(k) : k;
+    _v.fromBufferAttribute(pos, i).applyMatrix4(m);
+    _n.fromBufferAttribute(nor, i).applyMatrix3(_m3).normalize();
+    B.pos.push(_v.x, _v.y, _v.z);
+    B.nor.push(_n.x, _n.y, _n.z);
+    if (useVC) B.col.push(srcCol.getX(i), srcCol.getY(i), srcCol.getZ(i));
+    else B.col.push(_c2.r, _c2.g, _c2.b);
+    B.cls.push(ac ? ac.getX(i) : CUR_CLS);
+  }
+}
+// 拷贝一份已经带顶点色的几何（树/民居模板），mul 用来做逐实例明暗抖动，
+// tint 可选：逐实例色相偏移（同一片林子里黄绿到深蓝绿都有），不传就不偏
+function addGeoVC(B, geo, m, mul = 1, tint = null) {
+  const pos = geo.attributes.position;
+  const nor = geo.attributes.normal;
+  const col = geo.attributes.color;
+  const ac = geo.attributes.aCls;
+  const idx = geo.index;
+  _m3.getNormalMatrix(m);
+  const n = idx ? idx.count : pos.count;
+  const tr = tint ? tint.r * mul : mul, tg = tint ? tint.g * mul : mul, tb = tint ? tint.b * mul : mul;
+  for (let k = 0; k < n; k++) {
+    const i = idx ? idx.getX(k) : k;
+    _v.fromBufferAttribute(pos, i).applyMatrix4(m);
+    _n.fromBufferAttribute(nor, i).applyMatrix3(_m3).normalize();
+    B.pos.push(_v.x, _v.y, _v.z);
+    B.nor.push(_n.x, _n.y, _n.z);
+    B.col.push(col.getX(i) * tr, col.getY(i) * tg, col.getZ(i) * tb);
+    B.cls.push(ac ? ac.getX(i) : CUR_CLS);
+  }
+}
+
+const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+function box(B, w, h, d, x, y, z, ry, color, rx = 0, rz = 0) {
+  addGeo(B, UNIT_BOX, xf(x, y, z, rx, ry, rz, w, h, d), color);
+}
+
+const cylCache = new Map();
+function cylGeo(rt, rb, h, seg, open = false) {
+  const k = `${rt}|${rb}|${h}|${seg}|${open}`;
+  let g = cylCache.get(k);
+  if (!g) {
+    g = new THREE.CylinderGeometry(rt, rb, h, seg, 1, open);
+    cylCache.set(k, g);
+  }
+  return g;
+}
+function cyl(B, rt, rb, h, seg, x, y, z, color) {
+  addGeo(B, cylGeo(rt, rb, h, seg), xf(x, y, z), color);
+}
+
+const coneCache = new Map();
+function coneGeo(r, h, seg, hs = 1) {
+  const k = `${r}|${h}|${seg}|${hs}`;
+  let g = coneCache.get(k);
+  if (!g) {
+    g = new THREE.ConeGeometry(r, h, seg, hs, true);
+    coneCache.set(k, g);
+  }
+  return g;
+}
+
+// 拱 = 石造建筑最便宜的辨识符
+const archCache = new Map();
+function archGeo(w, h, depth) {
+  const k = `${w}|${h}|${depth}`;
+  let g = archCache.get(k);
+  if (!g) {
+    const r = w / 2;
+    const s = new THREE.Shape();
+    s.moveTo(-r, 0);
+    s.lineTo(-r, h - r);
+    s.absarc(0, h - r, r, Math.PI, 0, true);
+    s.lineTo(r, 0);
+    s.closePath();
+    g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 8 });
+    archCache.set(k, g);
+  }
+  return g;
+}
+
+function finish(B, mat, lineScale, outlineMat) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(B.pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(B.nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(B.col, 3));
+  g.setAttribute('aCls', new THREE.Float32BufferAttribute(B.cls, 1));
+  g.computeBoundingSphere();
+  const m = new THREE.Mesh(g, mat);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  if (lineScale > 0 && outlineMat) {
+    const o = new THREE.Mesh(g, outlineMat);
+    o.scale.setScalar(lineScale);
+    m.add(o);
+  }
+  return m;
+}
+
+// 变半径管：树干/树枝一头粗一头细，TubeGeometry 只能等粗
+function taperTube(curve, r0, r1, seg, radial, color) {
+  const frames = curve.computeFrenetFrames(seg, false);
+  const pos = [], idx = [];
+  const c = new THREE.Vector3();
+  for (let i = 0; i <= seg; i++) {
+    const t = i / seg;
+    curve.getPointAt(t, c);
+    const r = r0 + (r1 - r0) * t;
+    const N = frames.normals[Math.min(i, seg - 1)];
+    const Bn = frames.binormals[Math.min(i, seg - 1)];
+    for (let j = 0; j <= radial; j++) {
+      const a = (j / radial) * TAU;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      pos.push(
+        c.x + (N.x * ca + Bn.x * sa) * r,
+        c.y + (N.y * ca + Bn.y * sa) * r,
+        c.z + (N.z * ca + Bn.z * sa) * r,
+      );
+    }
+  }
+  // 绕序必须朝外。写成 (a,b,a+1) 会让法线指内，正面被剔除后整根树干
+  // 只剩背面壳的描边色——一根深蓝柱子，看起来像 bug 其实是绕序。
+  for (let i = 0; i < seg; i++) {
+    for (let j = 0; j < radial; j++) {
+      const a = i * (radial + 1) + j;
+      const b = a + radial + 1;
+      idx.push(a, a + 1, b, a + 1, b + 1, b);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  const col = new Float32Array(pos.length);
+  _c2.set(color);
+  for (let i = 0; i < pos.length / 3; i++) {
+    col[i * 3] = _c2.r; col[i * 3 + 1] = _c2.g; col[i * 3 + 2] = _c2.b;
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return g;
+}
+
+// 把带颜色的零件合成一个模板几何（树、民居都靠它批量复制）。
+// aCls 跟着一起合：树冠和树干在同一个模板里，靠它才能分别换季。
+function template(parts) {
+  const pos = [], nor = [], col = [], cls = [];
+  for (const { geo, color, m, cls: partCls } of parts) {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    const gp = g.attributes.position, gn = g.attributes.normal, gc = g.attributes.color;
+    const gcl = g.attributes.aCls;
+    const useVC = color === undefined && !!gc;
+    _m3.getNormalMatrix(m || _m4.identity());
+    if (!useVC) _c2.set(color);
+    for (let i = 0; i < gp.count; i++) {
+      _v.fromBufferAttribute(gp, i);
+      _n.fromBufferAttribute(gn, i);
+      if (m) { _v.applyMatrix4(m); _n.applyMatrix3(_m3).normalize(); }
+      pos.push(_v.x, _v.y, _v.z);
+      nor.push(_n.x, _n.y, _n.z);
+      if (useVC) col.push(gc.getX(i), gc.getY(i), gc.getZ(i));
+      else col.push(_c2.r, _c2.g, _c2.b);
+      cls.push(gcl ? gcl.getX(i) : (partCls ?? CUR_CLS));
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aCls', new THREE.Float32BufferAttribute(cls, 1));
+  g.computeBoundingSphere();
+  return g;
+}
+
+export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
+  const toon = (c, extra = {}) =>
+    new THREE.MeshToonMaterial({ color: c, gradientMap: RAMP, ...extra });
+  const vmat = () =>
+    new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: RAMP });
+
+  const outlineMat = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
+  const MAT = {
+    v: vmat(),
+    terrain: vmat(),
+    water: new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: RAMP }),
+    // 山用一套压低对比的色阶：同样的光照，四档从 0.42~1.0 收到 0.62~1.0。
+    // 世界材质那档 58% 的明暗差落在一个个棱面上，近山就成了一堆紫水晶；
+    // 收到 38% 之后棱面还在，读成「岩石的几个面」而不是「切成宝石」。
+    mountain: new THREE.MeshToonMaterial({
+      color: 0xffffff, vertexColors: true, gradientMap: RAMP_M || RAMP,
+    }),
+    glassWarm: new THREE.MeshBasicMaterial({ color: P.winWarm }),
+    mist: toon(P.mist),
+    flag: new THREE.MeshBasicMaterial({ color: P.flag, side: THREE.DoubleSide }),
+  };
+
+  // ── 世界材质的片元增强 ────────────────────────────────────────
+  // 三样东西全部按**世界坐标**算，并且被地形/建筑/树/水面**共用**：
+  //   1) 云影：一大片软阴影扫过山川，画面立刻有「天」这一层
+  //   2) 地形细颗粒：顶点色在 r≈2km 处一格 20m，只能靠片元补
+  //   3) 水面：菲涅尔天空反射 + 涟漪 + 太阳碎光
+  // 共用同一个函数的理由很实际——云影在地面、房子、树上的位置必须严丝合缝，
+  // 各写各的就会在接缝处裂开一条「云影没盖到树」的亮线。
+  const WU = {
+    uTime: { value: 0 },
+    // 直接引用天空的太阳方向，不再 clone：光柱、天空、世界三方必须是同一个
+    // Vector3，否则任何一方改动光照方向，三处会各走各的。
+    uSunDir: { value: sunDir },
+    uCloud: { value: 0.76 },   // 云影最深压到这一档
+    uDebugClass: { value: 0 },
+    // 季节分级：默认全 0，夏天基线一个像素都不动。
+    uLeafMix: { value: 0 },
+    uLeafColor: { value: new THREE.Vector3(0.2, 0.45, 0.15) },
+    uDullMix: { value: 0 },
+    uGroundMix: { value: 0 },
+    uGroundColor: { value: new THREE.Vector3(0.3, 0.5, 0.15) },
+    uSnow: { value: 0 },
+    uSnowUp: { value: 0.35 },
+    uSnowLine: { value: 4000 },
+    uWet: { value: 0 },
+    uIce: { value: 0 },
+    uSkyLow: { value: new THREE.Vector3(0.72, 0.83, 0.94) },
+    uSkyHigh: { value: new THREE.Vector3(0.36, 0.58, 0.84) },
+  };
+
+  const NOISE_GLSL = /* glsl */ `
+    float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    float vn2(vec2 p){
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x),
+                 mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+    }
+  `;
+
+  const WORLD_HEAD = /* glsl */ `
+    varying vec3 vWPos;
+    varying float vWDist;
+    uniform float uTime;
+    ${NOISE_GLSL}
+    // 云影：两层噪声按同一个世界速度漂移（3.2 m/s 是积云投影的常见速度）。
+    // 两层用同一个偏移而不是各自漂，否则两层会互相穿过，云影边缘会像沸腾的水。
+    // 波长定在 ~475m / 140m：再大，一帧里就只剩「整片偏暗」或「整片偏亮」，
+    // 看不出有东西在天上飘；再小又变成脏点。
+    float cloudShadow(vec2 p, float dist) {
+      vec2 q = p + vec2(uTime * 3.2, uTime * 1.15);
+      // 三档频率。原来只有两档、基频 0.0021（波长 480m），落到地面就是
+      // 一坨没有边界的灰糊——从机位看像「地形脏了」，不像阴影。
+      float n = vn2(q * 0.0031) * 0.52 + vn2(q * 0.0105 + 17.0) * 0.33
+              + vn2(q * 0.031 + 41.0) * 0.15;
+      // 阈值压在噪声均值 0.5 附近；过渡带再收窄到 0.085，边缘才有「云的轮廓」。
+      float s = smoothstep(0.485, 0.570, n);
+      // 远处按距离收掉：140m 波长的噪声在 4km 外只剩摩尔纹
+      return s * (1.0 - smoothstep(2600.0, 4600.0, dist));
+    }
+  `;
+
+  function patchWorld(mat, mode) {
+    // three 默认拿 onBeforeCompile.toString() 当程序缓存键。这三个闭包的源码一模一样，
+    // 只有捕获的 mode 不同——同一个键会让后编译的材质直接复用前一个的程序，
+    // 于是地形拿到的是建筑那套片元、水面拿到的是地形的。必须显式区分。
+    mat.customProgramCacheKey = () => `ghibli-${mode}`;
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = WU.uTime;
+      sh.uniforms.uSunDir = WU.uSunDir;
+      sh.uniforms.uCloud = WU.uCloud;
+      sh.uniforms.uDebugClass = WU.uDebugClass;
+      const wN = mode !== 'water' ? 'varying vec3 vWNrm;\n' : '';
+      sh.vertexShader =
+        'attribute float aCls;\nvarying float vCls;\nvarying vec3 vWPos;\nvarying float vWDist;\n' + wN +
+        sh.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+          vWDist = -(modelViewMatrix * vec4(transformed, 1.0)).z;
+          vCls = aCls;` +
+            (mode !== 'water' ? '\n          vWNrm = normalize(mat3(modelMatrix) * normal);' : ''),
+        );
+
+      // 三个分支各自的 uniform 必须和各自的 body 严格对应。少声明一个，
+      // 整个材质编译失败、网格直接不见——水面就是这么「消失」成一片沙地的。
+      let head = WORLD_HEAD + 'uniform float uCloud;\n';
+      head += 'varying float vCls;\nuniform float uDebugClass;\n';
+      if (mode === 'water') head += 'uniform vec3 uSunDir;\nuniform vec3 uSkyLow, uSkyHigh;\nuniform float uIce;\n';
+      if (mode !== 'water') head += 'varying vec3 vWNrm;\n';
+      // 季节分级只用 vWNrm / vCls，water 分支没有这两个 varying，
+      // 所以声明和挂载都得跟着非 water 分支走。
+      if (mode !== 'water') {
+        head += 'uniform float uLeafMix, uDullMix, uGroundMix, uSnow, uSnowUp, uSnowLine, uWet;\n';
+        head += 'uniform vec3 uLeafColor, uGroundColor;\n';
+      }
+
+      // 类别调试：七类各一色，用来肉眼找漏标。默认 0，不改变正式画面。
+      // 阈值次序与 climate.js 的 CLS 隐式耦合：
+      // 0=ground 1=foliage 2=stone 3=roof 4=wood 5=mountain 6=accent。
+      const DBG = /* glsl */ `
+          if (uDebugClass > 0.5) {
+            vec3 dbg = vec3(1.0, 0.9, 0.1);
+            if (vCls < 0.5) dbg = vec3(0.13, 0.55, 0.13);
+            else if (vCls < 1.5) dbg = vec3(1.0, 0.45, 0.05);
+            else if (vCls < 2.5) dbg = vec3(0.55);
+            else if (vCls < 3.5) dbg = vec3(0.85, 0.10, 0.10);
+            else if (vCls < 4.5) dbg = vec3(0.45, 0.28, 0.10);
+            else if (vCls < 5.5) dbg = vec3(0.45, 0.15, 0.75);
+            diffuseColor.rgb = dbg;
+          } else {`;
+      const DBG_END = '}';
+
+      // 季节分级：树叶/地面按类别换色，积雪按「法线朝上 × 类别权重」，
+      // 湿表面按类别压暗。全部在片元做，几何一份就够。
+      const GRADE = /* glsl */ `
+          float luma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          bool isLeaf = vCls > 0.5 && vCls < 1.5;
+          if (isLeaf) {
+            // 直接乘 luma 会把线性季节色再压暗一个量级（秋叶成了暗赭褐）。
+            // 改成「基准亮度 + 随顶点亮度增减」：仍有明暗层次，但整体落在季节色附近。
+            diffuseColor.rgb = mix(diffuseColor.rgb, uLeafColor * clamp(0.45 + 3.2 * luma, 0.0, 1.6), uLeafMix);
+            diffuseColor.rgb = mix(diffuseColor.rgb, luma * vec3(0.62, 0.68, 0.64), uDullMix);
+          }
+          if (vCls < 0.5) {
+            diffuseColor.rgb = mix(diffuseColor.rgb, luma * uGroundColor, uGroundMix);
+          }
+          float snowClass = vCls < 0.5 ? 1.0
+                          : isLeaf ? 0.55
+                          : vCls < 3.5 ? 1.0
+                          : vCls < 4.5 ? 0.8
+                          : vCls < 5.5 ? 1.0 : 0.0;
+          float up = smoothstep(uSnowUp - 0.15, uSnowUp + 0.10, vWNrm.y);
+          float snowW = uSnow * up * snowClass;
+          if (vCls > 4.5 && vCls < 5.5) {
+            snowW *= smoothstep(uSnowLine - 60.0, uSnowLine, vWPos.y);
+          }
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.90, 0.96), snowW);
+          float wetClass = vCls < 0.5 ? 1.0
+                         : isLeaf ? 0.2
+                         : vCls < 3.5 ? 0.8
+                         : vCls < 4.5 ? 0.6
+                         : vCls < 5.5 ? 0.5 : 0.0;
+          diffuseColor.rgb *= mix(1.0, 0.82, uWet * wetClass);`;
+
+      let body = '';
+      if (mode === 'terrain') {
+        // 三层：大块地景、坡面、3.6m 的草叶级颗粒。第三层只在近处出现，
+        // 700m 外的像素已经是半米一格，再高频就只是噪声。
+        body = GRADE + `
+          float fade = 1.0 - smoothstep(700.0, 2400.0, vWDist);
+          float d1 = vn2(vWPos.xz * 0.021);
+          float d2 = vn2(vWPos.xz * 0.087 + 31.7);
+          // 细颗粒的衰减门放宽到 1400~3200m。原来 600m 就收干净，
+          // 正好是拼布农田占据的那一段——田块被顶点色插值糊成水彩，
+          // 又没有任何逐像素的颗粒去补，远看就是一片抹开的色块。
+          float near = 1.0 - smoothstep(1400.0, 3200.0, vWDist);
+          float d3 = vn2(vWPos.xz * 0.28 + 7.3);
+          float g = 1.0 + (d1 - 0.5) * 0.22 + (d2 - 0.5) * 0.14 + (d3 - 0.5) * 0.11 * near;
+          // 垄沟：航线离地 200~600m，这一段田块在顶点色里只有一个色阶，
+          // 靠片元补一层「耕地」的细条带。条带方向由低频噪声给——逐田精确对齐
+          // 是顶点色的活（fieldAt），片元这层只负责「近看有种植的行」。
+          // 波长 2.7m：再细在 300m 外就只剩摩尔纹。
+          float rf = 1.0 - smoothstep(220.0, 780.0, vWDist);
+          if (rf > 0.002) {
+            vec2 rdir = vn2(vWPos.xz * 0.0017 + 4.1) * vec2(1.0, 0.0)
+                      + vn2(vWPos.xz * 0.0017 - 2.7) * vec2(0.0, 1.0);
+            rdir = normalize(rdir - 0.5 + vec2(1e-4));
+            float rw = dot(vWPos.xz, rdir) * 2.33;
+            float rows = sin(rw + vn2(vWPos.xz * 0.02) * 2.2);
+            // 垄是「明暗交替」，不是「撒一层灰」：只动 ±5%，两档之间的边界
+            // 由 toon 色阶自己收，看上去是地里的行，不是噪声
+            g += rows * 0.055 * rf;
+          }
+          diffuseColor.rgb *= mix(1.0, g, fade);
+          diffuseColor.rgb *= mix(1.0, uCloud, cloudShadow(vWPos.xz, vWDist));`;
+      } else if (mode === 'water') {
+        body = `diffuseColor.rgb *= mix(1.0, uCloud, cloudShadow(vWPos.xz, vWDist));`;
+      } else {
+        // 远景（山、林、镇）补一层三平面噪声。山体只有 14~20 个径向分段，
+        // 平涂之后就是一整块灰蓝纸板；这一层纹理是让它读成「有岩理的山」的最短路径。
+        // 近了不加：城堡墙面上一片斑会像发霉。
+        body = GRADE + `
+          diffuseColor.rgb *= mix(1.0, uCloud, cloudShadow(vWPos.xz, vWDist));
+          {
+            float fade = smoothstep(420.0, 1200.0, vWDist);
+            vec3 aw = abs(vWNrm); aw = max(aw, vec3(0.001)); aw /= (aw.x + aw.y + aw.z);
+            float nz = vn2(vWPos.zy * 0.030) * aw.x
+                     + vn2(vWPos.xz * 0.030 + 5.1) * aw.y
+                     + vn2(vWPos.xy * 0.030 + 9.7) * aw.z;
+            float nz2 = vn2(vWPos.xz * 0.115 + 23.0);
+            diffuseColor.rgb *= mix(1.0, 1.0 + (nz - 0.5) * 0.30 + (nz2 - 0.5) * 0.12, fade);
+          }`;
+      }
+
+      body = DBG + body + DBG_END;
+      sh.fragmentShader =
+        head +
+        sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n{ ${body} }`);
+
+      if (mode !== 'water') {
+        sh.uniforms.uLeafMix = WU.uLeafMix;
+        sh.uniforms.uLeafColor = WU.uLeafColor;
+        sh.uniforms.uDullMix = WU.uDullMix;
+        sh.uniforms.uGroundMix = WU.uGroundMix;
+        sh.uniforms.uGroundColor = WU.uGroundColor;
+        sh.uniforms.uSnow = WU.uSnow;
+        sh.uniforms.uSnowUp = WU.uSnowUp;
+        sh.uniforms.uSnowLine = WU.uSnowLine;
+        sh.uniforms.uWet = WU.uWet;
+      }
+      if (mode === 'water') {
+        sh.uniforms.uSkyLow = WU.uSkyLow;
+        sh.uniforms.uSkyHigh = WU.uSkyHigh;
+        sh.uniforms.uIce = WU.uIce;
+        // 反射要在光照之后叠加：水面不是「发光的蓝漆」，它是一面很差的镜子。
+        sh.fragmentShader = sh.fragmentShader.replace(
+          'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
+          `vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;
+          {
+            vec3 V = normalize(cameraPosition - vWPos);
+            float nf = 1.0 - smoothstep(1600.0, 3600.0, vWDist);
+            // 涟漪：两层噪声的有限差分当斜率。只改反射与高光，不改底色——
+            // 底色一动，湖就成了一锅翻腾的蓝汤。
+            // 波长从 70m 压到 18m/7m：70m 的波在这个机位下每道几十像素宽，
+            // 和菲涅耳叠在一起就是一张大理石纹，不是水面。
+            // 频率再降一档（0.055/0.150 → 0.012/0.035）：贴着湖面飞的时候，
+            // 原来那两档每像素要跨好几个噪声周期，涟漪直接变成一层白噪点，
+            // 远看像水面撒了盐。吉卜力的水是**大块色 + 少量长条高光**。
+            vec2 q1 = vWPos.xz * 0.012 + vec2(uTime * 0.16, uTime * 0.09);
+            vec2 q2 = vWPos.xz * 0.035 + vec2(-uTime * 0.26, uTime * 0.14);
+            float e = 0.06;
+            float a0 = vn2(q1), a1 = vn2(q1 + vec2(e, 0.0)), a2 = vn2(q1 + vec2(0.0, e));
+            float b0 = vn2(q2), b1 = vn2(q2 + vec2(e, 0.0)), b2 = vn2(q2 + vec2(0.0, e));
+            float sx = ((a0 - a1) * 2.0 + (b0 - b1) * 0.85) * nf;
+            float sz = ((a0 - a2) * 2.0 + (b0 - b2) * 0.85) * nf;
+            sx *= 1.0 - 0.92 * uIce;
+            sz *= 1.0 - 0.92 * uIce;
+            vec3 Nw = normalize(vec3(sx, 1.0, sz));
+            vec3 R = reflect(-V, Nw);
+            // 菲涅耳封顶 0.55：湖面是「一面很差的镜子」，不是一块白板。
+            // 原来 pow 3 + 上限 0.86，掠射角那半屏幕直接糊成奶白。
+            float fres = pow(1.0 - clamp(dot(V, Nw), 0.0, 1.0), 4.5);
+            fres *= 1.0 - 0.70 * uIce;
+            vec3 skyR = mix(uSkyLow, uSkyHigh, smoothstep(0.0, 0.6, R.y));
+            // 云的倒影：湖面上几片很淡的亮斑。没有这一层，湖就是一整块蓝色渐变，
+            // 「水」的信息全靠边界；有了它，眼睛立刻读出「天上也有东西」。
+            // 波长 ~300m、随 uTime 极慢漂——云在动，倒影就该在动。
+            float cref = vn2(vWPos.xz * 0.0033 + vec2(uTime * 0.004, uTime * 0.0015));
+            float cmask = smoothstep(0.50, 0.82, cref) * (1.0 - smoothstep(2400.0, 3800.0, vWDist));
+            skyR = mix(skyR, vec3(0.91, 0.95, 1.0), cmask * 0.62);
+            outgoingLight = mix(outgoingLight, skyR, clamp(fres, 0.0, 0.55));
+            // 高光从 420 次方压到 150：420 次方只在极窄的一条线上给白点，
+            // 近景就是一层「闪光的沙」，没有水面该有的拉长倒影。
+            // 再叠一层低频噪声把整条高光打断成碎光：物理上的太阳倒影本来就是
+            // 被波面切成一段段的，一条连续的亮带读起来是「漆」不是「水」。
+            float gl = pow(max(dot(R, uSunDir), 0.0), 150.0);
+            float glit = vn2(vWPos.xz * 0.055 + vec2(uTime * 0.21, -uTime * 0.13));
+            gl *= (0.45 + 1.15 * smoothstep(0.30, 0.78, glit)) * (1.0 - uIce);
+            outgoingLight += vec3(1.0, 0.95, 0.82) * gl * 0.95 * nf;
+            // 冰面：压掉反射与碎光之后，用一道低频「裂纹」叠白蓝色。
+            // 不做几何替换——冻湖是这一帧的颜色，不是新的网格。
+            float crack = 1.0 - smoothstep(0.0, 0.012, abs(vn2(vWPos.xz * 0.085 + 11.0) - 0.5));
+            // 冰色比雪（0.86,0.90,0.96）往蓝压一档：同值会让远景湖面和雪地
+            // 融成一片，读不出「这里是一块冰」。不改几何，只调这一帧的色。
+            vec3 iceCol = mix(vec3(0.52, 0.71, 0.87), vec3(0.70, 0.83, 0.94),
+                              clamp(dot(Nw, uSunDir), 0.0, 1.0));
+            outgoingLight = mix(outgoingLight, iceCol * (1.0 - 0.35 * crack), uIce);
+          }`,
+        );
+      }
+    };
+    mat.needsUpdate = true;
+  }
+
+  patchWorld(MAT.terrain, 'terrain');
+  patchWorld(MAT.v, 'solid');
+  // 和 MAT.v 共用一个程序（同一个 'solid' 模式、同一段 shader），
+  // 只是 gradientMap 这个 uniform 不同——toon 的色阶是 uniform 采样，不是宏。
+  patchWorld(MAT.mountain, 'solid');
+  patchWorld(MAT.water, 'water');
+
+  const group = new THREE.Group();
+  scene.add(group);
+  const windmills = [];
+  const flags = [];
+  const vrng = rng.fork(9901);
+  const jit = (hex, amt = 0.12) =>
+    new THREE.Color(hex).multiplyScalar(1 - amt / 2 + vrng.range(0, amt)).getHex();
+
+  // ══ 1. 地形 ═══════════════════════════════════════════════════
+  // 极坐标网格：城堡脚下 2m 一格，地平线附近几百米一格。
+  {
+    // 极坐标网格在半径 1.5~2km 处只有 20~30m 一格，而航线正好在那圈上。
+    // 格距大于田块的一半时，拼布就被顶点色插值糊成一团水彩——加密到 ~20m。
+    const RINGS = 420, SEG = 700;
+    const pos = [], idx = [];
+    for (let i = 0; i <= RINGS; i++) {
+      const t = i / RINGS;
+      const r = ISLE * Math.pow(t, 1.7);
+      for (let j = 0; j <= SEG; j++) {
+        const a = (j / SEG) * TAU;
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        pos.push(x, heightAt(x, z), z);
+      }
+    }
+    // 绕序决定法线朝上还是朝下。极坐标里「环内角 + 环外角」的先后一写反，
+    // 整片地面就会被背面剔除——看到的只剩底下那层水面。
+    for (let i = 0; i < RINGS; i++) {
+      for (let j = 0; j < SEG; j++) {
+        const a = i * (SEG + 1) + j;
+        const b = a + SEG + 1;
+        idx.push(a, a + 1, b, a + 1, b + 1, b);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    g.setAttribute('aCls', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3), 1));
+
+    const p = g.attributes.position, nrm = g.attributes.normal;
+    const col = new Float32Array(p.count * 3);
+    const cA = new THREE.Color(P.meadowA), cB = new THREE.Color(P.meadowB);
+    const cC = new THREE.Color(P.meadowC), cD = new THREE.Color(P.meadowD);
+    const cForest = new THREE.Color(0x43743c), cForestD = new THREE.Color(0x355f33);
+    const cDry = new THREE.Color(0xb3b878), cFine = new THREE.Color(0x6f9e51);
+    const cSand = new THREE.Color(P.sand), cRock = new THREE.Color(P.rock), cRockD = new THREE.Color(P.rockDark);
+    const cFurrow = new THREE.Color(0x8d7452);
+    const cFlower = new THREE.Color(0xd9e8a6);   // 野花斑：偏黄绿的亮块
+    const cHay = new THREE.Color(0xc9c37f);      // 干草块
+    const farmCol = new THREE.Color();
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const r = Math.hypot(x, z);
+      const ny = nrm.getY(i);
+      // 三档色块 + 一层细颗粒：大块给「地块」，中频给「坡面」，细颗粒防塑料感
+      const n1 = fbm(x * 0.0011 + 5.1, z * 0.0011 - 2.2, 3);
+      const n2 = fbm(x * 0.0043 - 1.3, z * 0.0043 + 7.7, 3);
+      const n3 = vnoise(x * 0.055 + 3.1, z * 0.055 - 6.4);
+      _c2.copy(cA).lerp(cB, clamp(n1 * 1.9 - 0.35, 0, 1));
+      _c2.lerp(cC, clamp((n2 - 0.54) * 3.0, 0, 1) * 0.55);
+      _c2.lerp(cD, clamp((0.46 - n2) * 3.0, 0, 1) * 0.5);
+      _c2.lerp(cDry, clamp((0.40 - n1) * 3.5, 0, 1) * 0.42);
+      _c2.lerp(cFine, n3 * 0.16);
+      // 林地：低频噪声的高值区整片压深，树再盖上去。没有这一层，
+      // 撒出去的树就是「草地上随手摆了几个绿球」。
+      const fm = forestAt(x, z);
+      if (fm > 0) _c2.lerp(n2 > 0.5 ? cForest : cForestD, fm * 0.82);
+      // 丘陵带的拼布农田。半径两端渐隐（山顶是城堡、地平线外看不清），
+      // 再乘一层低频噪声留出林斑与牧地——铺满会变成一整块花格子布。
+      const fw = farmAt(x, z, ny, y);
+      if (fw > 0.02) {
+        const f = fieldAt(x, z);
+        if (f) {
+          farmCol.setHex(FCOLS[f.ci]);
+          // 田内条带：波长 ~45m 的种植带。更细的垄在地形网格（近处 ~6m）下
+          // 采样不到，只会变成噪点——机上视角能读出来的最小单位就是「条带」。
+          const row = 0.88 + 0.22 * vnoise(f.lx * 0.022 + f.ci * 3.1, f.lz * 0.022);
+          farmCol.multiplyScalar(row);
+          // 地界土沟：带宽必须 ≥ 3 个顶点间距，否则沿边只剩一圈软边
+          const ex = Math.min(f.w * 0.5 - Math.abs(f.lx), f.d * 0.5 - Math.abs(f.lz));
+          if (ex < 9) farmCol.lerp(cFurrow, (1 - ex / 9) * 0.85);
+          _c2.lerp(farmCol, fw * 0.94);
+        }
+      }
+      // 陡坡露岩
+      const steep = smoothstep(1 - ny, 0.22, 0.62);
+      if (steep > 0) _c2.lerp(vrng.chance(0.5) ? cRock : cRockD, steep * 0.85);
+      // 水边沙带：只留一圈 0~2.6m 的浅滩。原来的 `y < 4` 把整个湖盆缓坡
+      // 都染成米黄，从机位看就是一大片沙漠；沙带越窄，岸线才越像岸线。
+      if (y < 2.6) _c2.lerp(cSand, smoothstep(2.6, 0.3, y) * 0.55);
+      // 山顶高处：草更薄，露一点石
+      if (y > 120) _c2.lerp(cRock, smoothstep(y, 120, 160) * 0.25);
+      // 城堡山脚的草甸：野花斑 + 干草块。
+      // 近处（r<600，一格 ~3.5m）才有意义；这里是一整片均匀的绿，
+      // 而吉卜力的草坡永远是「一块深一块浅、中间有时令的花」。
+      if (r < 620 && fw <= 0.02) {
+        const fb = vnoise(x * 0.075 + 11.3, z * 0.075 - 4.9);
+        if (fb > 0.62) _c2.lerp(cFlower, (fb - 0.62) * 2.4 * (1 - smoothstep(r, 320, 600) * 0.85));
+        const st = vnoise(x * 0.035 - 6.1, z * 0.035 + 8.3);
+        _c2.lerp(cHay, clamp((st - 0.56) * 2.2, 0, 1) * 0.35);
+      }
+      col[i * 3] = _c2.r; col[i * 3 + 1] = _c2.g; col[i * 3 + 2] = _c2.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const terrain = new THREE.Mesh(g, MAT.terrain);
+    terrain.receiveShadow = true;
+    terrain.castShadow = false;
+    group.add(terrain);
+  }
+
+  // ══ 2. 水面 ═══════════════════════════════════════════════════
+  // 一整片纯色的平面在画面里就是一桶蓝漆。按水深染顶点色：
+  // 岸边浅绿松石、深处压深，轮廓自然就有了。水体是单层的，
+  // 所以「深」只取决于地形高出水面多少——直接把 heightAt 拿来用。
+  {
+    const RINGS = 46, SEG = 220, RAD = 4600;
+    const pos = [], idx = [], col = [];
+    const cShallow = new THREE.Color(0xaddbe0), cMid = new THREE.Color(0x6fb0c9), cDeep = new THREE.Color(0x3f7b9e);
+    for (let i = 0; i <= RINGS; i++) {
+      const r = RAD * Math.pow(i / RINGS, 1.6);
+      for (let j = 0; j <= SEG; j++) {
+        const a = (j / SEG) * TAU;
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        pos.push(x, WATER_Y, z);
+        const depth = WATER_Y - heightAt(x, z);
+        const k = clamp(depth / 30, 0, 1);
+        _c2.copy(cShallow).lerp(cMid, clamp(k * 4.5, 0, 1));
+        _c2.lerp(cDeep, clamp((k - 0.30) * 1.8, 0, 1));
+        // 一点点低频起伏，免得深水区是一整块死蓝
+        _c2.multiplyScalar(0.96 + vnoise(x * 0.0012 + 3.3, z * 0.0012 - 8.1) * 0.09);
+        col.push(_c2.r, _c2.g, _c2.b);
+      }
+    }
+    // 和地形同一套绕序：俯视时法线才朝上
+    for (let i = 0; i < RINGS; i++) {
+      for (let j = 0; j < SEG; j++) {
+        const a = i * (SEG + 1) + j, b = a + SEG + 1;
+        idx.push(a, a + 1, b, a + 1, b + 1, b);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    g.setAttribute('aCls', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3), 1));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    const water = new THREE.Mesh(g, MAT.water);
+    water.position.y = WATER_Y;
+    water.receiveShadow = false;
+    group.add(water);
+  }
+
+  // ══ 3. 远景山脉 ═══════════════════════════════════════════════
+  // 两层：近山有完整的山体（山脚林带、山腰裸岩、雪线随噪声起伏），
+  // 远山只是一排被大气压平的剪影。只做一层的话，地平线永远是「一圈灰锥子」。
+  // 近山的**解析剖面**同时记一份给 main.js：山体是几万三角面合并成的一个
+  // 网格，逐帧 raycast 太贵，而「别飞进石头里」只需要一个保守的高度上界——
+  // 每座峰的底半径 + 峰顶高度就是一个圆锥剖面，一百多个峰一次查询不到 1μs。
+  const nearPeaks = [];
+  {
+    setClass(CLS.mountain);
+    const B = newBatch();
+    const cRock = new THREE.Color(P.rock), cSnow = new THREE.Color(P.snow);
+    const cStone = new THREE.Color(0x7d8177), cForest = new THREE.Color(0x41663f);
+    // 大气色偏蓝紫：吉卜力远山从来不是灰褐色的锥子，是**蓝紫色的剪影**。
+    // 这一档颜色比雾更早介入，所以近山也能读到空气感。
+    const cHaze = new THREE.Color(0xa2bedd);
+
+    // 一座山 = 主峰 + 两三个肩峰。孤零零一个圆锥在 3.5km 外读成「纸做的三角」，
+    // 连成山体（几座峰交叠、共用山脚）才有山脉这个形。
+    let peakId = 0;
+    const peak = (a, rad, baseR, h, haze, snowAt, sink) => {
+      const i = peakId++;
+        // 22~30 段在近山（3km 外仍是画面主体）时每面十几米宽，整座山就
+        // 剩七八张大三角，读成硬纸板。加到 36~48 段 + 14 层，棱面才够碎。
+        const geo = new THREE.ConeGeometry(baseR, h, vrng.int(36, 48), 14, true);
+        const gp = geo.attributes.position;
+        for (let k = 0; k < gp.count; k++) {
+          const vx = gp.getX(k), vy = gp.getY(k), vz = gp.getZ(k);
+          const t = (vy + h / 2) / h;
+          // 位移必须由**位置**决定，不能由遍历顺序决定。圆锥顶部是一个点复制成
+          // 二三十份，逐顶点随机会把它撕成几根尖刺——上一版山顶的「针」就是这么来的。
+          // 改成按方位角取噪声，径向同一列一起动，出来的才是山脊不是毛刺。
+          const ang = Math.atan2(vz, vx);
+          const ca = Math.cos(ang), sa = Math.sin(ang);
+          const nA = vnoise(ca * 2.2 + i * 7.7, sa * 2.2 + h * 0.01);
+          const nB = vnoise(ca * 5.9 - i * 3.3, sa * 5.9 + 11.2);
+          const nC = vnoise(ca * 14.0 + i * 1.9, sa * 14.0 + 3.6);
+          // 第四档只动轮廓：山脊的锯齿必须细到「一条脊线上有十几个转折」，
+          // 前三档最多给出五六个大鼓包。
+          const nD = vnoise(ca * 31.0 - i * 5.2, sa * 31.0 + 7.4);
+          // 越靠山顶抖得越凶：山脊锯齿、山脚收拢。山脚也要抖，正圆的底缘一眼假。
+          const kk = 1 + ((nA - 0.5) * 0.66 + (nB - 0.5) * 0.30 + (nC - 0.5) * 0.14
+                        + (nD - 0.5) * 0.07) * (0.34 + t * 1.05);
+          gp.setXYZ(k, vx * kk, vy + (nB - 0.5) * h * 0.12 * (0.3 + t), vz * kk);
+        }
+        gp.needsUpdate = true;
+        geo.computeVertexNormals();
+        const nb = geo.toNonIndexed();
+        // 逐面法线 = 硬棱面。平滑法线也试过：出来是一排竖直条纹的光滑灰锥，
+        // 比棱面更假。棱面的明暗对比交给 MAT.mountain 那套压低的色阶去收。
+        nb.computeVertexNormals();
+        const pa = nb.attributes.position;
+        const arr = new Float32Array(pa.count * 3);
+        for (let k = 0; k < pa.count; k++) {
+          const px = pa.getX(k), py = pa.getY(k), pz = pa.getZ(k);
+          const t = (py + h / 2) / h;
+          // 雪线随位置起伏：一条水平的雪线一眼就是程序生成的
+          const sn = (vnoise(px * 0.012 + pz * 0.004, pz * 0.012 - px * 0.004) - 0.5) * 0.22;
+          // 林线也要起伏：水平林线同样是程序味的来源（雪线用同一招治过）
+          const fl = (vnoise(px * 0.0042 + 2.1, pz * 0.0042 - 4.7) - 0.5) * 0.30;
+          _c2.copy(cForest).lerp(cStone, clamp((t + fl - 0.28) * 2.6, 0, 1));
+          _c2.lerp(cRock, clamp((t - 0.34) * 2.4, 0, 1) * 0.72);
+          // 逐面明暗扰动：同一种石头色铺满整座山，棱面再碎也是一块色板。
+          // 这一行是「山有岩理」最便宜的一半。
+          const fz = vnoise(px * 0.0055 + 3.7, py * 0.0055 - pz * 0.0035);
+          _c2.multiplyScalar(0.88 + fz * 0.24);
+          if (snowAt) _c2.lerp(cSnow, smoothstep(t + sn, snowAt, snowAt + 0.20));
+          // 山越高越往大气色靠：这是「远山比近山淡」的线索
+          _c2.lerp(cHaze, haze + clamp((t - 0.35) * 0.55, 0, 1) * 0.18);
+          arr[k * 3] = _c2.r; arr[k * 3 + 1] = _c2.g; arr[k * 3 + 2] = _c2.b;
+        }
+        nb.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+        addGeo(B, nb, xf(Math.cos(a) * rad, h / 2 - 40, Math.sin(a) * rad,
+          vrng.range(-0.06, 0.06), vrng.range(0, TAU), vrng.range(-0.05, 0.05)), null);
+        // 解析剖面：底半径按噪声最大外扩（kk 上限≈1.3）往里收，峰顶按噪声
+        // 上浮留余量。只求「比真实山体高一点」，净空宁可多抬几十米。
+        if (sink) {
+          sink.push({ x: Math.cos(a) * rad, z: Math.sin(a) * rad, R: baseR * 0.82, apex: h * 1.06 - 40 });
+        }
+    };
+
+    const ridge = (n, radMin, radMax, rMin, rMax, hMin, hMax, haze, snowAt, sink) => {
+      const da = TAU / n;
+      for (let i = 0; i < n; i++) {
+        const a = i * da + vrng.range(-0.45, 0.45) * da;
+        const rad = vrng.range(radMin, radMax);
+        const h = vrng.range(hMin, hMax);
+        peak(a, rad, vrng.range(rMin, rMax), h, haze, snowAt, sink);
+        // 肩峰：错开一点方位与半径，高度打到主峰的 45%~78%。
+        // 山脊线因此有起伏，山脚连成一片，不会再是一个个孤立三角。
+        const sh = vrng.int(1, 3);
+        for (let k = 0; k < sh; k++) {
+          const sgn = vrng.chance(0.5) ? 1 : -1;
+          peak(
+            a + sgn * da * vrng.range(0.28, 0.62),
+            rad + vrng.range(-380, 380),
+            vrng.range(rMin, rMax) * vrng.range(0.6, 0.9),
+            h * vrng.range(0.45, 0.78),
+            haze, snowAt, sink,
+          );
+        }
+      }
+    };
+    // 近山要退到 3km 外：航线半径在 1.6~1.9km，山脚再近一点，
+    // 山体就会在机位旁边立成一堵墙，把整个天遮掉。
+    // 雪线压到 0.74：低到 0.58 时大半个山体都是白的，远看像一排棉花糖。
+    // 岩体只给 0.14 的雾化——雾一重，岩石和森林的层次就一起没了。
+    // 近山 haze 从 0.14 提到 0.26：原来那档的岩体是暖褐色，和前景的黄绿田
+    // 撞成一片暖色；提上来之后近山带蓝，和远山、天空连成一个色系。
+    ridge(30, 3000, 3700, 320, 700, 300, 760, 0.26, 0, nearPeaks);   // 近山不戴雪帽：雪帽+雾=棉花糖
+    // 远山：更高更淡，只负责把地平线垒出层次
+    ridge(24, 4200, 5600, 480, 1050, 460, 1080, 0.55, 0.62);
+    const m = finish(B, MAT.mountain, 0, null);
+    m.castShadow = false;
+    m.receiveShadow = false;
+    group.add(m);
+    setClass(CLS.ground);
+  }
+
+  // ══ 4. 瓦垄锥顶 ═══════════════════════════════════════════════
+  // 逐行明暗 + 每行一圈挑出的瓦沿。行差控制在 6% 以内——差多了就成糖果条纹。
+  function addTiledRoof(B, x, z, y, r, h, color, rows = 10, seg = 26) {
+    const prev = CUR_CLS;
+    setClass(CLS.roof);
+    const geo = new THREE.ConeGeometry(r, h, seg, rows, true);
+    const nb = geo.toNonIndexed();
+    const pa = nb.attributes.position;
+    const arr = new Float32Array(pa.count * 3);
+    const base = new THREE.Color(color);
+    for (let i = 0; i < pa.count; i++) {
+      const row = Math.floor(((pa.getY(i) + h / 2) / h) * rows);
+      _c2.copy(base).multiplyScalar(0.955 + (row % 2) * 0.06);
+      arr[i * 3] = _c2.r; arr[i * 3 + 1] = _c2.g; arr[i * 3 + 2] = _c2.b;
+    }
+    nb.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    addGeo(B, nb, xf(x, y + h / 2, z), null);
+    const rimC = new THREE.Color(color).multiplyScalar(0.90).getHex();
+    for (let i = 1; i < rows; i++) {
+      const t = i / rows;
+      const rr = r * (1 - t) * 1.015;
+      if (rr < 0.6) break;
+      addGeo(B, cylGeo(rr, rr * 1.025, 0.55, seg, true), xf(x, y + h * t, z), rimC);
+    }
+    CUR_CLS = prev;
+  }
+
+  // ══ 5. 塔 ═════════════════════════════════════════════════════
+  function addTower(B, x, z, baseY, r, tiers, opts = {}) {
+    const prev = CUR_CLS;
+    setClass(CLS.stone);
+    let y = baseY;
+    let rr = r;
+    for (let t = 0; t < tiers.length; t++) {
+      const { h, shrink = 0.90 } = tiers[t];
+      const topR = rr * shrink;
+      cyl(B, topR, rr, h, 28, x, y + h / 2, z, opts.dark ? P.stoneCool : (t % 2 ? P.stone : P.stoneWarm));
+      cyl(B, rr * 1.06, rr * 1.06, 1.3, 28, x, y + h - 0.4, z, P.trim);
+      cyl(B, rr * 1.03, rr * 1.03, 0.9, 28, x, y + 0.6, z, P.trim);
+      // 石砌腰线：一圈错缝的薄石，近看才有「墙是砌的」的密度
+      const nb = Math.max(6, Math.round((TAU * rr) / 7));
+      for (let i = 0; i < nb; i++) {
+        const a = (i / nb) * TAU + (t % 2) * 0.05;
+        box(B, (TAU * rr) / nb * 0.82, 1.5, 0.9, x + Math.cos(a) * rr * 1.005, y + h * 0.42, z + Math.sin(a) * rr * 1.005,
+          Math.PI / 2 - a, (i + t) % 3 ? P.stone : P.stoneCool);
+      }
+      const per = Math.max(5, Math.round((TAU * rr) / 13));
+      for (let ring = 0; ring < 2; ring++) {
+        const wy = y + h * (0.30 + ring * 0.42);
+        const kk = (wy - y) / h;
+        const rad = rr * (1 - kk * (1 - shrink));
+        for (let i = 0; i < per; i++) {
+          if ((i * 7 + ring * 3 + t) % 6 === 0) continue;
+          const a = ((i + (ring % 2) * 0.5) / per) * TAU;
+          const ww = Math.max(1.4, rr * 0.15);
+          const wh = ww * 1.9;
+          const ry = Math.PI / 2 - a;
+          const px = Math.cos(a) * rad * 0.995;
+          const pz = Math.sin(a) * rad * 0.995;
+          addGeo(B, archGeo(ww + 1.2, wh + 1.2, 0.5), xf(px, wy, pz, 0, ry), P.trim);
+          addGeo(B, archGeo(ww, wh, 0.7), xf(px, wy, pz, 0, ry), ((i + t) % 9 === 0) ? P.winWarm : P.winDark);
+        }
+      }
+      y += h;
+      rr = topR;
+    }
+    if (opts.roof !== false) {
+      const roofH = rr * (opts.roofTall ?? 1.6);
+      addTiledRoof(B, x, z, y - 1.2, rr * 1.22, roofH, opts.roofC ?? P.roof);
+      setClass(CLS.accent);
+      addGeo(B, new THREE.SphereGeometry(rr * 0.09, 10, 8), xf(x, y + roofH - 0.9, z), P.gold);
+      addGeo(B, cylGeo(rr * 0.014, rr * 0.045, rr * 0.5, 6), xf(x, y + roofH + rr * 0.22, z), P.gold);
+      CUR_CLS = prev;
+      return y + roofH;
+    }
+    CUR_CLS = prev;
+    return y;
+  }
+
+  // ══ 6. 民居 ═══════════════════════════════════════════════════
+  // 墙 + 双坡瓦顶 + 烟囱 + 两扇窗。窗向外凸 0.12，避免与墙面 z-fighting。
+  function addHouse(B, x, z, y, ry, w, d, h, wallC, roofC) {
+    const prev = CUR_CLS;
+    setClass(CLS.stone);
+    box(B, w, h, d, x, y + h / 2, z, ry, wallC);
+    // 勒脚
+    box(B, w * 1.03, 1.4, d * 1.03, x, y + 0.7, z, ry, P.stoneCool);
+    const cos = Math.cos(ry), sin = Math.sin(ry);
+    // 山墙：屋脊沿局部 z（进深方向）。每块坡板是一块「斜放的长方体」：
+    // 局部 x = 坡长、y = 板厚、z = 屋脊长，绕局部 z 翻 ±θ。
+    // 早先把坡长和屋脊长写反了，屋顶就成了一张横搭在墙上的红板。
+    const rh = w * 0.46;                      // 屋脊比檐口高多少
+    const half = w * 0.55;                    // 檐口挑出后的水平半跨
+    const slabL = Math.hypot(half, rh);       // 坡板长度
+    const tilt = Math.atan2(rh, half);        // ≈40°
+    setClass(CLS.roof);
+    for (const s of [-1, 1]) {
+      const ox = cos * (half * 0.5) * s, oz = -sin * (half * 0.5) * s;
+      // 倾斜是绕局部 z 轴 +θ 时局部 +x 端抬起。左坡（s=-1，中心在 -x 侧）
+      // 的屋脊在它的 +x 端，所以要 +θ——写成 s*tilt 就翻成了「倒 V」的谷。
+      addGeo(B, UNIT_BOX,
+        xf(x + ox, y + h + rh * 0.5, z + oz, 0, ry, -s * tilt, slabL, 1.6, d * 1.1), roofC);
+    }
+    // 脊瓦
+    box(B, 2.0, 1.8, d * 1.14, x, y + h + rh + 0.4, z, ry,
+      new THREE.Color(roofC).multiplyScalar(0.84).getHex());
+    // 烟囱
+    setClass(CLS.stone);
+    const cx = cos * (w * 0.28) - sin * (d * 0.24);
+    const cz = -sin * (w * 0.28) - cos * (d * 0.24);
+    box(B, 1.5, 4.4, 1.5, x + cx, y + h + rh * 0.72, z + cz, ry, P.stoneDeep);
+    // 窗（正反两面）
+    setClass(CLS.accent);
+    for (const s of [-1, 1]) {
+      const ox = -sin * (d * 0.5 + 0.1) * s, oz = -cos * (d * 0.5 + 0.1) * s;
+      const wa = ry;
+      addGeo(B, archGeo(w * 0.17, h * 0.34, 0.3),
+        xf(x + ox + cos * (w * 0.22), y + h * 0.56, z + oz - sin * (w * 0.22), 0, wa), P.winDark);
+      addGeo(B, archGeo(w * 0.17, h * 0.34, 0.3),
+        xf(x + ox - cos * (w * 0.22), y + h * 0.56, z + oz + sin * (w * 0.22), 0, wa), P.winDark);
+    }
+    CUR_CLS = prev;
+  }
+
+  // ══ 7. 丘顶城堡 ═══════════════════════════════════════════════
+  const WALL_R = 150;
+  const WALL_H = 26;
+  const KEEP_Y = PLATEAU_Y;
+  let keepTop = KEEP_Y;
+  // 城堡的三维占位（自动避让用）。只收「高过净空带」的体量：主堡、八座角塔、
+  // 城墙环——院子里的井/马厩/民居、镇上的房子、树和风车都在 55m 净空带以下，
+  // 地面抬升那一层已经把它们兜住了，不必逐个建碰撞体。
+  const castleVolumes = [];
+  {
+    setClass(CLS.stone);
+    const B = newBatch();
+    // 城墙外的石砌台肩：一圈石块，不是一整块圆盘——整块圆盘会把山顶铺成一张白饼，
+    // 而且边缘硬得像飞碟。院内留给草地，只铺一条通向城门的石路。
+    for (let i = 0; i < 72; i++) {
+      const a = (i / 72) * TAU;
+      box(B, (TAU * (WALL_R + 11)) / 72 * 1.02, 4.2, 22,
+        Math.cos(a) * (WALL_R + 11), KEEP_Y - 0.4, Math.sin(a) * (WALL_R + 11), -a, jit(P.stoneDeep, 0.08));
+    }
+    for (let i = 0; i < 30; i++) {
+      const t = i / 29;
+      const a = Math.PI * 0.25;
+      const rad = 54 + t * 96;
+      box(B, 13, 1.2, 7, Math.cos(a) * rad, KEEP_Y + 0.5, Math.sin(a) * rad, -a, jit(P.road, 0.05));
+    }
+    // 城墙：错缝石块 + 墙头垛口 + 走道
+    const N = 96;
+    const segLen = (TAU * WALL_R) / N;
+    const courseH = 6.2;
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * TAU;
+      const cx = Math.cos(a) * WALL_R, cz = Math.sin(a) * WALL_R;
+      const tx = -Math.sin(a), tz = Math.cos(a);
+      const ry = -a + Math.PI / 2;
+      for (let c = 0; c < 4; c++) {
+        const off = (c % 2) * segLen * 0.5;
+        for (let k = 0; k < 2; k++) {
+          const shift = off + k * segLen - segLen * 0.75;
+          box(B, segLen * 0.93, courseH - 0.6, 8, cx + tx * shift, KEEP_Y + 5 + c * courseH, cz + tz * shift, ry,
+            jit(c % 2 ? P.stoneWarm : P.stone, 0.16));
+        }
+      }
+      if (i % 1 === 0) {
+        box(B, segLen * 0.98, 6.2, 9.4, cx, KEEP_Y + WALL_H + 8.1, cz, ry, P.stone);
+        box(B, segLen * 1.04, 1.3, 10, cx, KEEP_Y + WALL_H + 5.2, cz, ry, P.trim);
+      }
+      box(B, segLen * 1.04, 1.5, 7, cx, KEEP_Y + WALL_H + 4.6, cz, ry, P.stoneDeep);
+      // 箭孔
+      if (i % 3 === 0) {
+        box(B, 1.1, 3.4, 0.6, cx, KEEP_Y + 26, cz, ry, P.winDark);
+      }
+    }
+    // 八座角塔
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TAU + Math.PI / 8;
+      const h = 50 + (i % 3) * 16;
+      const rTower = 15 + (i % 2) * 3;
+      const top = addTower(B, Math.cos(a) * WALL_R, Math.sin(a) * WALL_R, KEEP_Y + 4, rTower,
+        h > 62 ? [{ h: h * 0.55, shrink: 0.9 }, { h: h * 0.45, shrink: 0.92 }] : [{ h, shrink: 0.9 }],
+        { roofC: i % 2 ? P.roofAlt : P.roof });
+      castleVolumes.push({ x: Math.cos(a) * WALL_R, z: Math.sin(a) * WALL_R, r: rTower * 1.35, top });
+    }
+    // 城墙环（含垛口与扶壁）：只在外圈那一条环带上，院内不算
+    castleVolumes.push({ ring: [WALL_R - 11, WALL_R + 11], top: KEEP_Y + WALL_H + 12 });
+    // 主堡：三层收分 + 四面大拱窗 + 八座小尖塔
+    box(B, 96, 9, 96, 0, KEEP_Y + 9.5, 0, 0, P.stoneWarm);
+    box(B, 101, 1.5, 101, 0, KEEP_Y + 14.6, 0, 0, P.trim);
+    keepTop = addTower(B, 0, 0, KEEP_Y + 14, 44,
+      [{ h: 44, shrink: 0.88 }, { h: 36, shrink: 0.86 }, { h: 30, shrink: 0.9 }],
+      { roofTall: 1.55 });
+    // 主堡占位：半径带进外圈那八座小尖塔（r=50）和方形基座（半宽 50.5）
+    castleVolumes.push({ x: 0, z: 0, r: 60, top: keepTop });
+    castleVolumes.push({ x: 0, z: 0, r: 74, top: KEEP_Y + 17 });
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * TAU + Math.PI / 4;
+      const ry = Math.PI / 2 - a;
+      for (let k = 0; k < 3; k++) {
+        const y = KEEP_Y + 26 + k * 38;
+        const rad = k === 0 ? 44 : k === 1 ? 39 : 34;
+        addGeo(B, archGeo(8.5, 16, 0.9), xf(Math.cos(a) * rad, y, Math.sin(a) * rad, 0, ry), P.trim);
+        addGeo(B, archGeo(6.6, 13.6, 1.1), xf(Math.cos(a) * rad, y, Math.sin(a) * rad, 0, ry), k === 1 ? P.winWarm : P.winDark);
+      }
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TAU + 0.22;
+      addTower(B, Math.cos(a) * 50, Math.sin(a) * 50, KEEP_Y + 14, 6.4,
+        [{ h: 58 + (i % 3) * 14, shrink: 0.92 }],
+        { roofC: i % 2 ? P.roofAlt : P.roof, roofTall: 2.0, dark: true });
+    }
+    group.add(finish(B, MAT.v, 1.004, outlineMat));
+    setClass(CLS.ground);
+  }
+
+  // ══ 7b. 城墙与院落：一放大就露馅的两块 ════════════════════════
+  // 远景靠剪影，近景靠密度。墙面原先是一圈光板，院子里是一块空草地——
+  // 滚轮推近之后，这两个地方最先显出「模型没做完」。
+  // 扶壁给墙面竖向节奏，挂旗给暖色块；井、草垛、菜圃、晾衣绳、马厩
+  // 全是几十个三角形的东西，但它们是「这里住着人」的全部证据。
+  {
+    setClass(CLS.stone);
+    const B = newBatch();
+    const gateA = Math.PI * 0.25;
+    const near = (a, target, w) => Math.abs(((a - target + Math.PI * 3) % TAU) - Math.PI) < w;
+
+    // 扶壁：每 7.5° 一道，从墙脚到城垛下一线。给城墙加竖向明暗，
+    // 侧面在斜光里投的那道影子，比任何贴图都更像石造建筑。
+    for (let i = 0; i < 48; i++) {
+      const a = (i / 48) * TAU;
+      if (near(a, gateA, 0.17)) continue;              // 城门那一跨让出来
+      const tang = -a + Math.PI / 2;
+      const x = Math.cos(a) * (WALL_R + 4.5), z = Math.sin(a) * (WALL_R + 4.5);
+      box(B, 4.6, WALL_H + 4, 9.4, x, KEEP_Y + (WALL_H + 4) / 2, z, tang, P.stoneWarm);
+      box(B, 5.8, 1.4, 10.6, x, KEEP_Y + WALL_H + 4.9, z, tang, P.trim);
+    }
+
+    // 挂旗：两座扶壁之间的墙面上垂一条。蓝布 + 白竖条 + 金边。
+    // 白布在这圈米白墙面上等于隐形，红布又会跟屋顶红连成一片——
+    // 冷色布是这片暖石头里唯一能跳出来的块。
+    // 位置贴着城垛下沿，半径再往外 0.7——挂得太深会被垛口吃掉，
+    // 从这个俯角看只剩墙上一条缝。
+    setClass(CLS.accent);
+    for (let i = 0; i < 48; i += 2) {
+      const a = (i / 48) * TAU + TAU / 96;
+      if (near(a, gateA, 0.20)) continue;
+      const tang = -a + Math.PI / 2;
+      const x = Math.cos(a) * (WALL_R + 5.6), z = Math.sin(a) * (WALL_R + 5.6);
+      box(B, 7.6, 11.4, 0.45, x, KEEP_Y + WALL_H - 2.0, z, tang, P.roofBlue);
+      box(B, 1.5, 11.5, 0.55, x, KEEP_Y + WALL_H - 2.0, z, tang, P.trim);
+      box(B, 8.0, 1.0, 0.7, x, KEEP_Y + WALL_H - 8.0, z, tang, P.gold);
+    }
+    setClass(CLS.stone);
+
+    // 井：石圈 + 水面 + 两根柱子 + 小锥顶 + 吊桶。
+    // 小锥顶尤其重要——正俯视时它是一个有半径的屋顶，一眼认出「井」。
+    {
+      const a = 2.15, r = 116;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const tang = -a + Math.PI / 2;
+      // 井圈与井水都按石质：没有 water 类，井水归 stone 最稳
+      cyl(B, 3.7, 4.2, 2.7, 12, x, KEEP_Y + 1.35, z, P.stone);
+      cyl(B, 3.0, 3.0, 0.4, 12, x, KEEP_Y + 2.65, z, P.water);
+      setClass(CLS.wood);
+      const ox = -Math.sin(a), oz = Math.cos(a);
+      for (const s of [-1, 1]) {
+        box(B, 0.75, 7.6, 0.75, x + ox * 3.5 * s, KEEP_Y + 3.8, z + oz * 3.5 * s, tang, P.bark);
+      }
+      box(B, 7.8, 0.6, 0.6, x, KEEP_Y + 7.4, z, tang, P.bark);
+      setClass(CLS.roof);
+      addGeo(B, coneGeo(4.9, 2.8, 8), xf(x, KEEP_Y + 9.0, z), P.roof);
+      setClass(CLS.wood);
+      cyl(B, 0.85, 0.75, 1.1, 8, x, KEEP_Y + 5.3, z, P.bark);
+      setClass(CLS.stone);
+    }
+
+    // 草垛与木桶：院子里的「杂物」。散着放，别摆成一条线。
+    setClass(CLS.ground);
+    for (const [a, r] of [[4.35, 106], [4.95, 121], [3.75, 129]]) {
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      addGeo(B, coneGeo(5.0, 7.2, 9), xf(x, KEEP_Y + 3.6, z), P.wheat);
+      addGeo(B, coneGeo(0.85, 3.0, 6), xf(x, KEEP_Y + 8.4, z), P.wheatDeep);
+    }
+    // 木桶与木箱都是木料，别跟着墙做成石质
+    setClass(CLS.wood);
+    for (let i = 0; i < 9; i++) {
+      const a = 4.05 + (i % 3) * 0.17, r = 112 + Math.floor(i / 3) * 7;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (i % 2) cyl(B, 1.5, 1.5, 3.4, 9, x, KEEP_Y + 1.7, z, P.bark);
+      else box(B, 3.2, 3.0, 3.2, x, KEEP_Y + 1.5, z, -a, jit(P.road, 0.08));
+    }
+    setClass(CLS.stone);
+
+    // 菜圃：一块翻过的土 + 两排小苗。俯视时土色是方圆两百米内唯一的中性色，
+    // 绿色院子立刻就分出「耕地」和「草坪」两层。
+    for (let b = 0; b < 3; b++) {
+      const a = 2.95 + b * 0.34, r = 92 + b * 11;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const tang = -a + Math.PI / 2;
+      setClass(CLS.ground);
+      box(B, 19, 1.0, 11, x, KEEP_Y + 0.5, z, tang, P.soilA);
+      box(B, 19.6, 0.6, 1.2, x, KEEP_Y + 1.0, z, tang, P.roadEdge);
+      setClass(CLS.foliage);
+      for (let i = 0; i < 10; i++) {
+        const lx = (i / 9 - 0.5) * 16;
+        const wx = x + Math.cos(tang) * lx, wz = z - Math.sin(tang) * lx;
+        addGeo(B, new THREE.SphereGeometry(1.15, 7, 5),
+          xf(wx, KEEP_Y + 1.4, wz, 0, 0, 0, 1, 0.7, 1), i % 3 ? P.cropA : P.cropC);
+      }
+    }
+    setClass(CLS.stone);
+
+    // 晾衣绳：两根杆、一条绳、三块布。是院子里最「活」的一件，
+    // 因为布的颜色可以跳出石头的米白-灰绿系。
+    {
+      const a = 5.30, r = 124;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const tang = -a + Math.PI / 2;
+      const ox = -Math.sin(a), oz = Math.cos(a);
+      setClass(CLS.wood);
+      for (const s of [-1, 1]) {
+        box(B, 0.7, 8.2, 0.7, x + ox * 7.2 * s, KEEP_Y + 4.1, z + oz * 7.2 * s, tang, P.bark);
+      }
+      setClass(CLS.stone);
+      box(B, 14.6, 0.22, 0.22, x, KEEP_Y + 7.6, z, tang, P.trim);
+      setClass(CLS.accent);
+      const cc = [P.trim, P.roofBlue, P.sand];
+      for (let i = 0; i < 3; i++) {
+        const lx = (i - 1) * 4.4;
+        box(B, 3.4, 4.6, 0.16,
+          x + Math.cos(tang) * lx, KEEP_Y + 5.2, z - Math.sin(tang) * lx, tang, cc[i]);
+      }
+      setClass(CLS.stone);
+    }
+
+    // 马厩：一间矮房，屋顶压深色石板。门朝院子，背靠城墙。
+    {
+      const a = 1.48, r = 118;
+      addHouse(B, Math.cos(a) * r, Math.sin(a) * r, KEEP_Y - 0.3, a + Math.PI / 2,
+        24, 15, 10.5, P.stoneWarm, P.roofSlate);
+    }
+
+    // 柏树：贴着主堡的八个方向各一棵，给平屋顶的收分线加前景剪影。
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TAU + 0.42;
+      const r = 61 + (i % 2) * 5;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const hh = 13 + (i % 3) * 4;
+      setClass(CLS.wood);
+      cyl(B, 0.55, 0.8, 3.2, 6, x, KEEP_Y + 1.6, z, P.bark);
+      setClass(CLS.foliage);
+      addGeo(B, coneGeo(2.5, hh, 7), xf(x, KEEP_Y + 3.0 + hh / 2, z), P.leafB);
+      setClass(CLS.stone);
+    }
+
+    // 路边灯柱：三根，金色球顶在斜阳里是三个亮点，指回城门。
+    // 杆必须先切回 wood，否则第 2/3 根会继承上一轮球顶的 accent。
+    for (const r of [74, 98, 126]) {
+      const a = gateA - 0.085;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      setClass(CLS.wood);
+      cyl(B, 0.3, 0.5, 7.4, 6, x, KEEP_Y + 3.7, z, P.bark);
+      setClass(CLS.accent);
+      addGeo(B, new THREE.SphereGeometry(0.85, 8, 6), xf(x, KEEP_Y + 7.8, z), P.gold);
+    }
+    setClass(CLS.stone);
+
+    group.add(finish(B, MAT.v, 1.002, outlineMat));
+    setClass(CLS.ground);
+  }
+
+  // ══ 8. 大城门 + 上山路 ═════════════════════════════════════════
+  // 路从山脚盘上来，是「这地方有人住」最强的线索之一。
+  {
+    setClass(CLS.stone);
+    const B = newBatch();
+    const gateA = Math.PI * 0.25;
+    const gx = Math.cos(gateA) * WALL_R, gz = Math.sin(gateA) * WALL_R;
+    box(B, 34, 40, 22, gx, KEEP_Y + 22, gz, -gateA + Math.PI / 2, P.stoneWarm);
+    box(B, 38, 1.6, 25, gx, KEEP_Y + 42.4, gz, -gateA + Math.PI / 2, P.trim);
+    addGeo(B, archGeo(14, 22, 1.4), xf(gx * 0.995, KEEP_Y + 6, gz * 0.995, 0, Math.PI / 2 - gateA), P.winDark);
+    addGeo(B, archGeo(16.5, 24, 1.0), xf(gx * 0.99, KEEP_Y + 5.4, gz * 0.99, 0, Math.PI / 2 - gateA), P.trim);
+    for (const s of [-1, 1]) {
+      addTower(B, gx + Math.cos(gateA + Math.PI / 2) * 19 * s, gz + Math.sin(gateA + Math.PI / 2) * 19 * s,
+        KEEP_Y + 5, 8.5, [{ h: 48, shrink: 0.9 }], { roofC: P.roofAlt });
+    }
+    group.add(finish(B, MAT.v, 1.005, outlineMat));
+
+    // 山路：螺旋下降，贴地铺一条 12m 宽的土路
+    setClass(CLS.ground);
+    const roadB = newBatch();
+    const pts = [];
+    for (let i = 0; i <= 150; i++) {
+      const t = i / 150;
+      const a = gateA + t * Math.PI * 2.6;
+      const rad = WALL_R + 8 + t * 620;
+      const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+      pts.push(new THREE.Vector3(x, heightAt(x, z) + 0.9, z));
+    }
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i], p1 = pts[i + 1];
+      const dx = p1.x - p0.x, dz = p1.z - p0.z;
+      const len = Math.hypot(dx, dz);
+      const ry = Math.atan2(dx, dz);
+      const mx = (p0.x + p1.x) / 2, mz = (p0.z + p1.z) / 2, my = (p0.y + p1.y) / 2;
+      addGeo(roadB, UNIT_BOX, xf(mx, my, mz, Math.atan2(p1.y - p0.y, len) * -1, ry, 0, 13, 0.7, len * 1.25),
+        jit(P.road, 0.06));
+    }
+    const road = finish(roadB, MAT.v, 0, null);
+    road.castShadow = false;
+    group.add(road);
+    setClass(CLS.ground);
+  }
+
+  // ══ 9. 镇子 ═══════════════════════════════════════════════════
+  // 沿山坡与路旁铺 150 座民居。屋顶高低错落、颜色只取三种，
+  // 统一色域才不会读成一堆彩色积木。
+  {
+    const B = newBatch();
+    const roofs = [P.roof, P.roofAlt, P.roofBlue];
+    let placed = 0;
+    for (let i = 0; i < 520 && placed < 168; i++) {
+      const a = vrng.range(0, TAU);
+      // 半径分布：越靠山脚越密
+      const rad = 168 + Math.pow(vrng.range(0, 1), 0.72) * 760;
+      const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+      const y = heightAt(x, z);
+      if (y < 26) continue;                       // 水里不盖房
+      // 坡度：四向采样
+      const e = 12;
+      const slope = Math.max(
+        Math.abs(heightAt(x + e, z) - heightAt(x - e, z)),
+        Math.abs(heightAt(x, z + e) - heightAt(x, z - e)),
+      ) / (2 * e);
+      if (slope > 0.42) continue;
+      // 离城堡太近的留空（护城河带）
+      if (rad < 168) continue;
+      // 民居之间留出间距
+      let ok = true;
+      for (let k = 0; k < placed && k < 400; k++) { /* 省略：靠随机分布自然留白 */ }
+      // 宽大于高：吉卜力的民居是「趴」在地上的，瘦高盒子会读成仓库
+      const w = vrng.range(10, 17), d = vrng.range(9, 14), h = vrng.range(7.5, 11.5);
+      const ry = a + Math.PI / 2 + vrng.range(-0.25, 0.25);
+      addHouse(B, x, z, y - 0.9, ry, w, d, h,
+        vrng.chance(0.55) ? jit(P.trim, 0.05) : jit(P.stone, 0.07),
+        roofs[Math.floor(vrng.range(0, 3))]);
+      placed++;
+    }
+    // 这批横跨 900m：描边壳是按世界原点等比放大的，1.004 到边上就是 3.6m 的错位，
+    // 近看会变成一大堆飘在屋顶外面的深蓝尖角。镇子不描边。
+    group.add(finish(B, MAT.v, 0, null));
+  }
+
+  // ══ 10. 田埂与树篱 ══════════════════════════════════════════════
+  // 田块的颜色已经写进地形顶点色（见 fieldAt），这里只补「有厚度」的那一层：
+  // 沿地界立矮树篱。飞机视角下树篱有影子、有起伏，拼布才不是一张贴图。
+  //
+  // 做法换了三次才定：一开始按 13.5m 分段摆长方体，屏幕上永远是**一串绿虚线**。
+  // 原因不是间距——是长方体是直的，地形是弯的：每段只有 downhill 那一小截
+  // 露在坡面之外，其余全埋进地里，于是「连续的一排」被地形啃成了虚线。
+  // 加长、加高都救不回来（加高只让露出的那截更粗）。
+  // 现在按 8m 采样地形，生成**贴地的矮墙**（顶面 + 两侧面）：
+  // 每一段都重新落在高度场上，弯的地方跟着弯，缝就没了。
+  {
+    const B = newBatch();
+    // 通用：把折线抬成一条贴地矮墙。top/side/edge 三种顶点色按面分开，
+    // 顶面亮、侧面暗——飞机视角看到的主要是顶面和朝镜头那侧，
+    // 这一对明暗就是「有厚度」的全部。
+    const wall = (pts, halfW, hFn, cTop, cSide) => {
+      const rows = [];
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const nx = pts[Math.min(i + 1, pts.length - 1)];
+        const pv = pts[Math.max(i - 1, 0)];
+        let tx = nx.x - pv.x, tz = nx.z - pv.z;
+        const tl = Math.hypot(tx, tz) || 1;
+        tx /= tl; tz /= tl;
+        const h = hFn(p.x, p.z);
+        const lx2 = p.x + tz * halfW, lz2 = p.z - tx * halfW;
+        const rx2 = p.x - tz * halfW, rz2 = p.z + tx * halfW;
+        const yl = heightAt(lx2, lz2), yr = heightAt(rx2, rz2);
+        rows.push({
+          lb: { x: lx2, y: yl - 1.2, z: lz2 },
+          rb: { x: rx2, y: yr - 1.2, z: rz2 },
+          lt: { x: lx2, y: yl + h, z: lz2 },
+          rt: { x: rx2, y: yr + h, z: rz2 },
+        });
+      }
+      const tri = (a, b, c2, col) => {
+        let ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
+        let vx = c2.x - a.x, vy = c2.y - a.y, vz = c2.z - a.z;
+        let nx2 = uy * vz - uz * vy, ny2 = uz * vx - ux * vz, nz2 = ux * vy - uy * vx;
+        if (ny2 < 0 && col === cTop) {         // 顶面永远朝上
+          const t = b; b = c2; c2 = t;
+          ux = b.x - a.x; uy = b.y - a.y; uz = b.z - a.z;
+          vx = c2.x - a.x; vy = c2.y - a.y; vz = c2.z - a.z;
+          nx2 = uy * vz - uz * vy; ny2 = uz * vx - ux * vz; nz2 = ux * vy - uy * vx;
+        }
+        const nl = Math.hypot(nx2, ny2, nz2) || 1;
+        for (const p of [a, b, c2]) {
+          B.pos.push(p.x, p.y, p.z);
+          B.nor.push(nx2 / nl, ny2 / nl, nz2 / nl);
+          B.col.push(col.r, col.g, col.b);
+          B.cls.push(CLS.foliage);
+        }
+      };
+      const quad = (a, b, c2, d, col) => { tri(a, b, c2, col); tri(a, c2, d, col); };
+      for (let i = 1; i < rows.length; i++) {
+        const A = rows[i - 1], C = rows[i];
+        quad(A.lt, A.rt, C.rt, C.lt, cTop);     // 顶
+        quad(A.lb, A.lt, C.lt, C.lb, cSide);    // 左侧
+        quad(A.rt, A.rb, C.rb, C.rt, cSide);    // 右侧
+      }
+    };
+
+    // 顶面高度：2.0~3.5m 的连续起伏。用噪声而不是逐段随机——
+    // 逐段随机会让顶面变成一排台阶，连续噪声才是「一路伸展过去的树篱」。
+    const hedgeH = (x, z) => 1.5 + vnoise(x * 0.045 + 3.1, z * 0.045 - 1.7) * 1.1;
+    const N = Math.ceil(2400 / FCELL);
+    const tmp = {};
+    const pts = [];
+    for (let gx = -N; gx <= N; gx++) {
+      for (let gz = -N; gz <= N; gz++) {
+        const c = fieldCell(gx, gz, tmp);
+        const r = Math.hypot(c.cx, c.cz);
+        if (r < 240 || r > 2400) continue;
+        // 与地形色同一套掩码，否则树篱会跑进林子和陡坡
+        const fm = clamp((fbm(c.cx * 0.0013 + 9.4, c.cz * 0.0013 - 3.1, 3) - 0.55) * 4.6, 0, 1);
+        if (fm > 0.42) continue;
+        const hh = heightAt(c.cx, c.cz);
+        if (hh < 14 || hh > 215) continue;
+        if (hash2(gx * 13 + 7, gz * 17 + 3) > 0.60) continue;
+        const cos = Math.cos(c.ang), sin = Math.sin(c.ang);
+        const cTop = new THREE.Color(jit(P.hedge, 0.26));
+        const cSide = cTop.clone().multiplyScalar(0.72);
+        // 四条边各自 26% 概率不立：留出敞口与机耕道，拼布不会成一张规整的网
+        const edges = [
+          { lz: -0.5, ax: 1, len: c.w }, { lz: 0.5, ax: 1, len: c.w },
+          { lx: -0.5, ax: 0, len: c.d }, { lx: 0.5, ax: 0, len: c.d },
+        ];
+        for (let e = 0; e < 4; e++) {
+          if (hash2(gx * 31 + e * 7, gz * 17 + 5) < 0.44) continue;
+          const ed = edges[e];
+          const bx0 = ed.ax ? c.cx + sin * ed.lz * c.d : c.cx + cos * ed.lx * c.w;
+          const bz0 = ed.ax ? c.cz + cos * ed.lz * c.d : c.cz - sin * ed.lx * c.w;
+          const dx = ed.ax ? cos : sin, dz = ed.ax ? -sin : cos;
+          // 8m 一采样：地形起伏的特征波长在 20m 以上，这个密度足够贴地
+          const segN = Math.max(4, Math.round(ed.len / 8));
+          pts.length = 0;
+          for (let k = 0; k <= segN; k++) {
+            const off = (k / segN - 0.5) * ed.len;
+            const x = bx0 + dx * off, z = bz0 + dz * off;
+            // 偶发缺口：树篱不该像用尺子画的，一处缺口就是一处院门
+            if (k > 0 && k < segN && hash2(k * 13 + gx + e * 5, gz) < 0.05) {
+              if (pts.length > 2) wall(pts.slice(), 1.2, hedgeH, cTop, cSide);
+              pts.length = 0;
+              continue;
+            }
+            pts.push({ x, z });
+          }
+          if (pts.length > 2) wall(pts.slice(), 1.5, hedgeH, cTop, cSide);
+        }
+      }
+    }
+    const m = finish(B, MAT.v, 0, null);
+    m.receiveShadow = true;
+    group.add(m);
+  }
+
+  // ══ 10.5 土路 ══════════════════════════════════════════════════
+  // 从空中看，乡村的可读性有一半来自路网：田块是色块，路是把色块串起来的线，
+  // 人的眼睛会顺着路把整片地读出「这里有人住」。
+  // 做成贴地窄带而不是顶点色——地形网格 12m 一格，7m 宽的路写进顶点色就是
+  // 一串虚线；窄带自己采样高度场，边缘干净，还能做车辙。
+  {
+    const B = newBatch();
+    const cRoad = new THREE.Color(P.road);
+    const cEdge = new THREE.Color(P.roadEdge);
+    const HALF = 3.6;          // 半宽；乡道 7m，跑得下两辆马车
+    const LIFT = 0.85;         // 离地高度：解析高度场与地形网格差 ~0.5m，抬不够会穿插
+    // 一段路：给二维折线，生成「左缘 / 中线 / 右缘」三列顶点。
+    // 三列是为了车辙：中线压实得亮，两侧压暗；三列法线全靠高度场差分求。
+    // 直接往非索引批次里塞三角形——finish() 只认 pos/nor/col/cls 四列。
+    const ribbon = (pts, halfW = HALF, tint = 1) => {
+      const row = [];          // 每个采样点一行三列：{x,y,z,r,g,b}
+      const rows = [];
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (heightAt(p.x, p.z) < 3) { rows.push(null); continue; }  // 水面上不铺路
+        const nx = pts[Math.min(i + 1, pts.length - 1)];
+        const pv = pts[Math.max(i - 1, 0)];
+        let tx = nx.x - pv.x, tz = nx.z - pv.z;
+        const tl = Math.hypot(tx, tz) || 1;
+        tx /= tl; tz /= tl;
+        // 路口收边：两端各收 28%，接缝不会出现一个方头
+        const w = halfW * (i === 0 || i === pts.length - 1 ? 0.72 : 1);
+        row.length = 0;
+        for (const s of [-1, 0, 1]) {
+          const x = p.x - tz * s * w, z = p.z + tx * s * w;
+          const v = (s === 0 ? 1.0 : 0.86) * (0.94 + vnoise(x * 0.06, z * 0.06) * 0.12) * tint;
+          _c2.copy(s === 0 ? cRoad : cEdge).multiplyScalar(v);
+          row.push({ x, y: heightAt(x, z) + LIFT, z, r: _c2.r, g: _c2.g, b: _c2.b });
+        }
+        rows.push(row.slice());
+      }
+      const tri = (a, b, c) => {
+        // 由三点求面法线。绕序必须自己确认：极坐标那边写反一次，
+        // 整片地面就被背面剔除成「只剩水」。这里直接按法线的 y 分量兜底——
+        // 朝下的三角形把 b/c 换过来，路永远不会消失。
+        let ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
+        let vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+        let nx2 = uy * vz - uz * vy, ny2 = uz * vx - ux * vz, nz2 = ux * vy - uy * vx;
+        if (ny2 < 0) {
+          const t = b; b = c; c = t;
+          ux = b.x - a.x; uy = b.y - a.y; uz = b.z - a.z;
+          vx = c.x - a.x; vy = c.y - a.y; vz = c.z - a.z;
+          nx2 = uy * vz - uz * vy; ny2 = uz * vx - ux * vz; nz2 = ux * vy - uy * vx;
+        }
+        const nl = Math.hypot(nx2, ny2, nz2) || 1;
+        nx2 /= nl; ny2 /= nl; nz2 /= nl;
+        for (const p of [a, b, c]) {
+          B.pos.push(p.x, p.y, p.z);
+          B.nor.push(nx2, ny2, nz2);
+          B.col.push(p.r, p.g, p.b);
+          B.cls.push(CLS.ground);
+        }
+      };
+      for (let i = 1; i < rows.length; i++) {
+        const A = rows[i - 1], C = rows[i];
+        if (!A || !C) continue;
+        for (let s = 0; s < 2; s++) {
+          tri(A[s], C[s], A[s + 1]);
+          tri(A[s + 1], C[s], C[s + 1]);
+        }
+      }
+    };
+    // 环镇路：绕山脚一圈，半径带一点摆，不然是一道圆规画的圈
+    {
+      const pts = [];
+      for (let i = 0; i <= 150; i++) {
+        const a = (i / 150) * TAU;
+        const r = 392 + Math.sin(a * 3.1 + 1.2) * 26 + Math.sin(a * 7.3) * 11;
+        pts.push({ x: Math.cos(a) * r, z: Math.sin(a) * r });
+      }
+      ribbon(pts, 4.0, 1.0);
+    }
+    // 城门道：从城门（45°）盘下来接环镇路，再顺着山脚往田里伸。
+    // 这一条是近景唯一的路——没有它，城堡脚下就是一片没有出入口的草坪。
+    {
+      const pts = [];
+      for (let i = 0; i <= 96; i++) {
+        const t = i / 96;
+        const r = 158 + Math.pow(t, 1.25) * 1180;
+        // 下坡段绕一下（之字），出山脚之后才拉直
+        const a = Math.PI * 0.25 + Math.sin(t * Math.PI * 1.15) * 0.24 * (1 - t * 0.45);
+        pts.push({ x: Math.cos(a) * r, z: Math.sin(a) * r });
+      }
+      ribbon(pts, 3.2, 1.0);
+    }
+    // 出山的四条乡道：从环镇路向外扭着走，穿过农田到 2.6km
+    const RADIALS = [0.35, 2.02, 3.55, 5.28];
+    for (let ri = 0; ri < RADIALS.length; ri++) {
+      const a0 = RADIALS[ri];
+      const pts = [];
+      for (let i = 0; i <= 78; i++) {
+        const t = i / 78;
+        const r = 360 + t * 2280;
+        // 方位角随半径缓慢漂：路是顺地形绕的，不是直线
+        const a = a0 + Math.sin(t * 3.4 + ri * 1.7) * 0.10 + t * (ri % 2 ? 0.12 : -0.09);
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        pts.push({ x, z });
+      }
+      ribbon(pts, 3.5, 0.97);
+    }
+    // 两条田间断头路：只连到湖边和林缘，用来把中景的田块切开
+    const CUTS = [
+      [{ r: 700, a: 1.15 }, { r: 1250, a: 1.35 }, { r: 1780, a: 1.28 }, { r: 2150, a: 1.5 }],
+      [{ r: 820, a: 4.4 }, { r: 1300, a: 4.15 }, { r: 1750, a: 4.3 }, { r: 2200, a: 4.05 }],
+    ];
+    for (const cut of CUTS) {
+      const pts = [];
+      for (let i = 0; i < cut.length - 1; i++) {
+        const A = cut[i], Bp = cut[i + 1];
+        for (let k = 0; k < 14; k++) {
+          const t = k / 14;
+          const r = A.r + (Bp.r - A.r) * t;
+          const a = A.a + (Bp.a - A.a) * t + Math.sin(t * Math.PI) * 0.06;
+          pts.push({ x: Math.cos(a) * r, z: Math.sin(a) * r });
+        }
+      }
+      ribbon(pts, 3.0, 0.95);
+    }
+    const m = finish(B, MAT.v, 0, null);
+    m.receiveShadow = true;
+    m.castShadow = false;
+    group.add(m);
+  }
+
+  // ══ 10.6 山坡杂景 ══════════════════════════════════════════════
+  // 城堡脚下的坡面上撒灌木、石头与草垛。近景里这几百个小东西是
+  // 「地面不是一张绿纸」的关键：它们有影子、有高低、有颜色差，
+  // 眼睛立刻知道脚下是有尺度的实地。
+  {
+    const B = newBatch();
+    const ICO = new THREE.IcosahedronGeometry(1, 0);
+    const cBushA = new THREE.Color(0x4f7f3c), cBushB = new THREE.Color(0x3f6a34);
+    const cBushC = new THREE.Color(0x648f45);
+    const cRock = new THREE.Color(0x9a8f7d), cRockD = new THREE.Color(0x7b7263);
+    for (let i = 0; i < 520; i++) {
+      const a = vrng.range(0, TAU);
+      const rad = 158 + Math.pow(vrng.range(0, 1), 0.85) * 560;
+      const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+      const y = heightAt(x, z);
+      if (y < 12) continue;
+      const r = vrng.range(0, 1);
+      if (r < 0.74) {
+        // 灌木：压扁的二十面体，贴地长；带一点随机倾角，不然像一排棋子
+        const s = vrng.range(1.8, 4.4);
+        const bx = vrng.range(0, 1);
+        const col = bx < 0.4 ? cBushA : bx < 0.75 ? cBushB : cBushC;
+        _c2.copy(col).multiplyScalar(vrng.range(0.86, 1.14));
+        setClass(CLS.foliage);
+        addGeo(B, ICO, xf(x, y + s * 0.52, z, vrng.range(-0.14, 0.14), vrng.range(0, TAU),
+          vrng.range(-0.14, 0.14), s, s * vrng.range(0.62, 0.86), s), _c2.getHex());
+      } else {
+        // 石头：小的多、大的少，露一半埋一半
+        const s = vrng.range(0.9, 3.0);
+        _c2.copy(vrng.chance(0.5) ? cRock : cRockD).multiplyScalar(vrng.range(0.9, 1.1));
+        setClass(CLS.stone);
+        addGeo(B, ICO, xf(x, y + s * 0.26, z, vrng.range(0, TAU), vrng.range(0, TAU),
+          vrng.range(0, TAU), s, s * vrng.range(0.55, 0.9), s * vrng.range(0.8, 1.2)), _c2.getHex());
+      }
+    }
+    // 干草垛：圆柱 + 圆锥顶，麦收之后山坡上最显眼的暖色点
+    for (let i = 0; i < 34; i++) {
+      const a = vrng.range(0, TAU);
+      const rad = vrng.range(210, 660);
+      const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+      const y = heightAt(x, z);
+      if (y < 14) continue;
+      const rr = vrng.range(2.6, 4.2), hh = vrng.range(3.4, 5.6);
+      _c2.set(P.hayStack).multiplyScalar(vrng.range(0.92, 1.08));
+      setClass(CLS.ground);
+      addGeo(B, cylGeo(rr, rr * 0.96, hh, 12), xf(x, y + hh * 0.5, z), _c2.getHex());
+      addGeo(B, coneGeo(rr * 1.12, rr * 1.5, 12), xf(x, y + hh + rr * 0.72, z), _c2.getHex());
+    }
+    setClass(CLS.ground);
+    const m = finish(B, MAT.v, 0, null);
+    group.add(m);
+  }
+
+  // ══ 11. 森林 ══════════════════════════════════════════════════
+  // 四种树模板，几千棵按簇播撒。
+  // 树冠读成「一串绿气球」的原因是两处，分开治：
+  // ① 每个瓣都是标准球面，叠多少个，剪影仍是几段圆弧相切——顶点得按噪声推出球面；
+  // ② 明暗是逐瓣烤的，六个瓣就有六条亮带，各亮各的。
+  //    改成整冠共用一个光照模型（顶亮底暗），冠才是一个整体而不是一串球。
+  {
+    const crownGeo = (s, hex, rr, det = 1) => {
+      const g = new THREE.IcosahedronGeometry(s, det);
+      const p = g.attributes.position;
+      const col = new Float32Array(p.count * 3);
+      const c = new THREE.Color();
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        const l = Math.hypot(x, y, z) || 1;
+        // 两个平面噪声拼成准 3D：叶簇是「鼓包」，不是棱面。
+        // 频率压到 1.1 左右——再高就成了花菜（一层细密的小疙瘩），
+        // 吉卜力的冠是「几个大团」。
+        const n = fbm(x / s * 1.1 + 21.3, z / s * 1.1 - 8.1, 2) * 0.62
+                + fbm(y / s * 1.2 - 5.7, x / s * 1.2 + 13.9, 2) * 0.38;
+        const k = s * (1 + (n - 0.5) * 0.34);
+        p.setXYZ(i, (x / l) * k, (y / l) * k * 0.94, (z / l) * k);
+        c.setHex(hex).multiplyScalar(rr.range(0.93, 1.07));
+        col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      return g;
+    };
+
+    // 整冠烤一次明暗。模板是几千棵共用的，实例只能靠 yaw 和明度抖动区分，
+    // 所以竖向是主力（一冠只有一条「上亮下暗」），横向只留一点点——
+    // 实例随机转向，横向给大了会有一半的树「背着太阳亮」。
+    const crownShade = new THREE.Color(0x33506b); // 冷影，和全场暖阳冷影同一套
+    const shadeCrown = (geo) => {
+      const p = geo.attributes.position, nr = geo.attributes.normal, col = geo.attributes.color;
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox;
+      const cx = (bb.min.x + bb.max.x) * 0.5;
+      const cz = (bb.min.z + bb.max.z) * 0.5;
+      const cy = bb.min.y + (bb.max.y - bb.min.y) * 0.55;
+      const span = Math.max(1, bb.max.y - bb.min.y);
+      const midY = bb.min.y + span * 0.5;
+      // 缝隙 AO：离冠心越近的顶点越是被别的瓣压在里侧，那是两团之间的暗沟。
+      // 没有它，几个亮瓣挤在一起会糊成一片平的绿；有了它才有「团与团之间」。
+      let maxR = 1;
+      for (let i = 0; i < p.count; i++) {
+        const r = Math.hypot(p.getX(i) - cx, p.getY(i) - midY, p.getZ(i) - cz);
+        if (r > maxR) maxR = r;
+      }
+      const c = new THREE.Color();
+      for (let i = 0; i < p.count; i++) {
+        const t = clamp((p.getY(i) - bb.min.y) / span, 0, 1);
+        // 「朝上度」：法线的 y 分量。它绕竖轴旋转不变，所以随机转向的实例都不会
+        // 背着太阳亮；同时每个鼓包的上表面自然亮、侧面自然暗——顶视才看得出体积。
+        const up = clamp(nr.getY(i) * 0.5 + 0.5, 0, 1);
+        const dx = p.getX(i) - cx, dy = p.getY(i) - cy, dz = p.getZ(i) - cz;
+        const l = Math.hypot(dx, dy, dz) || 1;
+        const lit = clamp(0.5 + 0.6 * (dx * sunDir.x + dy * sunDir.y + dz * sunDir.z) / l, 0, 1);
+        const rr = clamp((Math.hypot(dx, p.getY(i) - midY, dz) / maxR - 0.34) / 0.66, 0, 1);
+        // 末尾那个系数是整幅的「不许进高光区」：叶色乘到亮部就被 filmic 压平了，
+        // 冠里再怎么分明暗也看不见。压到中间调，明暗差才有地方显示。
+        const v = (0.62 + 0.38 * t) * (0.66 + 0.42 * up) * (0.70 + 0.30 * rr)
+                * (0.92 + 0.14 * lit) * 0.60;
+        c.fromBufferAttribute(col, i).multiplyScalar(v);
+        c.lerp(crownShade, (1 - lit) * 0.12 * (1 - t * 0.6)); // 背光掺一点空气色
+        col.setXYZ(i, c.r, c.g, c.b);
+      }
+      col.needsUpdate = true;
+      return geo;
+    };
+
+    const treeGeos = [];
+    for (let v = 0; v < 4; v++) {
+      const parts = [];
+      // 树干压到 4~6：杆子留太长，一排树就是一堆「插着绿帽子的棍子」
+      const trunkH = vrng.range(4.2, 6.4);
+      const c = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(vrng.range(-1.2, 1.2), trunkH * 0.55, vrng.range(-1.2, 1.2)),
+        new THREE.Vector3(vrng.range(-2.4, 2.4), trunkH, vrng.range(-2.4, 2.4)),
+      ]);
+      parts.push({ geo: taperTube(c, vrng.range(1.6, 2.4), 0.8, 6, 6, P.bark), cls: CLS.wood });
+      const crownY = trunkH * 0.86;
+      const leaf = [P.leafA, P.leafB, P.leafC, P.leafD, P.leafE];
+      // 冠分层：底宽、中收、顶小。列 = [环半径, 层高, 瓣数, 压扁]。
+      // 只叠一层的话，剪影永远是一坨；三层才读得出「有冠、有顶」。
+      const TIERS = [
+        [[10.4, 0, 5, 0.70], [7.2, 6.4, 3, 0.82], [4.2, 11.4, 1, 0.90]],                     // 圆墩大冠
+        [[8.2, 0, 4, 0.66], [6.8, 5.2, 3, 0.78], [5.0, 10.4, 2, 0.86], [3.0, 15.4, 1, 0.92]], // 高瘦
+        [[11.4, 0, 5, 0.74], [6.2, 4.8, 2, 0.86]],                                            // 低扁宽冠
+        [[9.2, 0, 4, 0.68], [6.6, 5.6, 3, 0.80], [3.8, 10.2, 1, 0.88]],                       // 中冠
+      ][v];
+      const crownParts = [];
+      for (const [rad, dy, n, flat] of TIERS) {
+        const a0 = vrng.range(0, TAU);
+        for (let b = 0; b < n; b++) {
+          // 每层第一瓣压在正中，其余绕环；环半径也抖，免得摆成一圈等距的球
+          const a = a0 + (b / n) * TAU + vrng.range(-0.4, 0.4);
+          const rr = b === 0 ? rad * vrng.range(0, 0.3) : rad * vrng.range(0.6, 1.12);
+          // 树冠做大：吉卜力的树是要「压过房子」的，冠幅小于屋顶就读成灌木。
+          const s = rad * vrng.range(0.64, 0.88);
+          crownParts.push({
+            geo: crownGeo(s, leaf[Math.floor(vrng.range(0, 5))], vrng),
+            cls: CLS.foliage,
+            m: xf(
+              Math.cos(a) * rr,
+              crownY + dy + vrng.range(-1.0, 1.0) - rr * 0.10,
+              Math.sin(a) * rr,
+              vrng.range(0, TAU), vrng.range(0, TAU), vrng.range(0, TAU),
+              1, flat, 1,
+            ),
+          });
+        }
+      }
+      parts.push({ geo: shadeCrown(template(crownParts)), cls: CLS.foliage });
+      treeGeos.push(template(parts));
+    }
+
+    // ── 近景树：另一档模板 ──────────────────────────────────────
+    // r < 340 的树会被长焦拉近了看（「滚轮变焦看清村镇」是这条片子的硬需求）。
+    // 远景那套「一根弯杆 + 几团冠」拉到十几米就露出本相：杆是杆、冠是冠，
+    // 冠瓣还是一颗颗棱角球。近景另做：主干分叉出三四根支干顶进冠里，
+    // 冠瓣细分抬一档、瓣数减少（大团比碎团更像树），冠型三分层不变。
+    const treeGeosNear = [];
+    for (let v = 0; v < 3; v++) {
+      const parts = [];
+      const trunkH = vrng.range(6.0, 8.4);
+      const trunk = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(vrng.range(-0.9, 0.9), trunkH * 0.5, vrng.range(-0.9, 0.9)),
+        new THREE.Vector3(vrng.range(-1.8, 1.8), trunkH, vrng.range(-1.8, 1.8)),
+      ]);
+      parts.push({ geo: taperTube(trunk, vrng.range(1.9, 2.5), 0.9, 7, 7, P.bark), cls: CLS.wood });
+      // 支干从主干中上段长出去：起点必须在**主干曲线上取点**，
+      // 否则枝干根部会悬在树干旁边，近看就是一根断枝。
+      const nBr = vrng.int(3, 4);
+      for (let b = 0; b < nBr; b++) {
+        const p0 = trunk.getPointAt(vrng.range(0.40, 0.66));
+        const a = (b / nBr) * TAU + vrng.range(-0.5, 0.5);
+        const out = vrng.range(3.2, 5.6);
+        const up = vrng.range(3.0, 5.0);
+        const c = new THREE.CatmullRomCurve3([
+          p0.clone(),
+          new THREE.Vector3(p0.x + Math.cos(a) * out * 0.5, p0.y + up * 0.55, p0.z + Math.sin(a) * out * 0.5),
+          new THREE.Vector3(p0.x + Math.cos(a) * out, p0.y + up, p0.z + Math.sin(a) * out),
+        ]);
+        parts.push({ geo: taperTube(c, vrng.range(0.80, 1.15), 0.24, 5, 5, P.bark), cls: CLS.wood });
+      }
+      const crownY = trunkH * 0.90;
+      const leaf = [P.leafA, P.leafB, P.leafC, P.leafD, P.leafE];
+      const crownParts = [];
+      const TIERS = [
+        [[8.6, 0, 4, 0.68], [5.4, 7.2, 3, 0.84], [2.8, 13.0, 1, 0.94]],
+        [[10.2, 0, 4, 0.74], [6.0, 6.0, 2, 0.86]],
+        [[7.4, 0, 3, 0.66], [5.6, 6.4, 3, 0.82], [3.4, 12.2, 1, 0.92]],
+      ][v];
+      for (const [rad, dy, n, flat] of TIERS) {
+        const a0 = vrng.range(0, TAU);
+        for (let b = 0; b < n; b++) {
+          const a = a0 + (b / n) * TAU + vrng.range(-0.4, 0.4);
+          const rr = b === 0 ? rad * vrng.range(0, 0.3) : rad * vrng.range(0.6, 1.12);
+          const s = rad * vrng.range(0.64, 0.88);
+          crownParts.push({
+            geo: crownGeo(s, leaf[Math.floor(vrng.range(0, 5))], vrng, 2),
+            cls: CLS.foliage,
+            m: xf(
+              Math.cos(a) * rr,
+              crownY + dy + vrng.range(-1.0, 1.0) - rr * 0.10,
+              Math.sin(a) * rr,
+              vrng.range(0, TAU), vrng.range(0, TAU), vrng.range(0, TAU),
+              1, flat, 1,
+            ),
+          });
+        }
+      }
+      parts.push({ geo: shadeCrown(template(crownParts)), cls: CLS.foliage });
+      treeGeosNear.push(template(parts));
+    }
+
+    const B = newBatch();
+    // 树冠单独一批（描边粗一点，剪影更清楚）
+    const L = newBatch();
+    // 逐棵的色相偏移：林子要从黄绿摆到深蓝绿，一片全是同一个绿也假
+    const treeTint = new THREE.Color();
+    const TINT_WARM = new THREE.Color(0.86, 0.99, 0.90);
+    const TINT_COOL = new THREE.Color(0.78, 0.96, 1.04);
+    let count = 0;
+    const putTree = (x, z, sMul = 1) => {
+      const y = heightAt(x, z);
+      if (y < 10) return;
+      // 近处的树换用带枝干的近景模板；远处的仍用便宜的那一档
+      const near = x * x + z * z < 340 * 340;
+      const pool = near ? treeGeosNear : treeGeos;
+      const g = pool[vrng.int(0, pool.length - 1)];
+      const s = vrng.range(0.8, 1.5) * sMul * (near ? 1.05 : 1);
+      const m = xf(x, y - 0.8, z, 0, vrng.range(0, TAU), 0, s, s * vrng.range(0.86, 1.16), s);
+      treeTint.copy(TINT_COOL).lerp(TINT_WARM, vrng.range(0, 1));
+      addGeoVC(B, g, m, vrng.range(0.84, 1.12), treeTint);
+      count++;
+    };
+    // 簇：往地形色里那片「林地深绿」上聚。随便撒的话，树会散在田中央，
+    // 读起来像草地上摆了盆栽——树得连成片，才叫森林。
+    const woodMask = (x, z) => fbm(x * 0.0013 + 9.4, z * 0.0013 - 3.1, 3) - 0.55;
+    for (let ci = 0; ci < 110; ci++) {
+      let cx = 0, cz = 0, best = -1;
+      for (let k = 0; k < 4; k++) {
+        const a = vrng.range(0, TAU);
+        const rad = 240 + Math.pow(vrng.range(0, 1), 0.8) * 1550;
+        const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+        const m = woodMask(x, z) + vrng.range(-0.05, 0.05);
+        if (m > best) { best = m; cx = x; cz = z; }
+      }
+      if (heightAt(cx, cz) < 14) continue;
+      const nTrees = vrng.int(10, 34);
+      const spread = vrng.range(50, 130);
+      for (let t = 0; t < nTrees; t++) {
+        const ta = vrng.range(0, TAU);
+        const tr = Math.pow(vrng.range(0, 1), 0.6) * spread;
+        putTree(cx + Math.cos(ta) * tr, cz + Math.sin(ta) * tr);
+      }
+    }
+    // 田边的树篱行：一排树沿地界站着，乡野的纵深全靠它们
+    {
+      const N = Math.ceil(1500 / FCELL);
+      const tmp = {};
+      for (let gx = -N; gx <= N; gx++) {
+        for (let gz = -N; gz <= N; gz++) {
+          if (hash2(gx * 19 + 3, gz * 23 + 11) > 0.34) continue;
+          const c = fieldCell(gx, gz, tmp);
+          if (Math.hypot(c.cx, c.cz) > 1500) continue;
+          if (woodMask(c.cx, c.cz) > 0.06) continue;
+          const cos = Math.cos(c.ang), sin = Math.sin(c.ang);
+          const seg = Math.max(2, Math.round(c.w / 34));
+          for (const side of [-0.5, 0.5]) {
+            for (let k = 0; k < seg; k++) {
+              const lx = ((k + 0.5) / seg - 0.5) * c.w;
+              const lz = side * c.d;
+              putTree(c.cx + cos * lx + sin * lz, c.cz - sin * lx + cos * lz, 0.9);
+            }
+          }
+        }
+      }
+    }
+    // 零星孤树
+    for (let i = 0; i < 260; i++) {
+      const a = vrng.range(0, TAU);
+      const rad = 230 + Math.pow(vrng.range(0, 1), 0.75) * 1750;
+      const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+      putTree(x, z, vrng.range(0.7, 1.15));
+    }
+    // 树同理：批次横跨 4km，描边壳会整体偏离，交给雾与色块分层
+    group.add(finish(B, MAT.v, 0, null));
+    // 注：树冠已在同一批次里（顶点色区分），L 留作扩展位
+
+    // 城堡里那棵大树：拉普达式的城市之树
+    const treeB = newBatch();
+    const bx = -78, bz = 44;
+    const by = KEEP_Y + 5;
+    const trunk = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(bx, by - 4, bz),
+      new THREE.Vector3(bx + 4, by + 30, bz + 3),
+      new THREE.Vector3(bx + 9, by + 62, bz + 6),
+    ]);
+    setClass(CLS.wood);
+    addGeo(treeB, taperTube(trunk, 13, 5, 14, 14, P.bark), xf(0, 0, 0), null);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * TAU + 0.4;
+      const c = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(bx + Math.cos(a) * 4, by + 10, bz + Math.sin(a) * 4),
+        new THREE.Vector3(bx + Math.cos(a) * 16, by + 2, bz + Math.sin(a) * 16),
+        new THREE.Vector3(bx + Math.cos(a) * 30, by - 4, bz + Math.sin(a) * 30),
+      ]);
+      addGeo(treeB, taperTube(c, 5, 1.8, 7, 7, P.barkDark), xf(0, 0, 0), null);
+    }
+    const crown = new THREE.Vector3(bx + 9, by + 66, bz + 6);
+    const bigCrown = [];
+    for (let i = 0; i < 34; i++) {
+      const a = vrng.range(0, TAU);
+      const rr = Math.pow(vrng.range(0, 1), 0.6) * 40;
+      const s = vrng.range(8, 15) * (1 - rr / 90);
+      bigCrown.push({
+        geo: crownGeo(s, [P.leafA, P.leafB, P.leafC, P.leafD][Math.floor(vrng.range(0, 4))], vrng),
+        m: xf(crown.x + Math.cos(a) * rr, crown.y + vrng.range(-8, 14) - rr * 0.24, crown.z + Math.sin(a) * rr,
+          vrng.range(0, 3), vrng.range(0, 3), 0, 1, 0.78, 1),
+      });
+    }
+    // 这棵是能贴脸看的特写件，明暗更得是整冠一条线
+    setClass(CLS.foliage);
+    addGeo(treeB, shadeCrown(template(bigCrown)), xf(0, 0, 0), null);
+    setClass(CLS.ground);
+    group.add(finish(treeB, MAT.v, 1.006, outlineMat));
+  }
+
+  // ══ 12. 风车 ══════════════════════════════════════════════════
+  {
+    setClass(CLS.stone);
+    const B = newBatch();
+    const spots = [[0.9, 720], [2.7, 1060], [4.4, 880], [5.6, 1420], [1.9, 1640]];
+    for (const [a, rad] of spots) {
+      const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+      const y = heightAt(x, z);
+      if (y < 20) continue;
+      const s = vrng.range(0.85, 1.15);
+      const h = 30 * s;
+      cyl(B, 4 * s, 6 * s, h, 12, x, y + h / 2 - 2, z, P.stone);
+      cyl(B, 6.4 * s, 6.4 * s, 1.4, 12, x, y + h - 2.6, z, P.trim);
+      addTiledRoof(B, x, z, y + h - 2, 6.4 * s, 8 * s, P.roofBlue, 5, 18);
+      const rotor = new THREE.Group();
+      rotor.position.set(x, y + h + 1.4 * s, z);
+      rotor.rotation.y = -a;
+      const hub = new THREE.Group();
+      hub.position.set(0, 0, 5.6 * s);
+      for (let i = 0; i < 4; i++) {
+        const arm = new THREE.Group();
+        arm.rotation.z = (i / 4) * TAU;
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(1.9 * s, 13 * s, 0.55 * s), toon(P.trim));
+        blade.position.y = 6.6 * s;
+        blade.castShadow = true;
+        arm.add(blade);
+        hub.add(arm);
+      }
+      rotor.add(hub);
+      group.add(rotor);
+      windmills.push(hub);
+    }
+    // 风车撒到 r=1.6km，描边壳绕世界原点放大 1.005 在这里就是 8m 错位，
+    // 会在地面上留下一片深蓝色薄板。这一批不描边。
+    group.add(finish(B, MAT.v, 0, null));
+    setClass(CLS.ground);
+  }
+
+  // ══ 13. 旗 ════════════════════════════════════════════════════
+  {
+    const spots = [[0, keepTop + 2, 0, 1.25], [-150, KEEP_Y + 62, 0, 0.7], [150, KEEP_Y + 58, 0, 0.7]];
+    for (const [x, y, z, s] of spots) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.42 * s, 0.42 * s, 26 * s, 8), toon(P.trim));
+      pole.position.set(x, y + 13 * s, z);
+      pole.castShadow = true;
+      group.add(pole);
+      const cloth = new THREE.Mesh(new THREE.PlaneGeometry(11 * s, 7 * s, 10, 4), MAT.flag);
+      cloth.position.set(x + 5.6 * s, y + 20 * s, z);
+      cloth.castShadow = false;
+      group.add(cloth);
+      flags.push({ mesh: cloth, base: cloth.position.clone(), phase: vrng.range(0, 6.28), s });
+    }
+  }
+
+  // ══ 14. 湖边小屋与小码头 ══════════════════════════════════════
+  {
+    const B = newBatch();
+    // 沿湖岸找一块够平的地方
+    for (let i = 0; i < 16; i++) {
+      const a = vrng.range(0, TAU);
+      const rad = vrng.range(680, 960);
+      const x = LAKE.x + Math.cos(a) * rad, z = LAKE.z + Math.sin(a) * rad;
+      const y = heightAt(x, z);
+      if (y < 12 || y > 60) continue;
+      addHouse(B, x, z, y - 0.6, a + vrng.range(-0.4, 0.4),
+        vrng.range(9, 13), vrng.range(8, 11), vrng.range(8, 12), P.trim,
+        vrng.chance(0.5) ? P.roof : P.roofBlue);
+    }
+    // 湖边的农舍离原点 2.5km，同样不能描边（见风车那条）
+    group.add(finish(B, MAT.v, 0, null));
+  }
+
+  return {
+    group,
+    windmills,
+    flags,
+    uniforms: WU,       // main.js 每帧推进 uTime：云影与涟漪都靠它
+    waterY: WATER_Y,
+    heightAt,
+    // 近山的解析剖面（圆锥近似，偏保守）：main.js 用它算「山体净空」，
+    // heightAt 只管地形，这两层山是独立的网格，地形函数里查不到。
+    ridgePeaks: nearPeaks,
+    // 城堡占位：脚下一带最高的建筑上表面（m）。main.js 拿它做两件事——
+    // 飞行时把鸟抬到「建筑顶 + 净空」之上，俯冲时把下探深度收在屋顶之上。
+    castleTopAt: (x, z) => {
+      let top = -1e9;
+      for (const v of castleVolumes) {
+        if (v.ring) {
+          const d = Math.hypot(x, z);
+          if (d >= v.ring[0] && d <= v.ring[1] && v.top > top) top = v.top;
+        } else {
+          const dx = x - v.x, dz = z - v.z;
+          if (dx * dx + dz * dz <= v.r * v.r && v.top > top) top = v.top;
+        }
+      }
+      return top;
+    },
+    // 看点：既要在城堡塔尖，也要把山脚的镇子带进画面
+    focus: new THREE.Vector3(0, KEEP_Y + 62, 0),
+    peak: keepTop,
+  };
+}

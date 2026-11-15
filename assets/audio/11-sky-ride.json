@@ -1,0 +1,8 @@
+{
+  "prompt": "Japanese animated-film orchestral score: solo piano over warm sweeping strings, oboe and flute carrying a soaring melody, harp and celesta sparkle, gentle timpani, soft 3/4 waltz lilt, nostalgic and adventurous flight theme, acoustic, airy, wide reverb.",
+  "seed": 139247522,
+  "model": "medium + same-l",
+  "bpm": 104,
+  "duration_s": 95.1,
+  "post": "loudnorm -16 LUFS, loop xfade 900ms, peak -1 dBFS"
+}

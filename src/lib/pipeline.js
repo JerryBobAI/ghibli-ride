@@ -1,0 +1,217 @@
+// 统一渲染管线 —— 技能「照片感五件套」的 4/5 件在这里：
+// HDR(half-float) → 物理光照 → HDR bloom → Uchimura filmic → 镜头缺陷 → sRGB
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
+
+// Uchimura (Gran Turismo) filmic 曲线：高光滚降比 ACES 更「胶片」，
+// toe 段保留暗部层次，是这批项目共同的观感来源。
+const FILM_SHADER = {
+  name: 'PhotoFilmShader',
+  uniforms: {
+    tDiffuse: { value: null },
+    uResolution: { value: new THREE.Vector2(1, 1) },
+    uTime: { value: 0 },
+    uExposure: { value: 1.0 },
+    uContrast: { value: 1.0 },
+    uSaturation: { value: 1.0 },
+    uTemperature: { value: 0.0 },
+    uVignette: { value: 0.32 },
+    uGrain: { value: 0.028 },
+    uChroma: { value: 0.0016 },
+    uFade: { value: 0.0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    precision highp float;
+    uniform sampler2D tDiffuse;
+    uniform vec2 uResolution;
+    uniform float uTime;
+    uniform float uExposure;
+    uniform float uContrast;
+    uniform float uSaturation;
+    uniform float uTemperature;
+    uniform float uVignette;
+    uniform float uGrain;
+    uniform float uChroma;
+    uniform float uFade;
+    varying vec2 vUv;
+
+    // Uchimura 2017 曲线，P=1, a=1, m=0.22, l=0.4, c=1.33, b=0
+    vec3 uchimura(vec3 x) {
+      const float P = 1.0, a = 1.0, m = 0.22, l = 0.4, c = 1.33, b = 0.0;
+      float l0 = ((P - m) * l) / a;
+      float S0 = m + l0;
+      float S1 = m + a * l0;
+      float C2 = (a * P) / (P - S1);
+      float CP = -C2 / P;
+      vec3 w0 = vec3(1.0 - smoothstep(0.0, m, x.r), 1.0 - smoothstep(0.0, m, x.g), 1.0 - smoothstep(0.0, m, x.b));
+      vec3 w2 = vec3(step(m + l0, x.r), step(m + l0, x.g), step(m + l0, x.b));
+      vec3 w1 = vec3(1.0) - w0 - w2;
+      vec3 T = m * pow(max(x, vec3(0.0)) / m, vec3(c)) + b;
+      vec3 L = m + a * (x - m);
+      // CP 本身为负（= -C2/P）；S 段必须 exp(CP * ...) 才会收敛到 P。
+      // 写成 exp(-CP * ...) 会让高光段发散成负值，clamp 后整片死黑。
+      vec3 S = P - (P - S1) * exp(CP * (x - S0));
+      return T * w0 + L * w1 + S * w2;
+    }
+
+    float hash21(vec2 p) {
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
+
+    vec3 linearToSRGB(vec3 c) {
+      c = max(c, vec3(0.0));
+      return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+    }
+
+    void main() {
+      vec2 uv = vUv;
+      vec2 d = uv - 0.5;
+      float r2 = dot(d, d);
+
+      // 横向色散：边缘处 R/B 分离，模拟低价镜头
+      vec2 ca = d * uChroma * (0.35 + r2 * 2.0);
+      vec3 color;
+      color.r = texture2D(tDiffuse, uv - ca).r;
+      color.g = texture2D(tDiffuse, uv).g;
+      color.b = texture2D(tDiffuse, uv + ca).b;
+
+      color *= uExposure;
+      color = uchimura(color);
+
+      // 白平衡：正=偏暖，负=偏冷
+      color.r *= 1.0 + uTemperature * 0.10;
+      color.b *= 1.0 - uTemperature * 0.10;
+
+      // 对比 & 饱和（围绕 0.5 中灰）
+      color = (color - 0.5) * uContrast + 0.5;
+      float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
+      color = mix(vec3(lum), color, uSaturation);
+
+      // 提亮暗部（胶片 fade / lifted black）
+      color = mix(color, color * 0.82 + 0.045, uFade * 0.35);
+
+      // 暗角（edge0 < edge1，边缘越远越暗）
+      float vig = 1.0 - smoothstep(0.18, 0.95, r2 * 1.9);
+      color *= mix(1.0, vig, uVignette);
+
+      // 胶片颗粒：按亮度加权，暗部更明显
+      float grain = hash21(uv * uResolution + fract(uTime) * 731.7) - 0.5;
+      color += grain * uGrain * (1.25 - lum * 0.85);
+
+      gl_FragColor = vec4(linearToSRGB(clamp(color, 0.0, 1.0)), 1.0);
+    }
+  `,
+};
+
+export function createPipeline(renderer, scene, camera, opts = {}) {
+  const {
+    bloom = { strength: 0.32, radius: 0.62, threshold: 0.92 },
+    film = {},
+    dof = null, // { focus, aperture, maxblur }
+    fxaa = true,
+    msaa = 0,
+  } = opts;
+
+  renderer.toneMapping = THREE.NoToneMapping;
+  // 全部色彩管理收在本管线内：场景在 linear HDR 工作，最后一段手动 sRGB encode
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+
+  const size = renderer.getSize(new THREE.Vector2());
+  const dpr = renderer.getPixelRatio();
+  const composer = new EffectComposer(renderer);
+  composer.setPixelRatio(dpr);
+  composer.setSize(size.x, size.y);
+
+  // MSAA：WebGL2 下对 composer 的 HDR 缓冲开多重采样，缓解细草/建筑边缘
+  if (msaa > 0 && composer.renderTarget1) {
+    composer.renderTarget1.samples = msaa;
+    composer.renderTarget2.samples = msaa;
+  }
+
+  const renderPass = new RenderPass(scene, camera);
+  composer.addPass(renderPass);
+
+  let bokehPass = null;
+  if (dof) {
+    bokehPass = new BokehPass(scene, camera, {
+      focus: dof.focus ?? 8,
+      aperture: dof.aperture ?? 0.00018,
+      maxblur: dof.maxblur ?? 0.012,
+    });
+    composer.addPass(bokehPass);
+  }
+
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(size.x, size.y),
+    bloom.strength,
+    bloom.radius,
+    bloom.threshold,
+  );
+  if (bloom.enabled !== false) composer.addPass(bloomPass);
+
+  if (fxaa) {
+    const fxaaPass = new FXAAPass();
+    fxaaPass.enabled = true;
+    composer.addPass(fxaaPass);
+  }
+
+  const filmPass = new ShaderPass(FILM_SHADER);
+  Object.assign(filmPass.uniforms, {});
+  for (const [k, v] of Object.entries(film)) {
+    if (filmPass.uniforms[k] !== undefined) filmPass.uniforms[k].value = v;
+  }
+  filmPass.renderToScreen = true;
+  composer.addPass(filmPass);
+
+  // EffectComposer 的 colorspace 处理：我们在 shader 里手动 sRGB encode，
+  // 因此把最后一段的 output colorSpace 交给 three 的 colorspace_fragment（已 include）。
+  function setSize(w, h) {
+    composer.setSize(w, h);
+    filmPass.uniforms.uResolution.value.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
+    bloomPass.setSize(w, h);
+  }
+  setSize(size.x, size.y);
+
+  let elapsed = 0;
+  return {
+    composer,
+    bloomPass,
+    bokehPass,
+    filmPass,
+    uniforms: filmPass.uniforms,
+    // 运行时改焦：焦平面距离写在相机空间，单位是世界距离
+    setFocus(dist) {
+      if (bokehPass) bokehPass.uniforms.focus.value = dist;
+    },
+    render(dt) {
+      elapsed += dt;
+      filmPass.uniforms.uTime.value = elapsed;
+      composer.render(dt);
+    },
+    setSize,
+    setBloom(strength, radius, threshold) {
+      if (strength !== undefined) bloomPass.strength = strength;
+      if (radius !== undefined) bloomPass.radius = radius;
+      if (threshold !== undefined) bloomPass.threshold = threshold;
+    },
+    dispose() {
+      composer.dispose();
+    },
+  };
+}
+
+export { FILM_SHADER };
