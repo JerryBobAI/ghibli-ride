@@ -596,23 +596,29 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
       } else if (mode === 'water') {
         body = `diffuseColor.rgb *= mix(1.0, uCloud, cloudShadow(vWPos.xz, vWDist));
         {
-          // 岸线泡沫：学 03-ocean 浪花的思路，但缺的不是浪尖泡沫，是**岸线**——
-          // 吉卜力的水边几乎都有一条白沫线，没有它湖就是一块蓝色玻璃。
-          // 带宽按水深给（缓坡处宽、陡岸处窄），不是按屏幕宽度给：
-          // 岸边坡度约 0.2，十几米深折算几十米宽，刚好盖住水面网格的插值台阶
-          // （岸边一格 60~130m），读作「浪」而不是「描边」。
-          // vLakeDepth 在岸上为负（水面平面被地形盖住），这里顺带把它挡掉。
-          float shore = smoothstep(0.0, 1.5, vLakeDepth) * (1.0 - smoothstep(1.5, 12.0, vLakeDepth));
-          float nfz = 1.0 - smoothstep(900.0, 2600.0, vWDist);
-          float fa = vn2(vWPos.xz * 0.055 + vec2(uTime * 0.14, uTime * 0.09));
-          float fb = vn2(vWPos.xz * 0.19 + vec2(-uTime * 0.22, uTime * 0.17));
-          // 远处高频噪声会闪：打断换成一条 160m 波长的慢噪声——
-          // 白线还在，但绕湖一圈会断成几段，不像刷上去的一道白漆。
+          // 岸线泡沫：贴水线的一条细白边，加上向湖心铺开的一层碎薄沫。
+          // 之前是「1.5~12m 深才白」，白带整个缩进湖里，和岸之间隔着一条蓝缝，
+          // 又宽又亮——读起来像一团团肥皂泡，而且跟岸边没关系。
+          // 现在分成两层：
+          //   ① edge：深度 0（真正的水线）处最强，1.5m 深就收干净，负责「贴岸」；
+          //   ② wash：5m 内的一层薄沫，被 2~8m 的碎噪声打散，负责「浪花感」。
+          // vLakeDepth 在岸上为负（水面平面被地形盖住），land 把岸那侧掐掉。
+          float d = max(vLakeDepth, 0.0);
+          float land = smoothstep(-0.35, 0.2, vLakeDepth);
+          float edge = (1.0 - smoothstep(0.30, 1.5, d)) * land;
+          float wash = (1.0 - smoothstep(0.8, 5.0, d)) * land * 0.45;
+          float nfz = 1.0 - smoothstep(700.0, 2400.0, vWDist);
+          // 碎斑尺度 2~8m：再大就是泡泡，再密就回到「刷白漆」
+          float fa = vn2(vWPos.xz * 0.13 + vec2(uTime * 0.16, uTime * 0.11));
+          float fb = vn2(vWPos.xz * 0.46 + vec2(-uTime * 0.26, uTime * 0.20));
+          float lace = smoothstep(0.34, 0.74, fa * 0.55 + fb * 0.45);
+          // 远处高频噪声会闪：换成一条 160m 波长的慢噪声，白线断成几段
           float farN = vn2(vWPos.xz * 0.006 + vec2(uTime * 0.02, uTime * 0.013));
-          float farB = 0.55 + 0.45 * smoothstep(0.30, 0.80, farN);
-          float breakup = mix(farB, smoothstep(0.30, 0.78, fa * 0.72 + fb * 0.28), nfz);
-          float foam = shore * breakup * (1.0 - 0.85 * uIce) * uFoam;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.97, 0.99), clamp(foam * 0.95, 0.0, 0.68));
+          float farB = 0.62 + 0.38 * smoothstep(0.30, 0.80, farN);
+          float breakup = mix(farB, lace, nfz);
+          float foam = (edge * 0.8 + wash * breakup) * (1.0 - 0.85 * uIce) * uFoam;
+          // 上限 0.42、色偏蓝：纯白 + 0.68 的混合在近景就是一团亮白块
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.95, 0.98), clamp(foam, 0.0, 0.42));
         }`;
       } else {
         // 远景（山、林、镇）补一层三平面噪声。山体只有 14~20 个径向分段，
