@@ -3,24 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>骑着大鸟飞过城堡 · three.js</title>
+<title>飞越吉卜力城堡 · three.js</title>
 <link rel="stylesheet" href="./src/site.css">
 </head>
 <body>
 <div class="loader"><div class="loader-ring"></div></div>
 
-<!-- 右上角一行：跟回（只在脱离跟随时出现）→ 配乐 → 设置。
-     跟回只在脱离跟随时出现，排在同一行最左边——它和配乐/设置是一类「动作」，
-     没有理由单独占一行。手感参数已经并进设置的第二页，不再单独占一颗按钮。
+<!-- 右上角一行：跟回（只在脱离跟随时出现）→ 气候 → 设置。
+     跟回只在脱离跟随时出现，排在同一行最左边——它和气候/设置是一类「动作」。
+     手感参数已经并进设置的第二页，配乐开关也只在设置里，都不再单独占按钮。
+     气候胶囊原来挂在动作行下面一层，现在并进这一行，让右上角只有一条线。
      起降挪到了右下角，和操作说明同一行（见 .hud-helpbar）。 -->
 <div class="hud hud-actions">
   <button class="hud-btn hud-follow" id="follow-btn" type="button" hidden>
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 11.5a8 8 0 1 1 3 6.1"/><path d="M4 4.6v6.9h6.9"/></svg></span><span class="lbl">跟回大鸟</span>
   </button>
-  <button class="hud-btn hud-audio" id="bgm-btn" type="button" aria-pressed="false" aria-label="配乐：关">
-    <span class="ico ico-on" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L13 5.5v13L7.5 14.5H4z"/><path d="M16.6 9.4a3.7 3.7 0 0 1 0 5.2"/><path d="M19.4 6.8a7.4 7.4 0 0 1 0 10.4"/></svg></span>
-    <span class="ico ico-off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L13 5.5v13L7.5 14.5H4z"/><path d="M17 9.5l5 5"/><path d="M22 9.5l-5 5"/></svg></span>
-    <span class="lbl">配乐</span>
+  <button class="hud-climate" id="climate-btn" type="button" aria-expanded="false">
+    <span id="climate-label">☀ 夏 · 晴 · 午后</span>
   </button>
   <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音 · 手感 · 视角">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.41 3.45L13.59 3.45L13.55 6.2L15 6.8L16.93 4.83L19.17 7.07L17.2 9L17.8 10.45L20.55 10.41L20.55 13.59L17.8 13.55L17.2 15L19.17 16.93L16.93 19.17L15 17.2L13.55 17.8L13.59 20.55L10.41 20.55L10.45 17.8L9 17.2L7.07 19.17L4.83 16.93L6.8 15L6.2 13.55L3.45 13.59L3.45 10.41L6.2 10.45L6.8 9L4.83 7.07L7.07 4.83L9 6.8L10.45 6.2Z"/><circle cx="12" cy="12" r="3.05"/></svg></span><span class="lbl">设置</span>
@@ -40,9 +39,8 @@
   <source src="./assets/audio/11-takeoff-cue.ogg" type="audio/ogg">
 </audio>
 <div class="hud hud-title">
-  <div class="idx">EXTRA — SKY RIDE<span class="build">build 20261120i</span></div>
-  <h1>骑着大鸟飞过城堡</h1>
-  <p>平涂色块、体积积云与逆光轮廓。看点：卡通渲染的形，而不是写实的光。</p>
+  <div class="idx">GHIBLI RIDE OVER THE CASTLE<span class="build">build 20261120k</span></div>
+  <h1>飞越吉卜力城堡</h1>
 </div>
 <!-- 右下角常驻只有两颗：起降 + 说明。说明不再把 20 条键位摊成两行文字——
      那行常驻在画面上像页脚，反而没人读。收成 i 图标，点开/悬停是一张
@@ -75,8 +73,8 @@
       <div class="help-grp-k">视角</div>
       <div class="help-row"><span class="help-key">拖动</span><span class="help-dsc">转视野</span></div>
       <div class="help-row"><span class="help-key">捏合 / 滚轮</span><span class="help-dsc">变焦</span></div>
-      <div class="help-row"><span class="help-key">点空白</span><span class="help-dsc">自由视野 · 仍可驾驶</span></div>
-      <div class="help-row help-kb"><span class="help-key">⌥ + 拖拽 / 双指</span><span class="help-dsc">自由视野：前后 · 横移</span></div>
+      <div class="help-row"><span class="help-key">点空白</span><span class="help-dsc">自由视野 · 鸟继续自动飞</span></div>
+      <div class="help-row help-kb"><span class="help-key">WASD / QE</span><span class="help-dsc">自由视野：镜头前后左右 · 升降</span></div>
       <div class="help-row help-kb"><span class="help-key">I / O</span><span class="help-dsc">跟随 / 自由视野</span></div>
       <div class="help-row help-kb"><span class="help-key">R</span><span class="help-dsc">视角复位</span></div>
     </div>
@@ -84,6 +82,7 @@
       <div class="help-grp-k">起降</div>
       <div class="help-row"><span class="help-key">L / T</span><span class="help-dsc">降落 / 起飞</span></div>
       <div class="help-row"><span class="help-key">最低净空 + L</span><span class="help-dsc">就地落脚（水面/屋顶除外）</span></div>
+      <div class="help-row"><span class="help-key">落地后 W A S D</span><span class="help-dsc">走路（⇧ 快走）</span></div>
       <div class="help-row"><span class="help-key">右下角按钮</span><span class="help-dsc">降落 / 起飞</span></div>
     </div>
     <div class="help-grp">
@@ -105,12 +104,7 @@
   </div>
 </div>
 <div class="hud hud-mode" role="status" aria-live="polite"></div>
-<!-- 气候胶囊单独一颗，挂在动作行下面：它是一直显示的「当前预设」，
-     不是一次动作——混进动作行会把降落/配乐/手感的节奏打散，
-     而且「☀ 夏 · 晴 · 午后」比那几个两字标签长一截，窄屏会把整行挤折。 -->
-<button class="hud hud-climate" id="climate-btn" type="button" aria-expanded="false">
-  <span id="climate-label">☀ 夏 · 晴 · 午后</span>
-</button>
+<!-- 气候胶囊已经并进右上动作行（见 .hud-actions），面板照旧从那一行下面展开。 -->
 <div class="hud climate-panel" id="climate-panel" hidden>
   <div class="cli-row"><span class="cli-k">季节</span>
     <button data-dim="season" data-value="spring">春</button>
@@ -180,13 +174,13 @@
     </div>
     <div class="view-k">跟随机位</div>
     <div class="view-opts view-grid" role="group" aria-label="跟随机位">
-      <button class="view-opt view-wide is-on" type="button" data-yaw="0" aria-pressed="true">默认 · 右后 45°</button>
-      <button class="view-opt" type="button" data-yaw="0.675" aria-pressed="false">正后方</button>
-      <button class="view-opt" type="button" data-yaw="-0.896" aria-pressed="false">右侧方</button>
-      <button class="view-opt" type="button" data-yaw="2.246" aria-pressed="false">左侧方</button>
-      <button class="view-opt" type="button" data-yaw="3.816" aria-pressed="false">正前方</button>
+      <button class="view-opt view-wide is-on" type="button" data-yaw="0" aria-pressed="true">默认 · 略偏右后</button>
+      <button class="view-opt" type="button" data-yaw="-0.197" aria-pressed="false">正后方</button>
+      <button class="view-opt" type="button" data-yaw="1.374" aria-pressed="false">右侧方</button>
+      <button class="view-opt" type="button" data-yaw="-1.768" aria-pressed="false">左侧方</button>
+      <button class="view-opt" type="button" data-yaw="2.944" aria-pressed="false">正前方</button>
     </div>
-    <div class="sound-note">机位是绕鸟转的：拖动 / 双指还能继续环顾，R 回默认。自由视野里 ⌥ + 拖拽（或 ⌥ + 双指）可以前后走、左右横移——驾驶键照常管鸟。</div>
+    <div class="sound-note">机位是绕鸟转的：拖动 / 双指还能继续环顾，R 回默认。自由视野里驾驶键改开镜头：WASD 前后左右、QE 升降、Shift 加速（⌥ + 拖拽同效）；鸟交给自动驾驶接着飞。</div>
   </div>
 </div>
 <style>
@@ -217,10 +211,6 @@
 .hud-title .build { text-shadow: 0 1px 2px rgba(14,16,22,0.55); }
 .hud-title h1 {
   text-shadow: 0 1px 2px rgba(14,16,22,0.55), 0 2px 20px rgba(14,16,22,0.38);
-}
-.hud-title p {
-  color: rgba(236,232,224,0.84);
-  text-shadow: 0 1px 2px rgba(14,16,22,0.6), 0 0 14px rgba(14,16,22,0.3);
 }
 .hud-actions {
   top: 22px;
@@ -280,7 +270,7 @@
 .tune-row input[type="range"]:focus {
   outline: none;
 }
-/* 起降与跟回是「动作」，给一点暖色的边，和配乐/手感区分开 */
+/* 起降与跟回是「动作」，给一点暖色的边，和气候/设置区分开 */
 .hud-follow,
 #land-btn { border-color: rgba(216,201,166,0.45); }
 .hud-follow[hidden] { display: none; }
@@ -301,29 +291,6 @@
 .hud-rest .ico-takeoff { display: none; }
 .hud-rest.is-takeoff .ico-land { display: none; }
 .hud-rest.is-takeoff .ico-takeoff { display: inline-flex; }
-/* 配乐开关：**开着是实心暖色、关着是暗描边 + 打叉的喇叭**。
-   之前只有一枚 ♪ 在呼吸，开没开全靠听——没声的机器上就是「点了没反应」。 */
-.hud-audio { color: rgba(233,230,223,0.66); }
-.hud-audio[aria-pressed="true"] {
-  background: rgba(226,207,166,0.96);
-  border-color: rgba(226,207,166,0.96);
-  color: #211b13;
-}
-.hud-audio[aria-pressed="true"]:hover {
-  background: rgba(241,226,193,1);
-  border-color: rgba(241,226,193,1);
-}
-.hud-audio[aria-pressed="true"] .ico-off { display: none; }
-.hud-audio[aria-pressed="false"] .ico-on { display: none; }
-/* 等手势开声：浏览器不允许无声起播，喇叭呼吸一下，等于「点一下就有声音」 */
-/* 还没出声（自动播放被拦）时，图标仍然是「开」的那颗，只做呼吸：
-   打叉只留给用户亲手关掉。否则进页第一眼读到的是「配乐默认关了」，
-   而实际意图是开——只是浏览器还没放行。 */
-.hud-audio.waiting { color: var(--text); border-color: rgba(226,207,166,0.5); }
-.hud-audio.waiting .ico-on { display: flex; }
-.hud-audio.waiting .ico-off { display: none; }
-.hud-audio.waiting .ico { animation: bgm-wait 1.8s ease-in-out infinite; }
-@keyframes bgm-wait { 0%, 100% { opacity: 1; } 50% { opacity: 0.26; } }
 /* 右下角常驻条：起降 + 说明，两颗一排。底部对齐，说明在右——手指/鼠标
    最后落的位置就是这两个高频道具。 */
 .hud-helpbar {
@@ -589,16 +556,19 @@
 }
 .sw[aria-checked="true"]::after { transform: translateX(14px); background: #211b13; }
 @media (max-width: 720px) {
-  /* 一行五颗在窄屏会顶到标题：标题下沉到动作行下面，仍然贴左 */
+  /* 动作行在窄屏会顶到标题：标题下沉到动作行下面，仍然贴左 */
   .hud-title { top: 70px; left: 16px; max-width: 62vw; }
   .hud-title h1 { font-size: 20px; }
+  /* 英文标题在 62vw 里会折成两行（宽度只够 20 来个字母）：窄屏收字距，
+     保证它仍是一行——折行后加上 build 就是「三行标题」，那是要避免的。 */
+  .hud-title .idx { font-size: 10px; letter-spacing: 0.14em; }
   .sound-panel { width: calc(100vw - 40px); right: 20px; top: 64px; max-height: calc(100vh - 88px); }
-  /* 窄屏一行四颗会挤：字号和横向内边距收一点，仍然保持「一行」 */
+  /* 窄屏一行三颗（跟回 / 气候 / 设置）会挤：字号和横向内边距收一点，仍然保持「一行」 */
   .hud-actions { gap: 5px; right: 16px; top: 18px; }
   .hud-btn { padding: 8px 9px; font-size: 11px; gap: 4px; }
-  /* 气候胶囊跟着动作行走（18 + 36 + 10 = 64），面板再往下 44 */
-  .hud-climate { top: 64px; right: 16px; }
-  .climate-panel { top: 108px; right: 16px; }
+  /* 气候胶囊也在这一行里，跟按钮同一档缩放；面板挂在行走完的位置下面 */
+  .hud-climate { padding: 8px 10px; font-size: 11px; letter-spacing: 0.02em; }
+  .climate-panel { top: 62px; right: 16px; }
 }
 /* 竖屏 / 触屏：说明卡片里键盘、触控板那几行没有意义（手机没有键盘），
    收起来；留在卡片里的都是手指真能做的动作。 */
@@ -619,12 +589,12 @@
   /* 构建号单独占一行：和 idx 挤在一行会折成「build」+ 一串数字两截 */
   .hud-title .build { display: block; margin: 3px 0 0; letter-spacing: 0.06em; }
 }
-/* 气候：胶囊挂在动作行下面（22 + 40 + 12 = 74），面板往下展开。
-   动作行是「一次动作」，这胶囊是「当前状态」，分两层排。
+/* 气候：胶囊是右上动作行里的一颗（跟回 / 气候 / 设置），不再自己定位；
+   面板从动作行下面（22 + 40 + 12 = 74）往下展开。
    不碰左上角标题，也不压右下角说明。 */
 .hud-climate {
-  top: 74px;
-  right: 24px;
+  display: inline-flex;
+  align-items: center;
   padding: 8px 14px;
   border: 1px solid rgba(216,201,166,0.45);
   border-radius: 999px;
@@ -635,13 +605,14 @@
   font: inherit;
   font-size: 12px;
   letter-spacing: 0.04em;
+  white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
   transition: background 0.25s, border-color 0.25s;
 }
 .hud-climate:hover { background: rgba(24,26,32,0.7); border-color: rgba(255,255,255,0.4); }
 .climate-panel {
-  top: 118px;
+  top: 74px;
   right: 24px;
   display: flex;
   flex-direction: column;
@@ -678,6 +649,6 @@
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261120i"></script>
+<script type="module" src="./main.js?v=20261120k"></script>
 </body>
 </html>

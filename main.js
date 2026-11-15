@@ -42,7 +42,9 @@ function makeRamp(stops) {
 
 boot(
   {
-    seed: 1111,
+    // seed 决定云/山的排布，也决定外环换圈的节奏（见 stepRoute 的 routeRng）。
+    // URL 可以覆盖，QA 用两个 seed 对比「路线是不是真的不一样」。
+    seed: Number(new URLSearchParams(location.search).get('seed')) || 1111,
     fov: 50,
     near: 0.5,
     far: 4200,
@@ -824,6 +826,48 @@ boot(
         new THREE.Vector3(1260, 358, 120),
       ], true, 'catmullrom', 0.5,
     );
+
+    // 外圈（B 环）：和 A **同一组方位角、同一个点序**，只是更远更高。
+    // 自动巡航不该只有一条隐形轨道——内圈掠塔尖、贴湖面，外圈从山谷外侧
+    // 兜一大圈，同样的 13 个控制点一一对应，所以两条环之间可以「逐点插值」
+    // 出一条合法的中间环（见 routeCurveAt），而不是从一条轨道跳到另一条。
+    //
+    // 半径 ×1.2~1.35、高度 +60~70m 是有理由的：再大就贴着 r=2900 的飞行
+    // 边界和近山山脚，再高就脱离「贴着风景飞」的高度带（云顶 520）。
+    const routeB = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(1340, 430, -1172), // 内圈 1488 → 1780
+        new THREE.Vector3(942, 418, -744),   // 968 → 1200
+        new THREE.Vector3(655, 408, -459),   // 488 → 800
+        new THREE.Vector3(395, 402, -169),   // 掠过城堡外侧 430m
+        new THREE.Vector3(-464, 404, 380),
+        new THREE.Vector3(-956, 420, 805),
+        new THREE.Vector3(-1472, 438, 1036), // 湖面外沿
+        new THREE.Vector3(-1983, 452, 1522), // 远岸 / 山脚外沿：留足净空
+        new THREE.Vector3(-1229, 445, 2003),
+        new THREE.Vector3(-291, 432, 2130),
+        new THREE.Vector3(572, 422, 1812),
+        new THREE.Vector3(1163, 412, 1039),
+        new THREE.Vector3(1553, 410, 148),
+      ], true, 'catmullrom', 0.5,
+    );
+
+    // 混合环：控制点原地插值 + 弧长表重算。两个端点是**同一批数字**，
+    // w=0/1 时直接返回 path / routeB —— 封面帧（w 恒为 0）因此逐像素不变。
+    const _ringPts = path.points.map((p) => p.clone());
+    const _ringMid = new THREE.CatmullRomCurve3(_ringPts, true, 'catmullrom', 0.5);
+    let _ringW = -1;
+    const routeCurveAt = (w) => {
+      if (w <= 1e-4) return path;
+      if (w >= 1 - 1e-4) return routeB;
+      if (w === _ringW) return _ringMid;
+      for (let i = 0; i < _ringPts.length; i++) {
+        _ringPts[i].copy(path.points[i]).lerp(routeB.points[i], w);
+      }
+      _ringMid.updateArcLengths();
+      _ringW = w;
+      return _ringMid;
+    };
 
 
     {
@@ -1719,6 +1763,31 @@ boot(
     // 0.1485（原先的值）现在会让鸟被主塔吃掉——塔加高之后这个数就失效了，
     // 封面帧必须每次改完几何都重新看一眼。
     const PHASE = 0.136;
+    // 航线相位（0~1）：所有采样都从这一个数取，避免几处各算一遍走偏。
+    const phaseU = () => ((flightT / LAP + PHASE) % 1 + 1) % 1;
+
+    // ── 内外双环巡航的状态 ──────────────────────────────────────
+    // routeW 是 A/B 两条环的混合权重：0 = 内圈（原来的航线），1 = 外圈。
+    // 目标 routeWT 只会是 0 或 1——鸟最终落在**某一条环**上，不会停在中间，
+    // 所以构图还是两套设计好的，而不是随机漂在半空。
+    let routeW = 0;
+    let routeWT = 0;
+    let routeFrom = 0;         // 这次过渡的起点（smoothstep 的 0 端）
+    let routeGoal = 0;         // 上次采纳的目标：目标**变了**才开始新一段过渡
+    let routeT = 1;            // 过渡进度 0~1，1 = 已在目标环上
+    let routeLegEnd = -1;      // 本段结束时的圈序号（flightT / LAP，可带小数）
+    let routePickArmed = false; // 握过舵、还没按位置选过圈
+    const ROUTE_MORPH_SEC = 18; // 换环的过渡时长
+    const routeRng = rng.fork(3301);
+    const nextRouteSpan = () => {
+      const r = routeRng.next();
+      return r < 0.5 ? 1 : r < 0.82 ? 2 : 3;   // 1~3 圈，长的那几圈让它「记住」一条环
+    };
+    // 当前环的地面速度：环越长，一圈还是 LAP 秒，所以外圈飞得快一点
+    // （倍率 ≈ 外圈/内圈周长）。驾驶位移、空速、风声都从这里取，三者不会各说各的。
+    const lapSpeed = () => routeCurveAt(routeW).getLength() / LAP;
+    const _gA = new THREE.Vector3();
+    const _gB = new THREE.Vector3();
 
     const _p = new THREE.Vector3();
     const _t0 = new THREE.Vector3();
@@ -2052,6 +2121,23 @@ boot(
     let groundYaw = 0;                         // 就地落地的站立朝向（本地 -Z = 机头）
     let groundBaseY = PAD_STAND;               // 脚底高度（机位高度闸的基准）
     const groundAnchor = new THREE.Vector3().copy(PAD_POS);
+    // ── 落地后走路 ──────────────────────────────────────────────
+    // 落地不是「停在原地摆姿势」：方向键接管鸟的移动，它自己走。没按键时仍走
+    // 原来那段自动小碎步（台面椭圆 / 草地原地呼吸），截图路径的确定性不变。
+    // 手动走路从第一次按键时的站位接住，之后按 dt 积分——不去追 t 的解析式，
+    // 否则一松手鸟就会跳回「按时间它本该在的地方」。
+    let groundManual = false;                  // 这一轮落地是否已经被方向键接管
+    let groundWalkInit = false;                // 手动走路的起点是否已经接住
+    let groundStride = 0;                      // 步态相位（只给腿摆动用）
+    let groundStrideW = 0;                     // 步幅权重 0~1
+    let groundWalkYaw = 0;                     // 走路时的机头朝向
+    const groundPos = new THREE.Vector3();     // 手动走路的脚底锚点
+    const GROUND_WALK_SPEED = 4.0;             // m/s；⇧ 加倍
+    const PAD_WALK_R = 7.4;                    // 台面半宽 10.4，留出鸟身余量
+    const GRASS_WALK_R = 26;                   // 就地落脚后能在草坡上走多远
+    const _walkF = new THREE.Vector3();
+    const _walkR = new THREE.Vector3();
+    const _walkDir = new THREE.Vector3();
     const _groundFwd = new THREE.Vector3().copy(PERCH.fwd);
     const _landQ = new THREE.Quaternion().copy(_padQ);
     // 地面高度取三层较高者：地形 / 山体 / 城堡顶。只查 heightAt 会落进山腰
@@ -2345,22 +2431,27 @@ boot(
       // 把航线时钟拨到「离落脚点最近」的那一段：起飞是往上飞回航线，
       // 不是倒着飞回几百米外它落地时的那一点。世界时钟不动，天不会跳。
       // 就地落地的落脚点在草地上，用 groundAnchor 才对得上。
+      // 搜的是**当前那条混合环**：在远郊落地时 routeW 可能已经在 1，
+      // 拿 A 环去搜会得到几百米外的汇入点，起飞第一帧就被拽走。
+      const rcT = routeCurveAt(routeW);
       let bestD = Infinity, bestU = 0;
       for (let i = 0; i < 240; i++) {
         _rp.set(0, 0, 0);
-        path.getPointAt(i / 240, _rp);
-        const d = Math.hypot(_rp.x - groundAnchor.x, _rp.z - groundAnchor.z);
+        rcT.getPointAt(i / 240, _rp);
+        // 用鸟**此刻**的位置而不是落脚锚点：落地后走过一段的话，
+        // 起飞该从站的地方蹿起来，不是先退回原来的落点。
+        const d = Math.hypot(_rp.x - bird.position.x, _rp.z - bird.position.z);
         if (d < bestD) { bestD = d; bestU = i / 240; }
       }
       // 汇入点 = 最近点再往前 160m（TAKEOFF_JOIN_M）。flightT 也跟着多走这
-      // 一小段（160 / LAP_SPEED ≈ 1.14s）：ascend 的终点和 air 相位第一帧必须
+      // 一小段（160 / 环周长 ≈ 1.14s）：ascend 的终点和 air 相位第一帧必须
       // 是同一点、同一朝向，否则交接那一下鸟会被拽回去 160m。
-      const adv = TAKEOFF_JOIN_M / (LAP_SPEED * LAP);
+      const adv = TAKEOFF_JOIN_M / rcT.getLength();
       const uJ = (((bestU + adv) % 1) + 1) % 1;
       flightT = (((uJ - PHASE) % 1) + 1) % 1 * LAP;
-      const u0 = ((flightT / LAP + PHASE) % 1 + 1) % 1;
-      path.getPointAt(u0, _airPos);
-      path.getTangentAt(u0, _airT);
+      const u0 = phaseU();
+      rcT.getPointAt(u0, _airPos);
+      rcT.getTangentAt(u0, _airT);
       restLen = buildTakeoffRoute();
       // 下限从 1.8 提到 3.4：哪怕把「起飞速度」拉满，也不该一帧从台面
       // 弹到航线高度——镜头要跟得上这一下。
@@ -2551,9 +2642,9 @@ boot(
       }
       const a = KEYMAP[e.code];
       if (!a) return;
-      // 驾驶键在自由视野里照样驾驶鸟：跟不跟随是**看**的选择，不是**开**的选择。
-      // 早先这里会先 setFollow(true)，用户读作「我按一下就把镜头弄丢了」——
-      // 想留着观察位一边飞一边看的人根本没法用。
+      // 驾驶键在自由视野里开的是**镜头**（见 update 的自由机位那一支）：
+      // 跟不跟随是**看**的选择，按驾驶键不该把镜头拽回鸟身上——早先这里会先
+      // setFollow(true)，用户读作「我按一下就把镜头弄丢了」。
       // 方向键默认会滚页面，本页只要这几下
       if (e.code.startsWith('Arrow')) e.preventDefault();
       keys.add(a);
@@ -2844,7 +2935,7 @@ boot(
       _euler.setFromQuaternion(camera.quaternion, 'YXZ');
       freeYaw = _euler.y;
       freePitch = _euler.x;
-      toast('自由视野 · 拖拽环顾 · ⌥ 拖拽前后走 · 右键平移 · 仍可驾驶 · I 回大鸟');
+      toast('自由视野 · 拖拽环顾 · WASD 前后左右 · QE 升降 · I 回大鸟');
     };
     followBtn?.addEventListener('click', () => {
       setFollow(true);
@@ -3061,6 +3152,49 @@ boot(
       dom.style.cursor = '';
     });
 
+    // 巡航选圈：三件事，顺序不能反——先按玩家松手的位置接环，再按圈数换环，
+    // 最后才让 routeW 朝目标平滑过去。
+    function stepRoute(u, dt, driving, kYaw) {
+      const lapPos = flightT / LAP;
+      // ① 松手接环：握过舵就重新武装。松手并稳定 hold 秒后，按**离城堡多远**
+      //    决定接下来绕哪一圈——鸟当前半径落在内圈和外圈之间什么位置，
+      //    就是接外圈的概率。在很远的地方松手，大概率接外圈，于是飞出去
+      //    多远直接变成「接下来绕哪一圈」的倾向，而不是飞出去再被拽回原来那条线。
+      //    用**半径**而不是「在 A→B 连线上投影」：两条环的弧长参数不同步
+      //    （同一 u 在两条环上不是同一个位置），连线方向是歪的；半径是几何量，
+      //    离城心多远就是多远。
+      if (kYaw) routePickArmed = true;
+      else if (driving && routePickArmed && turnIdle > TUNING.hold) {
+        routePickArmed = false;
+        path.getPointAt(u, _gA);
+        routeB.getPointAt(u, _gB);
+        const rNow = Math.hypot(bird.position.x, bird.position.z);
+        const rA = Math.hypot(_gA.x, _gA.z);
+        const rB = Math.hypot(_gB.x, _gB.z);
+        const wStar = THREE.MathUtils.clamp((rNow - rA) / Math.max(120, rB - rA), 0, 1);
+        routeWT = routeRng.next() < wStar ? 1 : 0;
+        routeLegEnd = lapPos + nextRouteSpan();
+      }
+      // ② 随机圈数：每 1~3 圈换到另一条环。
+      //    首段只有 0.10~0.35 圈（6~22 秒）：开场要是先绕满一整圈，
+      //    读起来仍然是一条固定航线——换环要早一点发生，人才看得见「它在挑路」。
+      if (routeLegEnd < 0) routeLegEnd = lapPos + routeRng.range(0.10, 0.35);
+      else if (!kYaw && turnIdle > TUNING.hold && lapPos >= routeLegEnd) {
+        routeWT = routeWT > 0.5 ? 0 : 1;
+        routeLegEnd = lapPos + nextRouteSpan();
+      }
+      // ③ 过渡：固定 18 秒、两端导数为零的 smoothstep。横向漂移的峰值
+      //    ≈ 1.5×环距/18s（环距 300m 时 ~25m/s，8° 偏流），加速度只有 0.05m/s²
+      //    量级——读起来是「压坡度改航向」，不是「被横着推过去」。
+      if (routeWT !== routeGoal) { routeGoal = routeWT; routeFrom = routeW; routeT = 0; }
+      if (routeT < 1) {
+        routeT = Math.min(1, routeT + dt / ROUTE_MORPH_SEC);
+        const e = routeT * routeT * (3 - 2 * routeT);
+        routeW = routeFrom + (routeWT - routeFrom) * e;
+        if (routeT >= 1) routeW = routeWT;
+      }
+    }
+
     function update(t, dt = 0) {
       // 起降/落地段的速度由航线独占，这里只给环境音一个「慢下来了」的近似值；
       // 空中每帧由下面的 vDrv 覆盖。
@@ -3072,10 +3206,11 @@ boot(
       if (dt > 0) {
         boost = boostHold ? 1 : Math.max(0, boost - dt * 0.45);
         // ── 手动驾驶 ─────────────────────────────────────────────
-        // 只在空中生效：起降过渡整段由航线独占。**不再要求跟随机位**——
-        // 自由视野里驾驶键照样转弯/升降/油门，镜头留在原地看着鸟飞。
+        // 只在空中、且**跟着鸟看**时生效：起降过渡整段由航线独占。
+        // 自由视野里同一套键改成开镜头（见下面机位那一支）——「自由视野」
+        // 本来就是「我下来自己看」，键该跟着镜头走；鸟交给自动驾驶接着飞。
         // 不满足条件时目标一律回 0（离开时有个 0.5s 斜坡，不是瞬移）。
-        const driving = restPhase === 'air';
+        const driving = restPhase === 'air' && followCam;
         // 上一帧的鸟位（这一帧的位置在下面才写）：决定下探能到多低
         {
           const rNow = Math.hypot(bird.position.x, bird.position.z);
@@ -3218,7 +3353,8 @@ boot(
         // 滑杆上的「秒」就不是墙上的秒。它仍然只吃时间、不攒别的状态。
         {
           diveAge += dt;
-          const dA = driving ? diveAge / TUNING.diveDur : 9;
+          // 俯冲不受「自由视野」限制：空格是给**鸟**的指令，镜头自己看不看是另一回事。
+          const dA = restPhase === 'air' ? diveAge / TUNING.diveDur : 9;
           diveK = dA > 0 && dA < 1
             ? (dA < DIVE_SPLIT
               ? _s01(dA / DIVE_SPLIT)
@@ -3231,14 +3367,18 @@ boot(
         // 航线时钟只在空中走：落地期间冻结，起飞时鸟回到的还是刚才那段航线。
         // 世界时钟（t）不停——云影和旗子跟着一起冻住的话，整片天像按了空格键。
         if (restPhase === 'air') flightT += dtw;
-        path.getTangentAt((((flightT / LAP + PHASE) % 1) + 1) % 1, _t0);
+        const uNow = phaseU();
+        // 先在 A/B 之间决定这一帧走哪条环，再取切线：位移积分、机头、姿态
+        // 必须用的是**同一帧、同一条混合环**的切线。
+        stepRoute(uNow, dt, driving, kYaw);
+        routeCurveAt(routeW).getTangentAt(uNow, _t0);
         // 位移由**世界航向**积分：总速度 = v·dir，dir = 航线切线绕 Y 转 θ。
         // 偏移量的变化率就是 v·(dir − 切线)——机头和实际速度方向严格一致，
         // 不再有「机头转了但身体横着走」的割裂。
         // θ=0 偏移不动（贴着航线飞）；θ=90° 整份速度横着走；θ=180° 真的掉头。
         // 速度用航线自己的地面速度（含 boost 与油门），不是常数 140：
         // 两路速度不一致时，合速度方向就不是 dir，机头又和航迹分家了。
-        const vDrv = LAP_SPEED * (1 + boost * TUNING.boostMul) * driveThr * (1 + TUNING.diveBoost * diveK);
+        const vDrv = lapSpeed() * (1 + boost * TUNING.boostMul) * driveThr * (1 + TUNING.diveBoost * diveK);
         speedMps = vDrv;
         _dirV.copy(_t0).normalize().applyAxisAngle(_up, -driveYaw);
         // t̂ 绕 Y 转θ 的 y 分量不变，所以 dir−t̂ 天然是水平的，不会给
@@ -3311,11 +3451,14 @@ boot(
           + diveK * 4.5;
         camera.updateProjectionMatrix();
       }
-      const u = ((flightT / LAP + PHASE) % 1 + 1) % 1;
+      const u = phaseU();
+      // 采样走**当前混合环**：routeW=0 时它就是原来的 path（封面/截图逐像素不变），
+      // 换到外圈时整条环的半径和高度一起挪过去，没有「跳轨」这一下。
+      const rc = routeCurveAt(routeW);
 
-      path.getPointAt(u, _p);
-      path.getTangentAt(u, _t0);
-      path.getTangentAt((u + 0.004) % 1, _t1);
+      rc.getPointAt(u, _p);
+      rc.getTangentAt(u, _t0);
+      rc.getTangentAt((u + 0.004) % 1, _t1);
 
       _fwd.copy(_t0).normalize();
       _right.crossVectors(_fwd, _up).normalize();
@@ -3487,8 +3630,11 @@ boot(
         foldW = _s01((s - 0.93) / 0.07);
         if (restK >= 1) {
           groundT0 = t;
+          // 每次落地重新接：上一轮走过哪、机头朝哪，都不带进这一次。
+          groundManual = false; groundWalkInit = false;
+          groundStride = 0; groundStrideW = 0;
           setRest('ground', 1);
-          toast('休息中 · 点它叫它起飞');
+          toast('休息中 · 方向键走路 · 点它叫它起飞');
         }
       } else if (restPhase === 'ground') {
         // 落地相机的基向是「架好的摄影机」：不跟鸟的朝向走，永远对着主堡。
@@ -3501,10 +3647,72 @@ boot(
         _upv.crossVectors(_right, _fwd).normalize();
         // 小范围散步：台面上一个极慢的椭圆环，机头朝切线。
         // 半径 5×3.4 刚好在落地圈里，走多久都掉不下台面。
-        // 它必须是 t 的纯函数——落地状态下截图也得是确定的一帧。
+        // 没按键时它必须是 t 的纯函数——落地状态下截图也得是确定的一帧。
         // 圆弧用 2.5s 渐入：触地那一刻鸟正好在台心，直接套椭圆会瞬移三米。
         const er = _s01((t - groundT0) / 2.5);
-        if (groundFree) {
+        // 方向键 = 走路。第一次按下的那一帧从当前站位接住（自动碎步走到哪
+        // 就从哪起步），此后按 dt 积分；松手停在原地，不会再跳回椭圆上。
+        const mv = (keys.has('fwd') ? 1 : 0) - (keys.has('back') ? 1 : 0);
+        const ms = (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0);
+        if ((mv || ms) && !groundWalkInit) {
+          groundWalkInit = true;
+          groundPos.set(bird.position.x, groundFree ? groundAnchor.y : PAD_STAND, bird.position.z);
+          groundWalkYaw = groundFree ? groundYaw : Math.atan2(-_gFwd.x, -_gFwd.z);
+        }
+        if ((mv || ms) && groundWalkInit) groundManual = true;
+        if (groundManual) {
+          // 走路方向按**玩家看到的画面**定：W 往屏幕里走，D 往屏幕右走。
+          // 台面机位不是严格沿 _gFwd 摆的（还有侧挂 8m 和 restW 斜坡），
+          // 用 _gFwd 当「前」时实测 W 和屏幕中轴差 25°——按方向键走斜线。
+          // 取相机的前向水平分量；相机基本不随走路转向，不会形成反馈。
+          camera.getWorldDirection(_walkF);
+          _walkF.y = 0;
+          if (_walkF.lengthSq() < 1e-6) _walkF.set(_gFwd.x, 0, _gFwd.z);
+          _walkF.normalize();
+          _walkR.crossVectors(_walkF, _gUp).normalize();
+          _walkDir.set(0, 0, 0).addScaledVector(_walkF, mv).addScaledVector(_walkR, ms);
+          const moving = _walkDir.lengthSq() > 1e-6;
+          if (moving) _walkDir.normalize();
+          if (dt > 0) {
+            const spd = GROUND_WALK_SPEED * (keys.has('fast') ? 2 : 1);
+            if (moving) {
+              groundPos.addScaledVector(_walkDir, spd * dt);
+              const wantYaw = Math.atan2(-_walkDir.x, -_walkDir.z);
+              let dyaw = wantYaw - groundWalkYaw;
+              dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+              groundWalkYaw += dyaw * (1 - Math.exp(-7 * dt));
+              groundStride += spd * dt * 1.4;
+              groundStrideW = Math.min(1, groundStrideW + dt * 4);
+            } else {
+              groundStrideW = Math.max(0, groundStrideW - dt * 4);
+            }
+            // 边界：台面不许走下木板；草地按落点画一个活动圈。
+            // 高度每帧按地面重取——草坡上走会自然高高低低，不会踩进土里。
+            if (groundFree) {
+              const dx = groundPos.x - groundAnchor.x, dz = groundPos.z - groundAnchor.z;
+              const d = Math.hypot(dx, dz);
+              if (d > GRASS_WALK_R) {
+                groundPos.x = groundAnchor.x + (dx / d) * GRASS_WALK_R;
+                groundPos.z = groundAnchor.z + (dz / d) * GRASS_WALK_R;
+              }
+              groundPos.y = groundAt(groundPos.x, groundPos.z) + STAND_OFF;
+              groundBaseY = groundPos.y;
+            } else {
+              const dx = groundPos.x - PAD_POS.x, dz = groundPos.z - PAD_POS.z;
+              const d = Math.hypot(dx, dz);
+              if (d > PAD_WALK_R) {
+                groundPos.x = PAD_POS.x + (dx / d) * PAD_WALK_R;
+                groundPos.z = PAD_POS.z + (dz / d) * PAD_WALK_R;
+              }
+              groundPos.y = PAD_STAND;
+              groundBaseY = PAD_STAND;
+            }
+          }
+          bird.position.copy(groundPos);
+          bird.position.y += Math.abs(Math.sin(t * 2.1)) * 0.16 * er
+            + Math.abs(Math.sin(groundStride)) * 0.1 * groundStrideW;
+          _restE.set(0.05, groundWalkYaw, Math.sin(t * 0.9) * 0.03);
+        } else if (groundFree) {
           // 就地落脚不散步：山是斜的，4.2×2.9 的椭圆一步就踩进土里。
           // 钉在落点上原地呼吸，朝向保持落地机头。
           bird.position.set(groundAnchor.x,
@@ -3598,8 +3806,12 @@ boot(
       // 少了这一下，鸟会像「站在两根不存在的柱子上」。
       // 伸腿比收翼早：鸟是先把脚递到前面去迎地面，再折翅膀。
       if (legW > 0.001) {
+        // 地面手动走路时两腿交替前后摆：没有这一下，4m/s 的位移配的是
+        // 两条钉死的腿，读起来像在冰面上滑。权重 groundStrideW 跟着起停淡入淡出。
+        const stride = groundStrideW > 0.001 ? Math.sin(groundStride) * 0.3 * groundStrideW : 0;
         for (let i = 0; i < birdLegs.length; i++) {
-          birdLegs[i].rotation.x = THREE.MathUtils.lerp(1.05, 0.10, legW);
+          birdLegs[i].rotation.x = THREE.MathUtils.lerp(1.05, 0.10, legW)
+            + (i % 2 ? -stride : stride);
         }
       } else if (birdLegs.length) {
         birdLegs[0].rotation.x = 1.05;
@@ -3884,9 +4096,20 @@ boot(
         camera.position.copy(_camGoal);
         camera.lookAt(_look);
       } else {
-        // 自由视野只负责「看」：位置由拖拽/右键拖平移给出。
-        // 键盘不飞相机——驾驶键动的是鸟（见 keydown），机位留在原地。
+        // 自由视野：拖拽环顾，**驾驶键开镜头**——WASD 前后左右、QE 升降、Shift 加速。
+        // 和开鸟是同一套手，不用再记「⌥ + 拖拽」：脱离跟随本来就是「我下来自己看」，
+        // 键该跟着镜头走；鸟交给自动驾驶接着飞。⌥ + 拖拽 / 右键拖仍然可用（旧习惯）。
         if (dt > 0) {
+          const mv = keys.has('fwd') - keys.has('back');
+          const ms = keys.has('right') - keys.has('left');
+          const mu = keys.has('up') - keys.has('down');
+          if (mv || ms || mu) {
+            freeBasis();
+            const sp = (keys.has('fast') ? 3.2 : 1) * 55 * dt;
+            if (mv) freePos.addScaledVector(_panF, mv * sp);
+            if (ms) freePos.addScaledVector(_panR, ms * sp);
+            if (mu) freePos.y += mu * sp;
+          }
           // 钳制：钻到地形下面会看到一片空洞，飞出世界半径会看到边界
           freePos.y = THREE.MathUtils.clamp(freePos.y, TUNING.freeMinY, TUNING.freeMaxY);
           const fr = Math.hypot(freePos.x, freePos.z);
@@ -3992,6 +4215,8 @@ boot(
         restPhase, restK, restW, foldW, legW, flightT, restLen, restDur,
         turnDir, turnAge,
         driveYaw, driveLat, driveLatV, driveFwd, driveLift, liftV, liftRate, driveThr,
+        // 巡航选圈：0=内圈 1=外圈；QA 靠这三个数判断「有没有被硬拉回轨道」。
+        routeW, routeWT, routeLegEnd,
         downLim, liftBounce, tuning: TUNING,
         // 净空读数：terrLift 是被山托起来的高度，ridgeY 是脚下山面的上界，
         // r 是世界半径。三个数一起看就知道「是被边界挡住还是被山托着」。
@@ -4222,16 +4447,16 @@ boot(
 //   2) 被拒就挂到第一次真正的手势上（pointerdown / keydown / touchstart），
 //      在同一个同步调用栈里 play()，浏览器才认；wheel 不算用户激活，
 //      只挂一份无害的重试，真正生效的是点或按键；
-//   3) 还没出声时按钮上的 ♪ 呼吸——静默失败比拒绝播放更糟，得让人知道
-//      「点一下就有声音」。
-// 用户点按钮关掉就是关掉（want=false），之后任何手势都不会再把音乐拉起来。
+//   3) 还没出声时什么都不显示（配乐按钮已经收进设置，不再占右上角）；
+//      第一次手势到了就起播，M 键与设置里的背景音乐开关都能再关再开。
+// 用户关掉就是关掉（want=false），之后任何手势都不会再把音乐拉起来。
 // 淡入/淡出用 requestAnimationFrame 而不是 CSS——音量是音频图里的量，不是样式。
 {
   const btn = document.getElementById('bgm-btn');
   const el = document.getElementById('bgm');
   const isCapture = document.body.classList.contains('capture');
 
-  if (btn && el && !isCapture) {
+  if (el && !isCapture) {
     const PEAK = 0.5;
     // 背景音乐的目标比例（不是实际音量）。起降时压下去给 cue 让位，
     // 回到巡航再抬起来——音乐本身不中断，接上的是同一个播放位置。
@@ -4275,7 +4500,7 @@ boot(
       faders.set(node, requestAnimationFrame(step));
     };
 
-    const lbl = btn.querySelector('.lbl');
+    const lbl = btn?.querySelector('.lbl');
     // 一次点击必须有回音：光靠按钮自己变样式，没声的机器上还是「点了没反应」。
     // 复用画面中央那条 toast，和机位提示同一个位置、同一套节奏。
     const modeEl = document.querySelector('.hud-mode');
@@ -4294,13 +4519,11 @@ boot(
 
     const setLive = (v) => {
       live = v;
-      btn.setAttribute('aria-pressed', String(v));
-      btn.setAttribute('aria-label', v ? '配乐：开' : (want ? '配乐：还没放行，点一下播放' : '配乐：关'));
-      btn.classList.toggle('waiting', !v && want);
-      // 按钮上只留「配乐」两个字：开关状态已经写在图标里（实心暖色喇叭 / 暗色打叉），
-      // 再挂「· 开」就是同一句话说两遍，还把动作行撑长。
-      // 没出声时那颗喇叭会呼吸，仍然读得出「点一下就有声」。
-      if (!btn.disabled) lbl.textContent = '配乐';
+      // 配乐按钮已经下了 HUD（开关在设置页），btn 为空时这些只是空操作。
+      btn?.setAttribute('aria-pressed', String(v));
+      btn?.setAttribute('aria-label', v ? '配乐：开' : (want ? '配乐：还没放行，点一下播放' : '配乐：关'));
+      btn?.classList.toggle('waiting', !v && want);
+      if (lbl && !btn.disabled) lbl.textContent = '配乐';
     };
 
     // 起播。play() 必须在手势的同步调用栈里调用，所以它在第一个 await
@@ -4338,7 +4561,7 @@ boot(
       if (!want || live) return;
       // 合成事件（自动化测试/脚本）的 target 可能是 window，不是 Node——
       // contains 会直接抛 TypeError。真事件不会走到这条，但一条判断的事。
-      if (e.target instanceof Node && btn.contains(e.target)) return;   // 按钮有自己的一套，别抢
+      if (btn && e.target instanceof Node && btn.contains(e.target)) return;   // 按钮有自己的一套，别抢
       // 落在画布上的这一下只有一个意思：让页面出声。给机位控制器打个标记，
       // 让它把整段按压（down+up）吃掉——否则同一下点击读到「点空白」
       // 就顺手切成了自由视野。HUD 上的按钮不算，它们有自己的动作。
@@ -4357,10 +4580,10 @@ boot(
 
     el.addEventListener('error', () => {
       // 两个源都不认（或文件缺失）：按钮置灰，别让用户点了没反应
-      btn.disabled = true;
-      btn.classList.remove('waiting');
-      btn.setAttribute('aria-label', '配乐不可用');
-      lbl.textContent = '无配乐';
+      btn?.setAttribute('aria-label', '配乐不可用');
+      if (btn) btn.disabled = true;
+      btn?.classList.remove('waiting');
+      if (lbl) lbl.textContent = '无配乐';
     });
 
     // 进页就试一次。世界还在建，别抢主线程，等 300ms。
@@ -4374,7 +4597,7 @@ boot(
     const tryStart = async () => {
       if (live) return true;
       want = true;
-      btn.classList.add('waiting');
+      btn?.classList.add('waiting');
       for (let i = 0; i < 13; i++) {
         if (await startNow(900, peak() * 0.5)) return true;
         if (live) return true;
@@ -4407,7 +4630,7 @@ boot(
       // 不需要再广播一次让监听器回头再关/开一遍。
       window.__sound?.set('bgm', want, true);
     };
-    btn.addEventListener('click', toggleBgm);
+    btn?.addEventListener('click', toggleBgm);
     // M 键（见上游的 keydown）走同一个入口
     window.addEventListener('ride:bgm-toggle', toggleBgm);
 
@@ -4417,7 +4640,7 @@ boot(
       if (k === 'bgm') {
         if (v && !want) {
           want = true;
-          btn.classList.add('waiting');
+          btn?.classList.add('waiting');
           tryStart();
         } else if (!v && want) {
           want = false;
