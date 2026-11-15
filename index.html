@@ -21,7 +21,7 @@
     <span class="ico ico-off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L13 5.5v13L7.5 14.5H4z"/><path d="M17 9.5l5 5"/><path d="M22 9.5l-5 5"/></svg></span>
     <span class="lbl">配乐</span>
   </button>
-  <button class="hud-btn" id="tune-btn" type="button" aria-label="手感参数面板">
+  <button class="hud-btn" id="tune-btn" type="button" aria-expanded="false" aria-controls="tune-panel" aria-label="手感参数面板">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="17" r="2"/></svg></span><span class="lbl">手感</span>
   </button>
   <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音">
@@ -42,7 +42,7 @@
   <source src="./assets/audio/11-takeoff-cue.ogg" type="audio/ogg">
 </audio>
 <div class="hud hud-title">
-  <div class="idx">EXTRA — SKY RIDE<span class="build">build 20261120c</span></div>
+  <div class="idx">EXTRA — SKY RIDE<span class="build">build 20261120d</span></div>
   <h1>骑着大鸟飞过城堡</h1>
   <p>平涂色块、体积积云与逆光轮廓。看点：卡通渲染的形，而不是写实的光。</p>
 </div>
@@ -77,13 +77,14 @@
       <div class="help-grp-k">视角</div>
       <div class="help-row"><span class="help-key">拖动</span><span class="help-dsc">转视野</span></div>
       <div class="help-row"><span class="help-key">捏合 / 滚轮</span><span class="help-dsc">变焦</span></div>
-      <div class="help-row"><span class="help-key">点空白</span><span class="help-dsc">自由视野 · 环顾</span></div>
+      <div class="help-row"><span class="help-key">点空白</span><span class="help-dsc">自由视野 · 仍可驾驶</span></div>
       <div class="help-row help-kb"><span class="help-key">I / O</span><span class="help-dsc">跟随 / 自由视野</span></div>
       <div class="help-row help-kb"><span class="help-key">R</span><span class="help-dsc">视角复位</span></div>
     </div>
     <div class="help-grp">
       <div class="help-grp-k">起降</div>
       <div class="help-row"><span class="help-key">L / T</span><span class="help-dsc">降落 / 起飞</span></div>
+      <div class="help-row"><span class="help-key">最低净空 + L</span><span class="help-dsc">就地落脚（水面/屋顶除外）</span></div>
       <div class="help-row"><span class="help-key">右下角按钮</span><span class="help-dsc">降落 / 起飞</span></div>
     </div>
     <div class="help-grp">
@@ -218,6 +219,17 @@
   transition: background 0.25s, border-color 0.25s;
 }
 .hud-btn:hover { background: rgba(24,26,32,0.7); border-color: rgba(255,255,255,0.34); }
+/* 面板开着 = 这颗按钮处于「选中」：和配乐开启同一套暖色实心，
+   否则点了半天看不出面板是从哪儿开出来的。 */
+.hud-btn.is-active {
+  background: rgba(226,207,166,0.92);
+  border-color: rgba(226,207,166,0.92);
+  color: #211b13;
+}
+.hud-btn.is-active:hover {
+  background: rgba(241,226,193,1);
+  border-color: rgba(241,226,193,1);
+}
 /* 聚焦环：默认那圈是系统蓝（Chrome 的 -webkit-focus-ring-color），在暖米色
    的「配乐 · 开」上像贴了一条胶带——用户截图里的蓝边就是它。
    换成同一套暖色 + 2px 偏移，只在**键盘聚焦**时出现（:focus-visible 自己
@@ -585,6 +597,6 @@
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261120c"></script>
+<script type="module" src="./main.js?v=20261120d"></script>
 </body>
 </html>

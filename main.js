@@ -1734,11 +1734,9 @@ boot(
     // 自由：点空白处脱离鸟——机位**停在原地**，拖拽环顾、右键拖平移、
     //   滚轮变焦。点鸟或按「↩ 跟回大鸟」回去。
     //
-    // 键盘不再能飞自由机位。以前它能飞（160m/s，「至少追得回来」），
-    // 但那条设计的前提是「用户知道自己脱离了」——实际不是：点一下空白，
-    // 之后按 ↑ 握着的是一台没有油门曲线、没有俯冲的摄影机，反馈是
-    // 「加速没感觉、空格没反应」。现在任何驾驶键都先跟回鸟（见 keydown）。
-    // 追不追得上也不再是问题：点鸟/按钮是瞬时的。
+    // 键盘不飞自由机位，但驾驶键**照样驾驶鸟**：跟不跟随是「看」的选择，
+    // 不是「开」的选择。自由视野里按 W 是鸟加速，机位留在原地看它飞走——
+    // 想回到鸟身上按 I 或右上角那颗「跟回大鸟」，不靠按驾驶键顺手触发。
     let followCam = true;
     let freeYaw = 0;
     let freePitch = 0;
@@ -1881,6 +1879,7 @@ boot(
       if (tunePanel) return tunePanel;
       const wrap = document.createElement('div');
       wrap.className = 'hud tune-panel';
+      wrap.id = 'tune-panel';
       wrap.hidden = true;
       const head = document.createElement('div');
       head.className = 'tune-head';
@@ -1968,18 +1967,26 @@ boot(
     const toggleTune = (on) => {
       const p = buildTunePanel();
       p.hidden = on === undefined ? !p.hidden : !on;
+      // 按钮高亮 = 面板开着。关掉的路径有很多（Esc / 点空白 / 被别的面板挤掉），
+      // 高亮必须在**每一处**回写，所以统一从 p.hidden 推导，不各自记状态。
+      const open = !p.hidden;
+      const tb = document.getElementById('tune-btn');
+      tb?.classList.toggle('is-active', open);
+      tb?.setAttribute('aria-expanded', String(open));
       // 气候面板在同一个角上（下面再 48px），手感面板一展开就把它收起来。
       // 用 getElementById 而不是外层那个 const：toggleTune 定义在它之前，
       // 初始化顺序改了的话裸引用会撞 TDZ。
       const cp = document.getElementById('climate-panel');
-      if (cp && !p.hidden) {
+      if (cp && open) {
         cp.hidden = true;
         document.getElementById('climate-btn')?.setAttribute('aria-expanded', 'false');
       }
       // 设置面板也在同一个角（70px），同样不能两张叠着
-      if (!p.hidden) {
+      if (open) {
         document.getElementById('sound-panel')?.setAttribute('hidden', '');
-        document.getElementById('settings-btn')?.setAttribute('aria-expanded', 'false');
+        const sb = document.getElementById('settings-btn');
+        sb?.setAttribute('aria-expanded', 'false');
+        sb?.classList.remove('is-active');
       }
     };
 
@@ -2028,6 +2035,26 @@ boot(
     _padQ.setFromEuler(new THREE.Euler(0, Math.atan2(-PERCH.fwd.x, -PERCH.fwd.z), 0, 'YXZ'));
     const PAD_STAND = PERCH.stand;
     const PAD_POS = new THREE.Vector3(PERCH.pos.x, PAD_STAND, PERCH.pos.z);
+    // ── 就地落地 ────────────────────────────────────────────────
+    // 正常的 L 是「绕城堡一圈，落回院子里的起降架」——那是展示用的进场。
+    // 鸟已经压到下降限位（远郊是 −300，城堡边是 −40）时再拉出去绕一圈
+    // 就是折磨：这时按 L 直接在脚下落脚，站到地形上，走同一套 descend → ground。
+    // 鸟不是只认起降架的，草地上也能站。
+    let groundFree = false;                    // 本次落地是不是就地
+    let groundYaw = 0;                         // 就地落地的站立朝向（本地 -Z = 机头）
+    let groundBaseY = PAD_STAND;               // 脚底高度（机位高度闸的基准）
+    const groundAnchor = new THREE.Vector3().copy(PAD_POS);
+    const _groundFwd = new THREE.Vector3().copy(PERCH.fwd);
+    const _landQ = new THREE.Quaternion().copy(_padQ);
+    // 地面高度取三层较高者：地形 / 山体 / 城堡顶。只查 heightAt 会落进山腰
+    // 或主堡屋顶，落地那一下直接穿模。
+    const groundAt = (x, z) => Math.max(
+      world.heightAt(x, z),
+      ridgeAt(x, z),
+      castleTopAt(x, z),
+    );
+    // 鸟的原点在腹下 1.6m：脚底踩到地面 = 原点抬高 1.62（与起降架同一口径）
+    const STAND_OFF = 1.62;
     // 院墙内表面在 r≈145。机位在起飞段必须留在墙里头——墙的描边壳有 5m 厚，
     // 相机贴着墙飞过去就是满屏墨色（见相机段「起飞段不许把机位挂到院墙外」）。
     const YARD_R = 128;
@@ -2150,6 +2177,38 @@ boot(
       return _path.len;
     };
 
+    // 就地进场：从当前位置往下收，落点压在机头前一小段。
+    // 为什么不落原地：纯垂直的末段切线是 (0,−1,0)，姿态基向量
+    // `_right = fwd × up` 会退化成零向量，四元数直接算成 NaN。
+    // 往前让 12~45m（按掉高定），末段倾斜 60°~70°，既安全又像鸟在收翅。
+    const buildDropRoute = () => {
+      const cur = bird.position.clone();
+      const head = _fwd.clone(); head.y = 0;
+      if (head.lengthSq() < 1e-5) head.copy(_groundFwd);
+      head.normalize();
+      const drop = Math.max(1, cur.y - groundAt(cur.x, cur.z));
+      const ahead = THREE.MathUtils.clamp(drop * 0.45, 12, 45);
+      const tx = cur.x + head.x * ahead, tz = cur.z + head.z * ahead;
+      const y0 = groundAt(tx, tz) + STAND_OFF;
+      groundAnchor.set(tx, y0, tz);
+      groundBaseY = y0;
+      // 站立朝向 = 落地那一刻的水平机头；地面段不再跟着走，免得原地打转
+      groundYaw = Math.atan2(-head.x, -head.z);
+      _landQ.setFromEuler(new THREE.Euler(0, groundYaw, 0, 'YXZ'));
+      _groundFwd.copy(head);
+      _routePts.length = 0;
+      _routePts.push(cur.clone());
+      _routePts.push(new THREE.Vector3(
+        cur.x + head.x * ahead * 0.5, cur.y - drop * 0.45,
+        cur.z + head.z * ahead * 0.5));
+      _routePts.push(new THREE.Vector3(tx - head.x * 4, y0 + drop * 0.18, tz - head.z * 4));
+      _routePts.push(new THREE.Vector3(tx, y0, tz));
+      _route.points = _routePts;
+      _route.updateArcLengths();
+      _path = _smoothPath(_route, 10);
+      return _path.len;
+    };
+
     // 起飞汇入点：不咬「离台面最近」那一点，而是沿航线再往前 160m。
     //
     // 最近点几乎就在台面正上方（水平只差 33m），航线经过那里时是**横穿院子**
@@ -2233,21 +2292,56 @@ boot(
     };
     const startLand = () => {
       if (restPhase !== 'air') return;
+      // 已经压到下降限位时，就地落脚，不再拉出去绕圈。
+      // 判据是「最近 1.5s 内压到过限位」而不是当前高度：松手后 driveLift
+      // 以 ~6/s 往回收，人从松手到按 L 早就把高度还回去了；只看当前帧
+      // 等于这个功能只在「按住 Q 的同时按 L」才对，能用但不直觉。
+      // 远郊的限位由 castleLim 给（不是 liftClear），所以也不能拿
+      // clearance 当判据——那里压到底离地还有 80 多米，照样该就地落。
+      const clear = bird.position.y - groundAt(bird.position.x, bird.position.z);
+      groundFree = performance.now() - floorT < 1500;
+      // 落地过程必须跟着鸟看，否则等于把它丢了
+      setFollow(true);
+      if (groundFree) {
+        restLen = buildDropRoute();
+        // 两种地方不落脚，回起降架走环绕进场：
+        // ① 湖面/河面——heightAt 在水平面以下是湖盆（-40m），而 groundAt 被
+        //    ridgeAt 的 0 兜到水面，真落下去就是「浮在水上」；
+        // ② 城堡建筑上——castleTopAt 是**保守包围盒**的顶（主堡 322），
+        //    实际屋顶是锥面/坡面，按包围盒顶站会悬在半空。
+        const dry = world.heightAt(groundAnchor.x, groundAnchor.z) >= -1;
+        const openGround = castleTopAt(groundAnchor.x, groundAnchor.z) < -1e8;
+        if (dry && openGround) {
+          // 落地机位顺着落点机头看：草地上的固定机位没有「面朝主堡」可言，
+          // 用台面那套 _gFwd 会把镜头架到鸟的正侧/正后方之外。
+          _gFwd.copy(_groundFwd);
+          setRest('descend', THREE.MathUtils.clamp(restLen / Math.max(50, TUNING.landSpeed * 0.5), 1.2, 5));
+          toast(`降落 · 就地落脚（离地 ${Math.round(clear)}m）`);
+          return;
+        }
+        groundFree = false;
+      }
+      // 回机场：把上一轮就地落地留下的锚点/朝向复位，别把草地的坐标带进院子里
+      groundBaseY = PAD_STAND;
+      groundAnchor.copy(PAD_POS);
+      _landQ.copy(_padQ);
+      _groundFwd.copy(PERCH.fwd);
+      _gFwd.copy(PERCH.fwd);
       restLen = buildLandRoute();
       // 时长按航程给：在湖边按和贴着城堡按，不该是同一段 5 秒
       setRest('descend', THREE.MathUtils.clamp(restLen / TUNING.landSpeed, 2.5, 20));
-      setFollow(true);          // 落地过程必须跟着鸟看，否则等于把它丢了
       toast('降落 · 环绕城堡进场');
     };
     const startTakeoff = () => {
       if (restPhase !== 'ground') return;
-      // 把航线时钟拨到「离起降架最近」的那一段：起飞是往上飞回航线，
+      // 把航线时钟拨到「离落脚点最近」的那一段：起飞是往上飞回航线，
       // 不是倒着飞回几百米外它落地时的那一点。世界时钟不动，天不会跳。
+      // 就地落地的落脚点在草地上，用 groundAnchor 才对得上。
       let bestD = Infinity, bestU = 0;
       for (let i = 0; i < 240; i++) {
         _rp.set(0, 0, 0);
         path.getPointAt(i / 240, _rp);
-        const d = Math.hypot(_rp.x - PERCH.pos.x, _rp.z - PERCH.pos.z);
+        const d = Math.hypot(_rp.x - groundAnchor.x, _rp.z - groundAnchor.z);
         if (d < bestD) { bestD = d; bestU = i / 240; }
       }
       // 汇入点 = 最近点再往前 160m（TAKEOFF_JOIN_M）。flightT 也跟着多走这
@@ -2331,18 +2425,16 @@ boot(
       if (e.code === 'Space') {
         e.preventDefault();
         if (e.repeat) return;
-        // 自由视野里按空格先跟回再俯冲。不跟回的话这一下没有任何反馈——
-        // 上面刚加的那条回弹/俯冲全挂在 followCam 上，用户读作「按了没反应」。
-        if (!followCam && restPhase === 'air') { setFollow(true); toast('跟随镜头'); }
-        if (followCam && restPhase === 'air') diveAge = 0;
+        // 自由视野不再「先跟回」：镜头是你自己摆好的观察位，按驾驶键不该把它
+        // 拽走。鸟照常俯冲，镜头留在原地看它钻下去。
+        if (restPhase === 'air') diveAge = 0;
         return;
       }
       const a = KEYMAP[e.code];
       if (!a) return;
-      // 自由视野里按下任何驾驶键 = 想开的是鸟，不是相机。
-      // 之前这里静默地开着相机（恒定 160m/s、没有油门曲线），于是「按 ↑ 没感觉、
-      // 空格没反应」——人根本不知道自己已经脱离跟随了。驾驶键一律先跟回。
-      if (!followCam && restPhase === 'air') { setFollow(true); toast('跟随镜头'); }
+      // 驾驶键在自由视野里照样驾驶鸟：跟不跟随是**看**的选择，不是**开**的选择。
+      // 早先这里会先 setFollow(true)，用户读作「我按一下就把镜头弄丢了」——
+      // 想留着观察位一边飞一边看的人根本没法用。
       // 方向键默认会滚页面，本页只要这几下
       if (e.code.startsWith('Arrow')) e.preventDefault();
       keys.add(a);
@@ -2457,6 +2549,10 @@ boot(
     // 实测：城堡边只能到 40m，飞出外圈最低到 −300（鸟 y≈83、地形 28，净空 55）；
     // 底下是坡地时这条线自动跟着山脊抬，不用另写规则。
     let downLim = 40;
+    // 上一次「压到下降限位」的时刻（performance 时钟）。按 L 时用它判「就地落脚」：
+    // 松手后 driveLift 会以 ~6/s 往回收，人从松手到按 L 往往已经过了一小会儿，
+    // 只看当前帧的高度会读成「中途按的」，又拉出去绕 20 秒。
+    let floorT = -1e9;
     let downX = 0, downY = 0, downT = 0, lastHover = 0;
     const ray = new THREE.Raycaster();
     const _ndc = new THREE.Vector2();
@@ -2626,7 +2722,7 @@ boot(
       _euler.setFromQuaternion(camera.quaternion, 'YXZ');
       freeYaw = _euler.y;
       freePitch = _euler.x;
-      toast('自由视野 · 拖拽环顾 · 右键拖平移 · 按任一驾驶键 / I 跟回');
+      toast('自由视野 · 拖拽环顾 · 右键平移 · 仍可驾驶 · I / 跟回按钮回大鸟');
     };
     followBtn?.addEventListener('click', () => {
       setFollow(true);
@@ -2704,11 +2800,10 @@ boot(
       // 之前按「自然滚动 deltaY 为负」推过符号，实测在用户的触控板设置下正好相反——
       // 三个轴一起翻，保持同一套「推的方向就是动作的方向」。
       if (e.metaKey) {
-        // 自由视野里 ⌘+双指也是驾驶手势：先跟回，再让这一下接着生效。
-        // 之前这里直接落进 `followCam && ...` 的假分支再 return——键盘有
-        // 「按驾驶键先跟回」、手势没有，触控板用户读作「按什么都不动」。
-        if (!followCam && restPhase === 'air') { setFollow(true); toast('跟随镜头 · 触控板驾驶'); }
-        if (followCam && restPhase === 'air') {
+        // 自由视野里 ⌘+双指照样驾驶，但不搬镜头——和键盘走同一条规矩。
+        // 之前的门槛是 `followCam && ...`，自由视野下整段被跳过，
+        // 触控板用户读作「按什么都不动」。
+        if (restPhase === 'air') {
           if (e.shiftKey) {
             // ⌘+⇧+双指上下 = 油门加减（W/S 的触控板版，范围由面板的油门上限决定）
             thrWheel = THREE.MathUtils.clamp(
@@ -2716,6 +2811,7 @@ boot(
           } else {
             driveLift = THREE.MathUtils.clamp(
               driveLift + e.deltaY * TUNING.wheelLift, -downLim, TUNING.liftUp);
+            if (downLim > 1 && -driveLift >= downLim) floorT = performance.now();
             // ⌘+双指左右 = 转向（A/D 的触控板版）
             wheelSteer = THREE.MathUtils.clamp(wheelSteer - e.deltaX * 0.004, -1, 1);
           }
@@ -2813,10 +2909,10 @@ boot(
       if (dt > 0) {
         boost = boostHold ? 1 : Math.max(0, boost - dt * 0.45);
         // ── 手动驾驶 ─────────────────────────────────────────────
-        // 只在「跟随机位 + 空中」生效：自由视野的 WASD 是飞相机，起降过渡
-        // 整段由航线独占。不满足条件时目标一律回 0（离开时有个 0.5s 斜坡，
-        // 不是瞬移）。
-        const driving = followCam && restPhase === 'air';
+        // 只在空中生效：起降过渡整段由航线独占。**不再要求跟随机位**——
+        // 自由视野里驾驶键照样转弯/升降/油门，镜头留在原地看着鸟飞。
+        // 不满足条件时目标一律回 0（离开时有个 0.5s 斜坡，不是瞬移）。
+        const driving = restPhase === 'air';
         // 上一帧的鸟位（这一帧的位置在下面才写）：决定下探能到多低
         {
           const rNow = Math.hypot(bird.position.x, bird.position.z);
@@ -2912,6 +3008,7 @@ boot(
         {
           const next = driveLift + liftV * dt;
           const cl = THREE.MathUtils.clamp(next, -downLim, TUNING.liftUp);
+          if (downLim > 1 && next < -downLim) floorT = performance.now();
           const hit = cl !== next;
           // 顶到限位：给一个反向的位移脉冲，由下面的阻尼弹簧收回。
           // 硬 clamp 的体感是「凭空被一堵墙挡住」，回弹才读得出「到头了」。
@@ -3215,8 +3312,9 @@ boot(
         bird.rotateZ(THREE.MathUtils.clamp(turnR * 14, -0.45, 0.45));
         // 拉平：最后 15% 抬头，触地时已经是 18° 仰角
         bird.rotateX(_s01((s - 0.85) / 0.15) * 0.32);
-        // 最后 6% 把姿态并回「站在台面上」那个朝向，触地不跳
-        if (s > 0.94) bird.quaternion.slerp(_padQ, _s01((s - 0.94) / 0.06));
+        // 最后 6% 把姿态并回「站定」那个朝向，触地不跳。
+        // _landQ 在两种落脚方式下都指向本次的站位朝向（默认 = 台面朝向）。
+        if (s > 0.94) bird.quaternion.slerp(_landQ, _s01((s - 0.94) / 0.06));
         // 机位不在进场途中切基向。它要一直跟着鸟的机头，直到触地那一刻——
         // 在离地 100m 处就把「落地机位」的固定朝向混进来，等于换了一台
         // 卡在城墙内侧、对着主堡的摄影机：塔楼会横切画面，鸟跟城堡糊在一起。
@@ -3242,13 +3340,22 @@ boot(
         // 半径 5×3.4 刚好在落地圈里，走多久都掉不下台面。
         // 它必须是 t 的纯函数——落地状态下截图也得是确定的一帧。
         // 圆弧用 2.5s 渐入：触地那一刻鸟正好在台心，直接套椭圆会瞬移三米。
-        const w = t * 0.24, er = _s01((t - groundT0) / 2.5);
-        const wx = Math.cos(w) * 4.2 * er, wz = Math.sin(w) * 2.9 * er;
-        bird.position.set(PAD_POS.x + wx,
-          PAD_STAND + Math.abs(Math.sin(t * 2.1)) * 0.16 * er, PAD_POS.z + wz);
-        // 本地 -Z 是机头：朝向取速度方向，它才像在「走」而不是在原地转
-        _walkV.set(-Math.sin(w) * 4.2, 0, Math.cos(w) * 2.9).normalize();
-        _restE.set(0.05, Math.atan2(-_walkV.x, -_walkV.z), Math.sin(t * 0.9) * 0.03);
+        const er = _s01((t - groundT0) / 2.5);
+        if (groundFree) {
+          // 就地落脚不散步：山是斜的，4.2×2.9 的椭圆一步就踩进土里。
+          // 钉在落点上原地呼吸，朝向保持落地机头。
+          bird.position.set(groundAnchor.x,
+            groundAnchor.y + Math.abs(Math.sin(t * 2.1)) * 0.16 * er, groundAnchor.z);
+          _restE.set(0.05, groundYaw, Math.sin(t * 0.9) * 0.03);
+        } else {
+          const w = t * 0.24;
+          const wx = Math.cos(w) * 4.2 * er, wz = Math.sin(w) * 2.9 * er;
+          bird.position.set(PAD_POS.x + wx,
+            PAD_STAND + Math.abs(Math.sin(t * 2.1)) * 0.16 * er, PAD_POS.z + wz);
+          // 本地 -Z 是机头：朝向取速度方向，它才像在「走」而不是在原地转
+          _walkV.set(-Math.sin(w) * 4.2, 0, Math.cos(w) * 2.9).normalize();
+          _restE.set(0.05, Math.atan2(-_walkV.x, -_walkV.z), Math.sin(t * 0.9) * 0.03);
+        }
         bird.quaternion.setFromEuler(_restE);
         restW = _s01((t - groundT0) / 1.5);
         legW = 1; foldW = 1;
@@ -3277,6 +3384,14 @@ boot(
         if (restK >= 1) {
           setRest('air', 1);
           restW = 0; legW = 0; foldW = 0;
+          // 离地了就清掉就地落地那一套：下一次降落重新判定落点，
+          // 别把上一处草地的坐标和机位朝向带进巡航。
+          groundFree = false;
+          groundBaseY = PAD_STAND;
+          groundAnchor.copy(PAD_POS);
+          _landQ.copy(_padQ);
+          _groundFwd.copy(PERCH.fwd);
+          _gFwd.copy(PERCH.fwd);
         }
       }
 
@@ -3397,7 +3512,7 @@ boot(
         // 留在 azG 那一侧——院里的鸟被塔楼挡住，镜头跟着航向转过去就是
         // 「看着一座城堡、鸟没了」。高过塔尖之后才允许并到航向。
         const hw = (1 - groundW) * _s01((hl - 0.45) / 0.30)
-          * _s01((bird.position.y - PAD_STAND) / 55);
+          * _s01((bird.position.y - groundBaseY) / 55);
         // 航迹方位（不含机头偏角）：起飞段的切线方位会在 hl 门限附近一帧翻
         // 110°，实测机位瞬移 71m。所以这一项**只给它限速平滑**，手动机头偏角
         // 不参与平滑（否则按键转向会拖泥带水）。
@@ -3515,6 +3630,24 @@ boot(
           }
         }
 
+        // ── 机位不许埋进实体 ────────────────────────────────────
+        // 就地落脚可能落在院墙根或塔楼边：机位按「鸟后方 24m」外推正好
+        // 推进墙里，整屏是描边壳的墨紫（实测落在 r≈130 时相机 r=152.6，
+        // 墙在 150±5）。起飞那一路有专门的院墙收法，这一路只能通用处理：
+        // 机位低于脚下实体（地形/山/建筑，groundAt 已合并三层）就沿
+        // 「鸟→机位」连线二分收回来，收到出实体为止。
+        if (_camGoal.y < groundAt(_camGoal.x, _camGoal.z) + 1.2) {
+          let lo = 0.12, hi = 1;
+          for (let i = 0; i < 7; i++) {
+            const m = (lo + hi) * 0.5;
+            const x = bird.position.x + (_camGoal.x - bird.position.x) * m;
+            const y = bird.position.y + (_camGoal.y - bird.position.y) * m;
+            const z = bird.position.z + (_camGoal.z - bird.position.z) * m;
+            if (y < groundAt(x, z) + 1.2) hi = m; else lo = m;
+          }
+          _camGoal.sub(bird.position).multiplyScalar(lo).add(bird.position);
+        }
+
         // 看点不能用「鸟与城堡在世界坐标里按比例插值」——两者相距四百多米，
         // 插值 5% 就是二十多米的位移，在三十米外的相机上等于几十度的视角跳变，
         // 鸟会直接被甩出画面。改成**两个归一化方向的线性混合**，偏移量是角度。
@@ -3582,9 +3715,7 @@ boot(
         camera.lookAt(_look);
       } else {
         // 自由视野只负责「看」：位置由拖拽/右键拖平移给出。
-        // 键盘不再能飞相机——驾驶键一律先跟回鸟（见 keydown），
-        // 否则按下 ↑ 会发现手里握着的是一台没有油门曲线的摄影机，
-        // 而人根本不知道自己已经脱离跟随了。
+        // 键盘不飞相机——驾驶键动的是鸟（见 keydown），机位留在原地。
         if (dt > 0) {
           // 钳制：钻到地形下面会看到一片空洞，飞出世界半径会看到边界
           freePos.y = THREE.MathUtils.clamp(freePos.y, TUNING.freeMinY, TUNING.freeMaxY);
@@ -3698,6 +3829,11 @@ boot(
         speed: speedMps,
         bankNow,
         pad: PERCH.pos.toArray(), padStand: PERCH.stand,
+        // 就地落地：groundFree 表示这次落在草地上而不是起降台；
+        // clearance 是脚下净空（地形/山体/城堡顶取最高，不含鸟自身高度）。
+        groundFree,
+        clearance: bird.position.y - groundAt(bird.position.x, bird.position.z),
+        anchor: groundAnchor.toArray(),
         cam: camera.position.toArray(),
       }),
     };
@@ -3775,10 +3911,14 @@ boot(
     const open = on === undefined ? panel.hidden : on;
     panel.hidden = !open;
     btn?.setAttribute('aria-expanded', String(open));
+    btn?.classList.toggle('is-active', open);
     if (open) {
       paint();
       // 同一角上只开一张：手感面板与气候面板先收起来
       document.querySelector('.tune-panel')?.setAttribute('hidden', '');
+      const tb = document.getElementById('tune-btn');
+      tb?.setAttribute('aria-expanded', 'false');
+      tb?.classList.remove('is-active');
       const cp = document.getElementById('climate-panel');
       if (cp) {
         cp.hidden = true;
