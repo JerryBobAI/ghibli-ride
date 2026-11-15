@@ -7,6 +7,7 @@
 // 城堡/民居/树用「模板几何 + 实例变换」合批。
 import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
+import { buildYardGrass } from './yardGrass.js?v=20261121a';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -1393,6 +1394,22 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
 
     group.add(finish(B, MAT.v, 1.002, outlineMat));
     setClass(CLS.ground);
+  }
+
+  // ══ 7.5 院子草坪 ═════════════════════════════════════════════
+  // 城墙内的短草叶环带（72~141）。落地走路时镜头贴近地面，
+  // 顶点色的「草皮」再细也只是纹理——草在风里动，只有真草叶给得了。
+  // 巡航高度自动塌缩（yardGrass.js 里按相机距离收高度），飞行画面零开销。
+  {
+    const grass = buildYardGrass({
+      rng: rng.fork(7707),          // 子流：动它不动别的撒点
+      sunDir,
+      uTime: WU.uTime,              // 引用共享 uniform，main.js 每帧推进
+      uSnow: WU.uSnow,
+      heightAt,
+      roadA: Math.PI * 0.25,        // 城门石路的方位角（与 §7 石路同一角度）
+    });
+    group.add(grass);
   }
 
   // ══ 8. 大城门 + 上山路 ═════════════════════════════════════════
