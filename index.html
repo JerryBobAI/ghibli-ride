@@ -22,7 +22,7 @@
     <span class="ico ico-off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L13 5.5v13L7.5 14.5H4z"/><path d="M17 9.5l5 5"/><path d="M22 9.5l-5 5"/></svg></span>
     <span class="lbl">配乐</span>
   </button>
-  <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音与手感">
+  <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音 · 手感 · 视角">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.41 3.45L13.59 3.45L13.55 6.2L15 6.8L16.93 4.83L19.17 7.07L17.2 9L17.8 10.45L20.55 10.41L20.55 13.59L17.8 13.55L17.2 15L19.17 16.93L16.93 19.17L15 17.2L13.55 17.8L13.59 20.55L10.41 20.55L10.45 17.8L9 17.2L7.07 19.17L4.83 16.93L6.8 15L6.2 13.55L3.45 13.59L3.45 10.41L6.2 10.45L6.8 9L4.83 7.07L7.07 4.83L9 6.8L10.45 6.2Z"/><circle cx="12" cy="12" r="3.05"/></svg></span><span class="lbl">设置</span>
   </button>
 </div>
@@ -40,7 +40,7 @@
   <source src="./assets/audio/11-takeoff-cue.ogg" type="audio/ogg">
 </audio>
 <div class="hud hud-title">
-  <div class="idx">EXTRA — SKY RIDE<span class="build">build 20261120f</span></div>
+  <div class="idx">EXTRA — SKY RIDE<span class="build">build 20261120i</span></div>
   <h1>骑着大鸟飞过城堡</h1>
   <p>平涂色块、体积积云与逆光轮廓。看点：卡通渲染的形，而不是写实的光。</p>
 </div>
@@ -76,6 +76,7 @@
       <div class="help-row"><span class="help-key">拖动</span><span class="help-dsc">转视野</span></div>
       <div class="help-row"><span class="help-key">捏合 / 滚轮</span><span class="help-dsc">变焦</span></div>
       <div class="help-row"><span class="help-key">点空白</span><span class="help-dsc">自由视野 · 仍可驾驶</span></div>
+      <div class="help-row help-kb"><span class="help-key">⌥ + 拖拽 / 双指</span><span class="help-dsc">自由视野：前后 · 横移</span></div>
       <div class="help-row help-kb"><span class="help-key">I / O</span><span class="help-dsc">跟随 / 自由视野</span></div>
       <div class="help-row help-kb"><span class="help-key">R</span><span class="help-dsc">视角复位</span></div>
     </div>
@@ -136,6 +137,7 @@
   <div class="set-tabs" role="tablist" aria-label="设置分类">
     <button class="set-tab is-on" id="set-tab-sound" type="button" role="tab" aria-selected="true" aria-controls="set-pane-sound">声音</button>
     <button class="set-tab" id="set-tab-tune" type="button" role="tab" aria-selected="false" aria-controls="set-pane-tune">手感</button>
+    <button class="set-tab" id="set-tab-view" type="button" role="tab" aria-selected="false" aria-controls="set-pane-view">视角</button>
   </div>
   <div class="set-pane" id="set-pane-sound" role="tabpanel" aria-labelledby="set-tab-sound">
     <div class="sound-body">
@@ -168,6 +170,24 @@
   </div>
   <!-- 手感页的内容由 main.js 建（24 根滑杆 + 底部说明/重置） -->
   <div class="set-pane set-pane-tune" id="set-pane-tune" role="tabpanel" aria-labelledby="set-tab-tune" hidden></div>
+  <!-- 视角页：两档模式 + 五个机位预设。数字是绕鸟的偏航角（rad，相对于
+       默认那档右后 45°），由 main.js 换算成 viewYaw，不在这里算。 -->
+  <div class="set-pane set-pane-view" id="set-pane-view" role="tabpanel" aria-labelledby="set-tab-view" hidden>
+    <div class="view-k">镜头</div>
+    <div class="view-opts" role="group" aria-label="镜头模式">
+      <button class="view-opt is-on" type="button" data-view="follow" aria-pressed="true">跟随大鸟</button>
+      <button class="view-opt" type="button" data-view="free" aria-pressed="false">自由视野</button>
+    </div>
+    <div class="view-k">跟随机位</div>
+    <div class="view-opts view-grid" role="group" aria-label="跟随机位">
+      <button class="view-opt view-wide is-on" type="button" data-yaw="0" aria-pressed="true">默认 · 右后 45°</button>
+      <button class="view-opt" type="button" data-yaw="0.675" aria-pressed="false">正后方</button>
+      <button class="view-opt" type="button" data-yaw="-0.896" aria-pressed="false">右侧方</button>
+      <button class="view-opt" type="button" data-yaw="2.246" aria-pressed="false">左侧方</button>
+      <button class="view-opt" type="button" data-yaw="3.816" aria-pressed="false">正前方</button>
+    </div>
+    <div class="sound-note">机位是绕鸟转的：拖动 / 双指还能继续环顾，R 回默认。自由视野里 ⌥ + 拖拽（或 ⌥ + 双指）可以前后走、左右横移——驾驶键照常管鸟。</div>
+  </div>
 </div>
 <style>
 /* 只属于这一页：站点级样式表不因为一个番外新增规则 */
@@ -254,6 +274,8 @@
 .sw:focus-visible,
 .set-tab:focus,
 .set-tab:focus-visible,
+.view-opt:focus,
+.view-opt:focus-visible,
 .sound-row input[type="range"]:focus,
 .tune-row input[type="range"]:focus {
   outline: none;
@@ -433,6 +455,36 @@
 .set-pane[hidden] { display: none; }
 .set-pane-tune { overflow: hidden; }
 .set-pane-tune .tune-body { flex: 1 1 auto; min-height: 0; }
+/* 视角页：模式和机位都用同一颗按钮，实心暖色 = 当前生效的那一档 */
+.set-pane-view { overflow-y: auto; }
+.view-k {
+  padding: 12px 2px 6px;
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  color: rgba(233,230,223,0.5);
+}
+.view-opts { display: flex; gap: 6px; }
+.view-grid { display: grid; grid-template-columns: 1fr 1fr; }
+.view-wide { grid-column: 1 / -1; }
+.view-opt {
+  flex: 1;
+  padding: 7px 6px;
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 8px;
+  background: rgba(255,255,255,0.04);
+  color: rgba(233,230,223,0.78);
+  font: inherit;
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s, color 0.2s;
+}
+.view-opt:hover { background: rgba(255,255,255,0.1); }
+.view-opt.is-on {
+  background: rgba(226,207,166,0.92);
+  border-color: rgba(226,207,166,0.92);
+  color: #211b13;
+}
 .tune-head { display: flex; align-items: baseline; gap: 8px; padding: 0 2px 8px; }
 .tune-head b { font-size: 12px; letter-spacing: 0.08em; }
 .tune-head span { font-size: 9.5px; opacity: 0.45; letter-spacing: 0.04em; }
@@ -626,6 +678,6 @@
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261120f"></script>
+<script type="module" src="./main.js?v=20261120i"></script>
 </body>
 </html>

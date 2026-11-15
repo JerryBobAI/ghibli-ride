@@ -13,6 +13,12 @@ import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
 const INK = 0x3a3050; // 描边色。纯黑太脏，吉卜力的线一直是暖紫褐
 
+// 进页那一下点击常常是「放行被自动播放策略拦下的配乐」——用户以为只是让
+// 页面出声，这一下却漏进画布，变成「点空白 = 脱离跟随」，镜头莫名从鸟身上
+// 摘下来了。配乐那边手势一起就给这里打个标记，画布把这一次按压整段吃掉。
+// 模块级而不是闭包级：起播在音效块、吃事件在机位控制器，两个不同的闭包。
+let audioWakeGate = false;
+
 // ── toon 阶梯 ────────────────────────────────────────────────────
 // MeshToonMaterial 用纹理坐标 x = dotNL * 0.5 + 0.5 采样 gradientMap，
 // 所以 4 格 NearestFilter 就是 4 阶硬边明暗。数据纹理不参与色彩管理，值即灰度系数。
@@ -1805,8 +1811,11 @@ boot(
         d: '捏合 / 滚轮平时能撑到多广；加速时的额外张角见下一行' },
       { k: 'fovThr', label: '加速张角', min: 0, max: 40, step: 1, unit: '°', g: '镜头',
         d: '满油门 / 点鸟加速时视野在基准上再张开多少，这是速度感的主要来源；0 = 不张开' },
-      { k: 'aperture', label: '虚化光圈', min: 0, max: 2.5, step: 0.05, unit: '×', g: '镜头',
-        d: '跟随大鸟时背景虚化的强度。1× 是默认那档；0 = 全清晰，2.5× 只剩鸟是实的（自由视野不受影响）' },
+      // 光圈按摄影的 f 值给：数字越小、孔越大、虚化越强。内部统一换算成
+      // 1/N 的强度系数（薄透镜的弥散圆 ∝ 1/N），默认 f/2.8 就是之前那档 1×。
+      { k: 'aperture', label: '虚化光圈', min: 1, max: 22, step: 0.1, unit: '', g: '镜头',
+        fmt: (v) => `f/${(+v).toFixed(1)}`,
+        d: '跟随大鸟时背景虚化的强度，按光圈读数走：f/1 最虚（只剩鸟是实的），f/22 基本全清晰；默认 f/2.8。自由视野不受影响' },
       { k: 'radius', label: '飞行边界', min: 600, max: 3800, step: 50, unit: 'm', g: '范围',
         d: '离世界中心最远能飞多远。2800 左右到山脚，再往上就得爬坡——飞得进山体时鸟会被山托高，不会穿石头' },
       { k: 'ridgeClear', label: '山体净空', min: 5, max: 130, step: 5, unit: 'm', g: '范围',
@@ -1825,7 +1834,7 @@ boot(
       throttleMax: 2.2, throttleHold: 1.6, boostMul: 1.7,
       bank: 0.72, yawRate: 1.15, hold: 2.5, recover: 0.55, wingTurn: 34,
       diveAngle: 15, diveDur: 1.7, diveBoost: 0.55,
-      fovMin: 8, fovMax: 88, fovBase: 50, fovThr: 16, aperture: 1,
+      fovMin: 8, fovMax: 88, fovBase: 50, fovThr: 16, aperture: 2.8,
       radius: 2900, ridgeClear: 45, castleClear: 14, freeMaxY: 2600, freeMaxR: 3400,
       // 起飞默认放慢到 80：140 时整段只有 2 秒上下，读起来是「瞬间腾空、
       // 镜头一下拉远」。慢一点才像一只大鸟真的把自己抬起来。
@@ -1833,16 +1842,28 @@ boot(
       wheelLift: 0.25, freeMinY: 90, fovBaseLock: 0,
       ambience: 0.55,
     };
-    const TUNE_KEY = 'ghibli-ride.tuning.v1';
+    const TUNE_KEY = 'ghibli-ride.tuning.v2';
+    const TUNE_OLD_KEY = 'ghibli-ride.tuning.v1';
     const TUNING = { ...TUNE_DEF };
     const tuningLoad = () => {
       try {
-        const raw = localStorage.getItem(TUNE_KEY);
+        // v1 的 aperture 存的是「倍率」（0~2.5，默认 1），v2 改存 f 值（默认 2.8）。
+        // 直接照搬会把老用户的 1× 读成 f/1 —— 那是最大虚化，正好反了。
+        // 按 1/N 的换算把倍率折回 f 值，0 倍（全清晰）折到发散端 f/22。
+        const legacy = !localStorage.getItem(TUNE_KEY) && !!localStorage.getItem(TUNE_OLD_KEY);
+        const raw = localStorage.getItem(TUNE_KEY) || localStorage.getItem(TUNE_OLD_KEY);
         if (!raw) return;
         const saved = JSON.parse(raw);
         // 只认已知键：手改过的 localStorage 不该把一个 undefined 塞进物理量
         for (const k of Object.keys(TUNE_DEF)) {
           if (typeof saved[k] === 'number' && Number.isFinite(saved[k])) TUNING[k] = saved[k];
+        }
+        if (legacy) {
+          const mul = Math.max(TUNING.aperture, 0);
+          TUNING.aperture = mul > 0.04
+            ? THREE.MathUtils.clamp(2.8 / mul, 1, 22)
+            : 22;
+          tuningSave();
         }
       } catch { /* 隐私模式/localStorage 禁用：用默认值就完了，不必打扰用户 */ }
     };
@@ -1873,6 +1894,10 @@ boot(
       // 回正强度显示成秒：λ 加成换算成「偏航 900m 时的半衰期」（ln2 / (0.06 + λ)）。
       if (spec.k === 'recover') {
         row.val.textContent = `${(Math.LN2 / (0.06 + v)).toFixed(1)}s`;
+        return;
+      }
+      if (spec.fmt) {
+        row.val.textContent = spec.fmt(v);
         return;
       }
       row.val.textContent = `${spec.k === 'throttleMax' || spec.k === 'boostMul' ? '×' : ''}${(+v).toFixed(spec.step < 0.1 ? 2 : spec.step < 1 ? 1 : 0)}${spec.k === 'throttleMax' || spec.k === 'boostMul' ? '' : spec.unit}`;
@@ -2543,12 +2568,14 @@ boot(
     const _q = new THREE.Quaternion();
     const _panR = new THREE.Vector3();
     const _panU = new THREE.Vector3();
+    const _panF = new THREE.Vector3();   // 视线正前方（相机 -Z），⌥ 平移用它
     const _panE = new THREE.Euler(0, 0, 0, 'YXZ');
     const freeBasis = () => {
       _panE.set(freePitch, freeYaw, 0, 'YXZ');
       _q.setFromEuler(_panE);
       _panR.set(1, 0, 0).applyQuaternion(_q);
       _panU.set(0, 1, 0).applyQuaternion(_q);
+      _panF.set(0, 0, -1).applyQuaternion(_q);
     };
 
     // ── 点选：点鸟加速、点左翼左飞、点右翼右飞 ──────────────────
@@ -2817,14 +2844,35 @@ boot(
       _euler.setFromQuaternion(camera.quaternion, 'YXZ');
       freeYaw = _euler.y;
       freePitch = _euler.x;
-      toast('自由视野 · 拖拽环顾 · 右键平移 · 仍可驾驶 · I / 跟回按钮回大鸟');
+      toast('自由视野 · 拖拽环顾 · ⌥ 拖拽前后走 · 右键平移 · 仍可驾驶 · I 回大鸟');
     };
     followBtn?.addEventListener('click', () => {
       setFollow(true);
       toast('跟随镜头');
     });
+    // 设置页「视角」那页的入口：和 I / O / R / 跟回按钮走同一套函数，
+    // 不另存一份「当前用哪种视角」——两份状态早晚会打架。
+    addEventListener('ride:view', (e) => {
+      const d = e.detail || {};
+      if (typeof d.yaw === 'number') {
+        setFollow(true);
+        viewYaw = d.yaw;
+        viewPitch = 0;
+        return;
+      }
+      if (d.mode === 'free') enterFree();
+      else if (d.mode === 'follow') setFollow(true);
+    });
 
+    // 起播手势整段吞掉：pointerdown 记一笔，pointerup 跟着丢掉这次「点击」，
+    // 别让它读到 hitPart=null 就 enterFree()。只吞一次。
+    let wakeSwallow = false;
     dom.addEventListener('pointerdown', (e) => {
+      if (audioWakeGate) {
+        audioWakeGate = false;
+        wakeSwallow = true;
+        return;
+      }
       dragging = true;
       panning = e.button === 2;
       lastX = e.clientX;
@@ -2871,6 +2919,14 @@ boot(
         const k = 0.85 * (camera.fov / TUNING.fovBase);
         freePos.addScaledVector(_panR, -(e.clientX - lastX) * k);
         freePos.addScaledVector(_panU, (e.clientY - lastY) * k);
+      } else if (e.altKey) {
+        // ⌥ + 拖 = 在空间里自己走：上下拖前后（沿视线），左右拖横移。
+        // 符号按「推的方向就是走的方向」——和 ⌘+双指的升降/转向同一套，
+        // 别和右键的「抓着世界拖」混了：平移是挪画面，这个是挪自己。
+        freeBasis();
+        const k = 1.6 * (camera.fov / TUNING.fovBase);
+        freePos.addScaledVector(_panF, -(e.clientY - lastY) * k);
+        freePos.addScaledVector(_panR, (e.clientX - lastX) * k);
       } else {
         // 自由视野：拖的是视线。pitch 夹到 ±74°——不贴到 ±90°，
         // 那里 YXZ 欧拉角走极端，画面会翻。
@@ -2887,6 +2943,16 @@ boot(
     });
     dom.addEventListener('wheel', (e) => {
       e.preventDefault();
+      // ⌥ + 双指/滚轮 = 自由视野里在空间里走：上下推沿视线前后，左右推横移。
+      // 只在自由视野里接管——跟随视角的机位挂在鸟身上，搬它没有意义。
+      // 符号和拖拽那一路一致（推的方向 = 走的方向）。
+      if (!followCam && e.altKey) {
+        freeBasis();
+        const k = 1.6 * (camera.fov / TUNING.fovBase);
+        freePos.addScaledVector(_panF, e.deltaY * k);
+        freePos.addScaledVector(_panR, e.deltaX * k);
+        return;
+      }
       // ⌘ + 双指上下滑 = 升降，和 Q/E 同一路（driving 的门槛也一样）。
       // 一次滑动会连发几十个小 delta，所以按**增量**改高度：手指停住，
       // 高度就停在那儿，不会像按住键那样自己往上爬。
@@ -2952,6 +3018,8 @@ boot(
       }
     }, { passive: false });
     dom.addEventListener('pointerup', (e) => {
+      // 这一下是给配乐放行的，不是操作：连「点空白 / 点鸟」都不算
+      if (wakeSwallow) { wakeSwallow = false; return; }
       dragging = false;
       boostHold = false;
       panning = false;
@@ -2986,6 +3054,7 @@ boot(
       }
     });
     dom.addEventListener('pointercancel', () => {
+      wakeSwallow = false;
       dragging = false;
       boostHold = false;
       panning = false;
@@ -3840,9 +3909,11 @@ boot(
           ctx.pipeline.setFocus(Math.max(4, camera.position.distanceTo(bird.position)));
           if (bp) {
             const zoomIn = THREE.MathUtils.clamp((TUNING.fovBase - camera.fov) / 22, 0, 1);
-            // 用户可调的光圈：1× 是标定档，0 = 关景深，2.5× 只剩鸟是实的。
+            // 用户可调的光圈按 f 值存：强度 ∝ 1/N（薄透镜的弥散圆），
+            // 除以默认的 f/2.8 归到「1 = 标定档」。f/1 → 2.8 倍，f/22 → 0.13 倍。
             // 乘在这里而不是改管线配置——滑杆一动下一帧就生效，不用重建 pass。
-            bp.uniforms.aperture.value = 3.6e-6 * (1 - zoomIn * 0.9) * (TUNING.aperture ?? 1);
+            const fStop = THREE.MathUtils.clamp(TUNING.aperture ?? 2.8, 1, 22);
+            bp.uniforms.aperture.value = 3.6e-6 * (1 - zoomIn * 0.9) * (2.8 / fStop);
           }
         } else {
           // 自由视野里没有「主体」，焦点概念失效：焦点推远 + 光圈收到几乎全清晰，
@@ -3989,11 +4060,46 @@ boot(
   const tabs = {
     sound: document.getElementById('set-tab-sound'),
     tune: document.getElementById('set-tab-tune'),
+    view: document.getElementById('set-tab-view'),
   };
   const panes = {
     sound: document.getElementById('set-pane-sound'),
     tune: document.getElementById('set-pane-tune'),
+    view: document.getElementById('set-pane-view'),
   };
+  // 视角页的按钮：模式两档 + 机位预设。点一下走 window 事件进机位控制器
+  // （那边才有 setFollow / viewYaw），这里只负责把「现在选中哪一档」点亮。
+  const viewModeBtns = [...document.querySelectorAll('#set-pane-view [data-view]')];
+  const viewYawBtns = [...document.querySelectorAll('#set-pane-view [data-yaw]')];
+  const wrapPi = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  const syncView = () => {
+    const st = window.__demo?.controller?.state?.();
+    if (!st) return;
+    for (const b of viewModeBtns) {
+      const on = (b.dataset.view === 'follow') === st.followCam;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+    for (const b of viewYawBtns) {
+      // 拖动环顾攒出来的角度落在预设附近就算选中，免得点完一拖就全部灭掉
+      const on = st.followCam && Math.abs(wrapPi(st.viewYaw - +b.dataset.yaw)) < 0.1;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+  };
+  for (const b of viewModeBtns) {
+    b.addEventListener('click', () => {
+      window.dispatchEvent(new CustomEvent('ride:view', { detail: { mode: b.dataset.view } }));
+      syncView();
+    });
+  }
+  for (const b of viewYawBtns) {
+    b.addEventListener('click', () => {
+      window.dispatchEvent(new CustomEvent('ride:view',
+        { detail: { mode: 'follow', yaw: +b.dataset.yaw } }));
+      syncView();
+    });
+  }
   let curTab = 'sound';
   const setTab = (name) => {
     if (!panes[name]) name = 'sound';
@@ -4004,6 +4110,7 @@ boot(
       tabs[k]?.classList.toggle('is-on', on);
       tabs[k]?.setAttribute('aria-selected', String(on));
     }
+    if (name === 'view') syncView();
   };
   for (const [k, el] of Object.entries(tabs)) {
     el?.addEventListener('click', () => setTab(k));
@@ -4058,6 +4165,7 @@ boot(
     btn?.classList.toggle('is-active', open);
     if (open) {
       paint();
+      if (curTab === 'view') syncView();
       // 同一角上只开一张：气候面板在下面 48px，先收起来
       const cp = document.getElementById('climate-panel');
       if (cp) {
@@ -4067,8 +4175,27 @@ boot(
     }
   };
   btn?.addEventListener('click', () => toggle());
+  // 点面板外面 = 只收面板，这一下不准漏到画布上：漏下去就是「点空白 =
+  // 脱离跟随」，用户只是想把面板收起来，镜头却被顺带摘走了。
+  // 只吞落在画布上的那一下；点别的 HUD 按钮照常干活——它们本来就是一个
+  // 点击一个动作，不需要再点第二次。
+  let outsideSwallow = false;
+  document.addEventListener('pointerdown', (e) => {
+    if (panel.hidden) return;
+    if (panel.contains(e.target) || btn?.contains(e.target)) return;
+    toggle(false);
+    if (e.target instanceof HTMLCanvasElement) {
+      outsideSwallow = true;
+      e.stopPropagation();
+    }
+  }, true);
+  document.addEventListener('pointerup', (e) => {
+    if (!outsideSwallow) return;
+    outsideSwallow = false;
+    e.stopPropagation();
+  }, true);
   // QA / 调试把手：直接开设置到指定页，不用模拟两次点击
-  window.__settings = { toggle, setTab, tab: () => curTab };
+  window.__settings = { toggle, setTab, tab: () => curTab, syncView };
 
   sws.master?.addEventListener('click', () => window.__sound.set('master', !S.master));
   sws.bgm?.addEventListener('click', () => window.__sound.set('bgm', !S.bgm));
@@ -4212,6 +4339,15 @@ boot(
       // 合成事件（自动化测试/脚本）的 target 可能是 window，不是 Node——
       // contains 会直接抛 TypeError。真事件不会走到这条，但一条判断的事。
       if (e.target instanceof Node && btn.contains(e.target)) return;   // 按钮有自己的一套，别抢
+      // 落在画布上的这一下只有一个意思：让页面出声。给机位控制器打个标记，
+      // 让它把整段按压（down+up）吃掉——否则同一下点击读到「点空白」
+      // 就顺手切成了自由视野。HUD 上的按钮不算，它们有自己的动作。
+      // 800ms 兜底：事件没配成对（拖出画布、指针被取消）时标记不会留到
+      // 下一次真正的操作上。
+      if (e.target instanceof HTMLCanvasElement) {
+        audioWakeGate = true;
+        setTimeout(() => { audioWakeGate = false; }, 800);
+      }
       startNow();
     };
     const removeGestures = () => {
