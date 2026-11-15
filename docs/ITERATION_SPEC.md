@@ -1,7 +1,7 @@
 # 番外 11 · 季节 / 天气 / 光照预设 — 设计文档
 
 - 日期：2026-11-15
-- 作用域：`demos/11-ghibli-ride/`（骑着大鸟飞过城堡）
+- 作用域：``（骑着大鸟飞过城堡）
 - 状态：待评审
 
 ## 1. 背景与目标
@@ -54,7 +54,7 @@
 
 ## 4. 数据模型
 
-新文件 `demos/11-ghibli-ride/climate.js`：**纯数据 + 插值**，不 import three，
+新文件 `climate.js`：**纯数据 + 插值**，不 import three，
 不认识场景对象。它只回答「这一帧各参数应该是多少」。
 
 ### 4.1 三张表
@@ -386,7 +386,7 @@ uSnow, uSnowUp, uSnowLine, uWet, uIce, uSkyLow, uSkyHigh
 
 - 所有气候状态与粒子位置都是 `t` 的纯函数；过渡在 `?shot` 下瞬时完成。
 - 截图脚本继续用 `tools/shot.mjs`，URL 形如：
-  `demos/11-ghibli-ride/index.html?season=winter&weather=snow&light=golden&shot&t=8`。
+  `index.html?season=winter&weather=snow&light=golden&shot&t=8`。
 - `shot.mjs` 当前是字符串拼接 `+ '?shot&t='`，路径里若已带 query 会拼出两个 `?`。
   本轮把它改成 `URL.searchParams.set('shot', '')` / `set('t', T)`——
   对所有现有调用向后兼容，同时支持气候参数。
@@ -435,17 +435,17 @@ uSnow, uSnowUp, uSnowLine, uWet, uIce, uSkyLow, uSkyHigh
 
 新增：
 
-- `demos/11-ghibli-ride/climate.js` — 三张表 + `compose` + `ClimateDriver`
-- `demos/11-ghibli-ride/weather-fx.js` — 雨 / 雪粒子
+- `climate.js` — 三张表 + `compose` + `ClimateDriver`
+- `weather-fx.js` — 雨 / 雪粒子
 - `docs/superpowers/specs/2026-11-15-ghibli-seasons-weather-design.md` — 本文档
 
 修改：
 
-- `demos/11-ghibli-ride/world.js` — `cls` 批次列、`setClass`、`finish` 写 `aCls`、
+- `world.js` — `cls` 批次列、`setClass`、`finish` 写 `aCls`、
   shader 季节分级、水面天空色 / 结冰、`WU` 扩展、`uSunDir` 去 clone
-- `demos/11-ghibli-ride/main.js` — 气候驱动与 `apply`、天空 `uOvercast`、
+- `main.js` — 气候驱动与 `apply`、天空 `uOvercast`、
   光照 / 雾 / 云同步、键盘与 HUD 接线、`window.__climate`
-- `demos/11-ghibli-ride/index.html` — 气候胶囊与面板样式、`main.js?v=` 递增
+- `index.html` — 气候胶囊与面板样式、`main.js?v=` 递增
 - `tools/shot.mjs` — URL query 用 `searchParams` 合并（向后兼容）
 - `docs/09-toon-ride.md` — 新增「13. 季节、天气与光照」章节，更新参数表
 
