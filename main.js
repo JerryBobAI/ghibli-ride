@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261120n';
+import { buildWorld } from './world.js?v=20261120o';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -709,7 +709,8 @@ boot(
           varying vec3 vWP;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;
-          // 云网格只带旋转、不带缩放，所以 modelMatrix 的 3x3 可以直接转法线
+          // 云网格带旋转，季节还会做一次竖向拉伸；这里用 modelMatrix 转法线
+          // 只是近似（非等比缩放严格要逆置矩阵），边光方向会略偏——够用。
           vWN = normalize(mat3(modelMatrix) * normal);`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
@@ -738,6 +739,77 @@ boot(
             outgoingLight += uRimColor * back * (0.06 + 0.10 * rim);
           }`);
     };
+
+    // ── 四季云型 ───────────────────────────────────────────────
+    // 云只在启动时建一次（SDF 几何掏一次要几百毫秒），季节差异只能靠
+    // **缩放 + 显隐**表达，不重建几何。够用的三根轴：
+    //   c   这一层保留几成（按每团云的固定 hash 抽，不是整层开关）
+    //   sy  竖向拉伸：夏 1.3 = 塔状积云，冬 0.55 = 压扁的层云
+    //   s   整体大小：秋天的云更薄更小
+    //   y   高度修正（米）：夏云更高、冬云更低
+    // 每层顺序：[近景航线同高, 中景散云, 山谷低云, 高空积云顶]
+    const CLOUD_PROFILE = {
+      spring: [{ c: 1.00, sy: 1.00, s: 1.00, y: 0 }, { c: 1.00, sy: 1.00, s: 1.00, y: 0 },
+        { c: 0.85, sy: 0.95, s: 1.00, y: 0 }, { c: 0.90, sy: 1.00, s: 1.00, y: 0 }],
+      summer: [{ c: 1.00, sy: 1.15, s: 1.05, y: 10 }, { c: 1.00, sy: 1.30, s: 1.05, y: 20 },
+        { c: 1.00, sy: 1.10, s: 1.00, y: 10 }, { c: 1.00, sy: 1.35, s: 1.10, y: 30 }],
+      autumn: [{ c: 0.85, sy: 0.90, s: 0.95, y: 15 }, { c: 1.00, sy: 0.85, s: 0.95, y: 25 },
+        { c: 0.55, sy: 0.80, s: 0.95, y: 10 }, { c: 0.75, sy: 0.90, s: 0.90, y: 25 }],
+      winter: [{ c: 0.65, sy: 0.55, s: 0.90, y: -20 }, { c: 0.80, sy: 0.60, s: 0.90, y: -10 },
+        { c: 0.10, sy: 0.50, s: 0.90, y: -10 }, { c: 0.70, sy: 0.60, s: 0.90, y: 0 }],
+    };
+    // 天气那道乘数：下雪/阴雨时天空已经有一层阴云底，山谷里再飘着几团
+    // 晴天的白云，读起来就是「下雪天还挂着夏天的云」——把低云基本收干净。
+    const CLOUD_WX = {
+      clear: [1.00, 1.00, 1.00, 1.00],
+      overcast: [0.80, 0.90, 0.25, 0.80],
+      rain: [0.55, 0.70, 0.20, 0.60],
+      snow: [0.50, 0.55, 0.05, 0.55],
+    };
+    const cloudItems = [];
+    let cloudKey = '';
+    const applyCloudItem = (it) => {
+      const s = it.fade * it.size;
+      it.mesh.visible = it.fade > 0.02;
+      it.mesh.scale.set(s, s * it.sy, s);
+      it.mesh.position.y = it.baseY + it.ty;
+    };
+    // 只写目标值；实际缩放/显隐在 updateClouds 里缓动。
+    // 首帧（每团云第一次拿到目标）直接落在目标上：截图路径只跑几帧，
+    // 缓动会截到一半，`?shot&t=N` 就不是目标季节的样子了。
+    function cloudTargets(p) {
+      if (!cloudItems.length) { cloudKey = ''; return; }
+      const key = p.season + '|' + p.weather;
+      if (key === cloudKey) return;
+      cloudKey = key;
+      const prof = CLOUD_PROFILE[p.season] || CLOUD_PROFILE.spring;
+      const wx = CLOUD_WX[p.weather] || CLOUD_WX.clear;
+      for (const it of cloudItems) {
+        const pr = prof[it.ly];
+        it.tOn = it.h01 < pr.c * wx[it.ly] ? 1 : 0;
+        it.tSize = pr.s;
+        it.tSy = pr.sy;
+        it.ty = pr.y;
+        if (!it.init) {
+          it.init = true;
+          it.fade = it.tOn;
+          it.size = pr.s;
+          it.sy = pr.sy;
+          applyCloudItem(it);
+        }
+      }
+    }
+    // 季节/天气切换按指数缓动，约 2.5s 走完，和气候本身的过渡同一个节奏
+    function updateClouds(dt) {
+      if (dt <= 0 || !cloudItems.length) return;
+      const k = 1 - Math.exp(-1.2 * dt);
+      for (const it of cloudItems) {
+        it.fade += (it.tOn - it.fade) * k;
+        it.size += (it.tSize - it.size) * k;
+        it.sy += (it.tSy - it.sy) * k;
+        applyCloudItem(it);
+      }
+    }
 
     // 光柱的网格要能跟着太阳重摆。数组必须先于 applyClimate 存在：
     // 首帧那次 applyClimate 在光柱构建之前就跑（此刻数组还是空的）。
@@ -795,6 +867,9 @@ boot(
       world.uniforms.uIce.value = p.ice;
       world.uniforms.uSkyLow.value.fromArray(p.waterSkyLow);
       world.uniforms.uSkyHigh.value.fromArray(p.waterSkyHigh);
+
+      // 四季云型：这里只写目标，缩放/显隐的缓动在 updateClouds 里
+      cloudTargets(p);
     }
     applyClimate(climate.params);   // 首帧不能等 update：截图路径只跑几帧
 
@@ -881,17 +956,17 @@ boot(
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * Math.PI * 2 + crng.range(-0.35, 0.35);
         const rad = crng.range(950, 1600);
-        specs.push({ x: Math.cos(a) * rad, y: crng.range(300, 400), z: Math.sin(a) * rad, w: crng.range(85, 135), h: crng.range(55, 95), d: crng.range(70, 115), n: 48 });
+        specs.push({ ly: 0, x: Math.cos(a) * rad, y: crng.range(300, 400), z: Math.sin(a) * rad, w: crng.range(85, 135), h: crng.range(55, 95), d: crng.range(70, 115), n: 48 });
       }
       for (let i = 0; i < 12; i++) {
         const a = crng.range(0, Math.PI * 2);
         const rad = crng.range(1500, 2700);
-        specs.push({ x: Math.cos(a) * rad, y: crng.range(200, 560), z: Math.sin(a) * rad, w: crng.range(130, 260), h: crng.range(80, 155), d: crng.range(100, 190), n: 56 });
+        specs.push({ ly: 1, x: Math.cos(a) * rad, y: crng.range(200, 560), z: Math.sin(a) * rad, w: crng.range(130, 260), h: crng.range(80, 155), d: crng.range(100, 190), n: 56 });
       }
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2 + crng.range(-0.5, 0.5);
         const rad = crng.range(700, 1900);
-        specs.push({ x: Math.cos(a) * rad, y: crng.range(95, 165), z: Math.sin(a) * rad, w: crng.range(120, 210), h: crng.range(46, 80), d: crng.range(105, 185), n: 52 });
+        specs.push({ ly: 2, x: Math.cos(a) * rad, y: crng.range(95, 165), z: Math.sin(a) * rad, w: crng.range(120, 210), h: crng.range(46, 80), d: crng.range(105, 185), n: 52 });
       }
       // 高空积云顶：压在 680 以上，不挡视线，只负责把空镜头填掉。
       // 2026-11-15 整体上抬 120m：爬升上限放到 230 之后，鸟最高飞到 y≈616、
@@ -899,7 +974,7 @@ boot(
       for (let i = 0; i < 9; i++) {
         const a = (i / 9) * Math.PI * 2 + crng.range(-0.6, 0.6);
         const rad = crng.range(1000, 2300);
-        specs.push({ x: Math.cos(a) * rad, y: crng.range(700, 940), z: Math.sin(a) * rad, w: crng.range(140, 280), h: crng.range(85, 165), d: crng.range(120, 230), n: 58 });
+        specs.push({ ly: 3, x: Math.cos(a) * rad, y: crng.range(700, 940), z: Math.sin(a) * rad, w: crng.range(140, 280), h: crng.range(85, 165), d: crng.range(120, 230), n: 58 });
       }
       // 云不能挡在航线上。一团近景云就足够把整帧劈成两半，
       // 而且它离相机只有百来米，看上去像一堵白墙。
@@ -931,8 +1006,16 @@ boot(
         m.castShadow = false;
         m.receiveShadow = false;
         scene.add(m);
+        // 固定 hash 用黄金比序列算，不消耗 crng——否则每团云多抽一次，
+        // 后面所有云的形状/朝向全变，等于无端换了一个世界。
+        cloudItems.push({
+          mesh: m, ly: s.ly, baseY: s.y, h01: (cloudItems.length * 0.6180339887) % 1,
+          fade: 1, size: 1, sy: 1, tOn: 1, tSize: 1, tSy: 1, ty: 0, init: false,
+        });
       }
     }
+    // 建完之后立刻落位：首帧的 applyClimate 跑在云之前，那时 cloudItems 还是空的
+    cloudTargets(climate.params);
 
     // ── 体积光（云隙光）────────────────────────────────────────
     // 吉卜力天空里的光是**画出来的实体**：几道从云缝斜插下来的亮带，
@@ -1819,6 +1902,10 @@ boot(
     let viewYaw = 0;
     let viewYawOff = 0;
     let viewPitch = 0;
+    // 环顾之后自动归位的计时：最后一次拖拽 / 双指的时刻（performance.now）。
+    // 之前只有 R 键和重选预设会清零，随手拖一下镜头就永远停在那个角度，
+    // 预设还高亮着「正后方」但画面对不上——这就是「视角不是一直生效」。
+    let lastLookMs = -1e9;
     // 预设角是唯一落盘的视角状态：读坏了就当正面（0）。
     try {
       const saved = JSON.parse(localStorage.getItem(VIEW_KEY) || 'null');
@@ -1907,6 +1994,8 @@ boot(
       { k: 'aperture', label: '虚化光圈', min: 1, max: 22, step: 0.1, unit: '', g: '镜头',
         fmt: (v) => `f/${(+v).toFixed(1)}`,
         d: '跟随大鸟时背景虚化的强度，按光圈读数走：f/1 最虚（只剩鸟是实的），f/22 基本全清晰；默认 f/2.8。自由视野不受影响' },
+      { k: 'lookBack', label: '环顾归位', min: 0, max: 6, step: 0.5, unit: 's', g: '镜头',
+        d: '拖动 / 双指环顾后停手多久，镜头自动转回设置页选的那个机位（约 2 秒转回去）；0 = 不自动归位，只按 R 回正' },
       { k: 'radius', label: '飞行边界', min: 600, max: 3800, step: 50, unit: 'm', g: '范围',
         d: '离世界中心最远能飞多远。2800 左右到山脚，再往上就得爬坡——飞得进山体时鸟会被山托高，不会穿石头' },
       { k: 'ridgeClear', label: '山体净空', min: 5, max: 130, step: 5, unit: 'm', g: '范围',
@@ -1941,6 +2030,8 @@ boot(
       bank: 0.72, yawRate: 1.15, hold: 2.5, recover: 0.55, wingTurn: 34,
       diveAngle: 15, diveDur: 1.7, diveBoost: 0.55,
       fovMin: 8, fovMax: 88, fovBase: 50, fovThr: 16, aperture: 2.8,
+      // 环顾回位（秒）：默认 2s。手感页「镜头范围」里可调，0 = 关掉自动归位。
+      lookBack: 2.0,
       radius: 2900, ridgeClear: 45, castleClear: 14, freeMaxY: 2600, freeMaxR: 3400,
       // 起飞默认放慢到 80：140 时整段只有 2 秒上下，读起来是「瞬间腾空、
       // 镜头一下拉远」。慢一点才像一只大鸟真的把自己抬起来。
@@ -3092,6 +3183,7 @@ boot(
         if (viewYawOff > Math.PI) viewYawOff -= Math.PI * 2;
         else if (viewYawOff < -Math.PI) viewYawOff += Math.PI * 2;
         viewPitch = THREE.MathUtils.clamp(viewPitch - (e.clientY - lastY) * 0.004 * pg, -0.6, 0.9);
+        lastLookMs = performance.now();
       } else if (panning) {
         // 右键拖 = 平移：沿屏幕的右/上两个轴推机位，走多少像素就挪多少米。
         // 比例按 fov 缩放——长焦下同样的手速该走更短的路，否则一拖就飞过头。
@@ -3190,6 +3282,7 @@ boot(
         if (viewYawOff > Math.PI) viewYawOff -= Math.PI * 2;
         else if (viewYawOff < -Math.PI) viewYawOff += Math.PI * 2;
         viewPitch = THREE.MathUtils.clamp(viewPitch + e.deltaY * 0.0018 * pg, -0.6, 0.9);
+        lastLookMs = performance.now();
       } else {
         freeYaw += e.deltaX * 0.0022 * pg;
         if (freeYaw > Math.PI) freeYaw -= Math.PI * 2;
@@ -3518,6 +3611,8 @@ boot(
       // 驱动的插值时钟也吃 dt：截图路径 dt=0 时参数原地不动，
       // URL 组合已经直接进了构造函数，所以首帧就是目标帧。
       applyClimate(climate.update(dt));
+      // 云的季节缩放跟着 dt 缓动；截图路径 dt=0 直接跳过（首帧已 snap）
+      updateClouds(dt);
       // 粒子同样吃 t：位置是闭式解，与 dt 无关，截图路径 dt=0 也照样在动（按 t）。
       fx.update(t, climate.params);
       skyMat.uniforms.uTime.value = t;
@@ -4094,6 +4189,18 @@ boot(
         _camGoal.y += Math.sin(t * 0.91 + 1.3) * 0.42;
 
         // 用户偏移：绕鸟做 yaw/pitch（默认视角已经不错，这里只是微调）
+        // 停手 `lookBack` 秒后慢慢转回预设角：环顾是「临时看一眼」，
+        // 不是改机位——不然松手后预设一直亮着、画面却停在别处。
+        // 拖拽中（手指没抬）不衰减；`dt === 0` 的截图路径完全跳过，
+        // 保证 ?shot&t=N 的确定性一点不受墙上时钟影响。
+        if (dt > 0 && !dragging && TUNING.lookBack > 0 &&
+          performance.now() - lastLookMs > TUNING.lookBack * 1000) {
+          const k = 1 - Math.exp(-1.6 * dt);
+          viewYawOff -= viewYawOff * k;
+          viewPitch -= viewPitch * k;
+          if (Math.abs(viewYawOff) < 2e-3) viewYawOff = 0;
+          if (Math.abs(viewPitch) < 2e-3) viewPitch = 0;
+        }
         _camGoal.sub(bird.position);
         _camGoal.applyAxisAngle(_up, viewYaw + viewYawOff);
         _camGoal.applyAxisAngle(_right, viewPitch);
