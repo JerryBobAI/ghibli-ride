@@ -9,25 +9,23 @@
 <body>
 <div class="loader"><div class="loader-ring"></div></div>
 
-<!-- 右上角一行：跟回（只在脱离跟随时出现）→ 降落 → 配乐 → 手感。
-     跟回只在脱离跟随时出现，排在同一行最左边——它和起降是一类「动作」，
-     没有理由单独占一行。 -->
+<!-- 右上角一行：跟回（只在脱离跟随时出现）→ 配乐 → 手感 → 设置。
+     跟回只在脱离跟随时出现，排在同一行最左边——它和配乐/设置是一类「动作」，
+     没有理由单独占一行。起降挪到了右下角，和操作说明同一行（见 .hud-helpbar）。 -->
 <div class="hud hud-actions">
   <button class="hud-btn hud-follow" id="follow-btn" type="button" hidden>
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 11.5a8 8 0 1 1 3 6.1"/><path d="M4 4.6v6.9h6.9"/></svg></span><span class="lbl">跟回大鸟</span>
   </button>
-  <button class="hud-btn hud-rest" id="land-btn" type="button" aria-label="降落休息">
-    <span class="ico ico-land" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M5 20h14"/></svg></span>
-    <span class="ico ico-takeoff" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20V9"/><path d="M7.5 13.5 12 9l4.5 4.5"/><path d="M5 4h14"/></svg></span>
-    <span class="lbl">降落休息</span>
-  </button>
   <button class="hud-btn hud-audio" id="bgm-btn" type="button" aria-pressed="false" aria-label="配乐：关">
     <span class="ico ico-on" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L13 5.5v13L7.5 14.5H4z"/><path d="M16.6 9.4a3.7 3.7 0 0 1 0 5.2"/><path d="M19.4 6.8a7.4 7.4 0 0 1 0 10.4"/></svg></span>
     <span class="ico ico-off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L13 5.5v13L7.5 14.5H4z"/><path d="M17 9.5l5 5"/><path d="M22 9.5l-5 5"/></svg></span>
-    <span class="lbl">配乐 · 关</span>
+    <span class="lbl">配乐</span>
   </button>
   <button class="hud-btn" id="tune-btn" type="button" aria-label="手感参数面板">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="17" r="2"/></svg></span><span class="lbl">手感</span>
+  </button>
+  <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音">
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.4v2.2M12 18.4v2.2M3.4 12h2.2M18.4 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6"/></svg></span><span class="lbl">设置</span>
   </button>
 </div>
 <audio id="bgm" loop preload="auto">
@@ -44,15 +42,63 @@
   <source src="./assets/audio/11-takeoff-cue.ogg" type="audio/ogg">
 </audio>
 <div class="hud hud-title">
-  <div class="idx">EXTRA — SKY RIDE<span class="build">build 20261120b</span></div>
+  <div class="idx">EXTRA — SKY RIDE<span class="build">build 20261120c</span></div>
   <h1>骑着大鸟飞过城堡</h1>
   <p>平涂色块、体积积云与逆光轮廓。看点：卡通渲染的形，而不是写实的光。</p>
 </div>
-<!-- 说明按「一条一条」排版：每项一个 .k，整条 nowrap，只在条目之间换行。
-     一整串文字按空格断，会出现「⌘+双指上下升 / 降」这种把词组切开的断点。 -->
-<div class="hud hud-hint">
-  <span class="hint-kb"><span class="k">WASD/方向键 驾驶</span><span class="k">QE 升降</span><span class="k">⌘+双指上下 升降</span><span class="k">⌘+双指左右 转向</span><span class="k">⌘+⇧+双指上下 油门</span><span class="k">空格 俯冲</span><span class="k">拖动 转视野</span><span class="k">捏合 变焦</span><span class="k">点/按住身子 加速</span><span class="k">点翼 转弯</span><span class="k">L 降落</span><span class="k">T 起飞</span><span class="k">I 大鸟视角</span><span class="k">O 自由视角</span><span class="k">R 回正视角</span><span class="k">M 配乐</span><span class="k">P 手感面板</span><span class="k">1-4 换季</span><span class="k">5 天气</span><span class="k">6 光照</span></span>
-  <span class="hint-tc"><span class="k">拖动 转视野</span><span class="k">捏合 变焦</span><span class="k">点/按住身子 加速</span><span class="k">点翼 转弯</span><span class="k">右上角 起降/配乐/手感/气候</span></span>
+<!-- 右下角常驻只有两颗：起降 + 说明。说明不再把 20 条键位摊成两行文字——
+     那行常驻在画面上像页脚，反而没人读。收成 i 图标，点开/悬停是一张
+     分组多行的卡片（驾驶 / 视角 / 起降 / 气候 / 面板），每组一行一条。 -->
+<div class="hud hud-helpbar">
+  <button class="hud-btn hud-rest" id="land-btn" type="button" aria-label="降落">
+    <span class="ico ico-land" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M5 20h14"/></svg></span>
+    <span class="ico ico-takeoff" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20V9"/><path d="M7.5 13.5 12 9l4.5 4.5"/><path d="M5 4h14"/></svg></span>
+    <span class="lbl">降落</span>
+  </button>
+  <button class="hud-btn hud-help" id="help-btn" type="button" aria-expanded="false" aria-controls="help-panel" aria-label="操作说明">
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.4" r="0.95" fill="currentColor" stroke="none"/></svg></span>
+  </button>
+</div>
+<div class="hud help-panel" id="help-panel" hidden>
+  <div class="help-head"><b>操作说明</b><span>点击 i 固定 · Esc 关闭</span></div>
+  <div class="help-body">
+    <div class="help-grp">
+      <div class="help-grp-k">驾驶</div>
+      <div class="help-row"><span class="help-key">W A S D / ↑ ↓ ← →</span><span class="help-dsc">驾驶</span></div>
+      <div class="help-row"><span class="help-key">Q / E</span><span class="help-dsc">升降</span></div>
+      <div class="help-row"><span class="help-key">空格</span><span class="help-dsc">俯冲</span></div>
+      <div class="help-row"><span class="help-key">点 / 按住身子</span><span class="help-dsc">加速</span></div>
+      <div class="help-row"><span class="help-key">点翼</span><span class="help-dsc">转弯</span></div>
+      <div class="help-row help-kb"><span class="help-key">⌘ + 双指上下</span><span class="help-dsc">升降</span></div>
+      <div class="help-row help-kb"><span class="help-key">⌘ + 双指左右</span><span class="help-dsc">转向</span></div>
+      <div class="help-row help-kb"><span class="help-key">⌘ + ⇧ + 双指上下</span><span class="help-dsc">油门</span></div>
+    </div>
+    <div class="help-grp">
+      <div class="help-grp-k">视角</div>
+      <div class="help-row"><span class="help-key">拖动</span><span class="help-dsc">转视野</span></div>
+      <div class="help-row"><span class="help-key">捏合 / 滚轮</span><span class="help-dsc">变焦</span></div>
+      <div class="help-row"><span class="help-key">点空白</span><span class="help-dsc">自由视野 · 环顾</span></div>
+      <div class="help-row help-kb"><span class="help-key">I / O</span><span class="help-dsc">跟随 / 自由视野</span></div>
+      <div class="help-row help-kb"><span class="help-key">R</span><span class="help-dsc">视角复位</span></div>
+    </div>
+    <div class="help-grp">
+      <div class="help-grp-k">起降</div>
+      <div class="help-row"><span class="help-key">L / T</span><span class="help-dsc">降落 / 起飞</span></div>
+      <div class="help-row"><span class="help-key">右下角按钮</span><span class="help-dsc">降落 / 起飞</span></div>
+    </div>
+    <div class="help-grp">
+      <div class="help-grp-k">气候</div>
+      <div class="help-row help-kb"><span class="help-key">1 – 4</span><span class="help-dsc">春 · 夏 · 秋 · 冬</span></div>
+      <div class="help-row help-kb"><span class="help-key">5 / 6</span><span class="help-dsc">换天气 / 换光照</span></div>
+      <div class="help-row"><span class="help-key">右上胶囊</span><span class="help-dsc">气候面板</span></div>
+    </div>
+    <div class="help-grp">
+      <div class="help-grp-k">面板</div>
+      <div class="help-row"><span class="help-key">P</span><span class="help-dsc">手感参数</span></div>
+      <div class="help-row"><span class="help-key">M</span><span class="help-dsc">配乐开关</span></div>
+      <div class="help-row"><span class="help-key">,</span><span class="help-dsc">设置 · 声音</span></div>
+    </div>
+  </div>
 </div>
 <div class="hud hud-mode" role="status" aria-live="polite"></div>
 <!-- 气候胶囊单独一颗，挂在动作行下面：它是一直显示的「当前预设」，
@@ -77,6 +123,38 @@
   <div class="cli-row"><span class="cli-k">光照</span>
     <button data-dim="light" data-value="afternoon">午后</button>
     <button data-dim="light" data-value="golden">黄金时刻</button>
+  </div>
+</div>
+<!-- 设置：只放声音。三个开关（总开关 / 配乐 / 环境音）加两根音量，
+     写在 localStorage 里，进页默认全开——用户关过一次才算「他说不要」。 -->
+<div class="hud sound-panel" id="sound-panel" hidden>
+  <div class="tune-head"><b>设置</b><span>声音 · 自动记住</span></div>
+  <div class="sound-body">
+    <div class="sound-row">
+      <span class="sound-k">声音总开关</span>
+      <button class="sw" id="sw-master" type="button" role="switch" aria-checked="true" aria-label="声音总开关"></button>
+    </div>
+    <div class="sound-sep"></div>
+    <div class="sound-row">
+      <span class="sound-k">背景音乐</span>
+      <button class="sw" id="sw-bgm" type="button" role="switch" aria-checked="true" aria-label="背景音乐"></button>
+    </div>
+    <div class="sound-row sound-vol">
+      <span class="sound-k">音乐音量</span>
+      <input type="range" id="vol-bgm" min="0" max="1" step="0.05" value="1" aria-label="背景音乐音量">
+      <span class="sound-v" id="vol-bgm-v">100%</span>
+    </div>
+    <div class="sound-sep"></div>
+    <div class="sound-row">
+      <span class="sound-k">环境音</span>
+      <button class="sw" id="sw-amb" type="button" role="switch" aria-checked="true" aria-label="环境音"></button>
+    </div>
+    <div class="sound-row sound-vol">
+      <span class="sound-k">环境音量</span>
+      <input type="range" id="vol-amb" min="0" max="1" step="0.05" value="0.55" aria-label="环境音量">
+      <span class="sound-v" id="vol-amb-v">55%</span>
+    </div>
+    <div class="sound-note">风声跟空速走，雨雪跟气候走；总开关同时管两路。</div>
   </div>
 </div>
 <style>
@@ -192,26 +270,70 @@
 .hud-audio.waiting { color: var(--text); border-color: rgba(226,207,166,0.5); }
 .hud-audio.waiting .ico { animation: bgm-wait 1.8s ease-in-out infinite; }
 @keyframes bgm-wait { 0%, 100% { opacity: 1; } 50% { opacity: 0.26; } }
-/* 操作说明压在地面/树上，浅色字直接糊进背景。给一层很淡的底，圆角跟按钮走。
-   宽度不放开：这行键位有 1100px 长，撑满就是一条页脚横条——收成右下角
-   两行的小卡片才像「贴在场景上的一张说明」。 */
-.hud-hint {
+/* 右下角常驻条：起降 + 说明，两颗一排。底部对齐，说明在右——手指/鼠标
+   最后落的位置就是这两个高频道具。 */
+.hud-helpbar {
   right: 20px;
   bottom: 18px;
-  max-width: min(720px, 74vw);
-  padding: 10px 16px;
-  border-radius: 16px;
-  background: rgba(10,11,14,0.32);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  color: rgba(233,230,223,0.74);
-  text-align: right;
-  line-height: 1.9;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-/* 每条键位整块不拆：`⌘+双指上下 升降` 被拆成两行读起来就不是一句话了。
-   分隔点挂在后一项的 ::before 上，换行时它跟着后一项走，不会孤零零留在行尾。 */
-.hud-hint .k { white-space: nowrap; }
-.hud-hint .k + .k::before { content: '·'; margin: 0 7px; opacity: 0.4; }
+.hud-helpbar .hud-btn { pointer-events: auto; }
+/* 说明按钮是纯图标：圆形，和第 2 个字的起降按钮同高 */
+.hud-help .ico svg { width: 16px; height: 16px; }
+/* 说明卡片：多行、分组、左键右意的两列。贴着常驻条上方 10px，
+   最大高度扣掉上下常驻元素，内部滚动——手机上不会顶到天气胶囊。 */
+.help-panel {
+  right: 20px;
+  bottom: 68px;
+  width: 292px;
+  max-height: min(66vh, calc(100vh - 140px));
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px 12px;
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 14px;
+  background: rgba(10,11,14,0.74);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: var(--text);
+  pointer-events: auto;
+  overflow: hidden;
+}
+.help-panel[hidden] { display: none; }
+.help-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 0 2px 6px; }
+.help-head b { font-size: 12px; letter-spacing: 0.08em; }
+.help-head span { font-size: 9px; opacity: 0.42; letter-spacing: 0.02em; }
+.help-body { overflow-y: auto; padding-right: 4px; min-height: 0; }
+.help-body::-webkit-scrollbar { width: 4px; }
+.help-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 2px; }
+.help-grp { padding: 6px 0 2px; }
+.help-grp + .help-grp { border-top: 1px solid rgba(255,255,255,0.07); }
+.help-grp-k {
+  padding: 0 2px 3px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  opacity: 0.44;
+}
+.help-row {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) 1fr;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 2px;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.help-key {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: rgba(216,201,166,0.92);
+  white-space: nowrap;
+}
+.help-dsc { color: rgba(233,230,223,0.78); text-align: right; }
 /* 机位切换提示：只闪两秒。常驻文字会把画面读成说明书 */
 .hud-mode {
   left: 50%;
@@ -269,7 +391,8 @@
 .tune-row { display: grid; grid-template-columns: 72px 1fr 58px; align-items: center; gap: 6px; padding: 2px 0; }
 .tune-k { font-size: 10.5px; letter-spacing: 0.02em; opacity: 0.86; white-space: nowrap; }
 .tune-v { font-size: 10px; text-align: right; opacity: 0.62; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.tune-row input[type="range"] {
+.tune-row input[type="range"],
+.sound-row input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
@@ -279,7 +402,8 @@
   outline: none;
   cursor: pointer;
 }
-.tune-row input[type="range"]::-webkit-slider-thumb {
+.tune-row input[type="range"]::-webkit-slider-thumb,
+.sound-row input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 11px;
   height: 11px;
@@ -309,6 +433,68 @@
   transition: background 0.2s, border-color 0.2s;
 }
 .tune-foot button:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.34); }
+/* 设置面板：只放声音三项 + 两根音量。和手感面板同角同宽，同一时间只开一张。 */
+.sound-panel {
+  top: 70px;
+  right: 24px;
+  width: 268px;
+  padding: 12px 12px 10px;
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 14px;
+  background: rgba(10,11,14,0.74);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: var(--text);
+  font-family: var(--mono);
+  pointer-events: auto;
+}
+.sound-panel[hidden] { display: none; }
+.sound-body { display: flex; flex-direction: column; }
+.sound-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 2px;
+}
+.sound-vol { grid-template-columns: 62px 1fr 38px; }
+.sound-k { font-size: 10.5px; letter-spacing: 0.02em; opacity: 0.86; white-space: nowrap; }
+.sound-v { font-size: 10px; text-align: right; opacity: 0.62; font-variant-numeric: tabular-nums; }
+.sound-sep { height: 1px; margin: 5px 2px; background: rgba(255,255,255,0.08); }
+.sound-note { padding: 9px 2px 0; font-size: 9.5px; line-height: 1.45; color: rgba(233,230,223,0.55); }
+/* 总开关关掉：下面两组压暗但仍可点（先关总开关再调音量是常见顺序） */
+.sound-panel.is-muted .sound-body > *:not(:first-child) { opacity: 0.4; }
+/* 开关：一个 34×19 的胶囊，滑钮走位。状态只认 aria-checked——读屏、
+   键盘、视觉三处同源，不会出现「看着开的其实关着」。 */
+.sw {
+  position: relative;
+  width: 34px;
+  height: 19px;
+  padding: 0;
+  border: 1px solid rgba(255,255,255,0.22);
+  border-radius: 999px;
+  background: rgba(255,255,255,0.08);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.2s, border-color 0.2s;
+}
+.sw::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: rgba(233,230,223,0.72);
+  transition: transform 0.2s, background 0.2s;
+}
+.sw[aria-checked="true"] {
+  background: rgba(226,207,166,0.9);
+  border-color: rgba(226,207,166,0.9);
+}
+.sw[aria-checked="true"]::after { transform: translateX(14px); background: #211b13; }
+.sw:focus-visible { outline: 2px solid rgba(226,207,166,0.92); outline-offset: 2px; }
 @media (max-width: 720px) {
   /* 一行五颗在窄屏会顶到标题：标题下沉到动作行下面，仍然贴左 */
   .hud-title { top: 70px; left: 16px; max-width: 62vw; }
@@ -321,22 +507,22 @@
   .hud-climate { top: 64px; right: 16px; }
   .climate-panel { top: 108px; right: 16px; }
 }
-/* 竖屏：键位说明换成触屏那几条。
-   键盘/触控板那串 11 项在 390px 宽里会折成一根 190px 高的竖条，直接糊住半屏；
-   而手机用户根本用不上 ⌘+双指。桌面那串藏起来，只留拖/捏/点。 */
-.hint-tc { display: none; }
+/* 竖屏 / 触屏：说明卡片里键盘、触控板那几行没有意义（手机没有键盘），
+   收起来；留在卡片里的都是手指真能做的动作。 */
+.help-kb { display: none; }
+@media (min-width: 721px) and (pointer: fine) {
+  .help-kb { display: grid; }
+}
 @media (max-width: 720px) {
-  .hud-hint {
-    max-width: calc(100vw - 32px);
+  .hud-helpbar { right: 16px; bottom: 14px; gap: 6px; }
+  .help-panel {
     right: 16px;
-    bottom: 14px;
-    padding: 10px 14px;
-    text-align: right;
-    line-height: 1.75;
-    letter-spacing: 0.08em;
+    bottom: 62px;
+    width: calc(100vw - 32px);
+    max-width: 330px;
+    max-height: 62vh;
   }
-  .hint-kb { display: none; }
-  .hint-tc { display: inline; }
+  .sound-panel { width: calc(100vw - 40px); right: 20px; top: 64px; }
   /* 构建号单独占一行：和 idx 挤在一行会折成「build」+ 一串数字两截 */
   .hud-title .build { display: block; margin: 3px 0 0; letter-spacing: 0.06em; }
 }
@@ -399,6 +585,6 @@
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261120b"></script>
+<script type="module" src="./main.js?v=20261120c"></script>
 </body>
 </html>
