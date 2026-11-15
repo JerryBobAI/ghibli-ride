@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261120o';
+import { buildWorld } from './world.js?v=20261120u';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -1979,6 +1979,8 @@ boot(
         d: '俯冲最深那一刻最多再快几倍。它同时管「视野张开」和「前冲距离」，是速度感的读数' },
       { k: 'walkSpeed', label: '走路速度', min: 1.5, max: 20, step: 0.5, unit: ' m/s', g: '走路',
         d: '落地后按方向键走多快（⇧ 快走 ×2）；起飞后不起作用。5 以下像散步，10 以上是快步跑' },
+      { k: 'walkRange', label: '草地可走', min: 10, max: 240, step: 5, unit: ' m', g: '走路',
+        d: '就地落脚后，以落点为圆心能走多远；走路速度调高时把它一起放大才跑得开。落地在台面上不受这个限制（可以在城堡院子里绕墙走）' },
       { k: 'landSpeed', label: '降落速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
         d: '进场航线按这个速度折算时长：调小 = 慢慢绕过去（镜头更长），调大 = 一头扎下来' },
       { k: 'takeoffSpeed', label: '起飞速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
@@ -1995,15 +1997,17 @@ boot(
         fmt: (v) => `f/${(+v).toFixed(1)}`,
         d: '跟随大鸟时背景虚化的强度，按光圈读数走：f/1 最虚（只剩鸟是实的），f/22 基本全清晰；默认 f/2.8。自由视野不受影响' },
       { k: 'lookBack', label: '环顾归位', min: 0, max: 6, step: 0.5, unit: 's', g: '镜头',
-        d: '拖动 / 双指环顾后停手多久，镜头自动转回设置页选的那个机位（约 2 秒转回去）；0 = 不自动归位，只按 R 回正' },
+        d: '拖动 / 双指环顾后停手多久，镜头开始自动转回设置页选的那个机位；0 = 不自动归位，只按 R 回正' },
+      { k: 'lookBackDur', label: '归位时长', min: 0.4, max: 8, step: 0.2, unit: 's', g: '镜头',
+        d: '自动归位这段转场要花多久（按走到 95% 算）：调长像自然回眸，调短像松手弹回去。归位开关在上面那行' },
       { k: 'radius', label: '飞行边界', min: 600, max: 3800, step: 50, unit: 'm', g: '范围',
         d: '离世界中心最远能飞多远。2800 左右到山脚，再往上就得爬坡——飞得进山体时鸟会被山托高，不会穿石头' },
       { k: 'ridgeClear', label: '山体净空', min: 5, max: 130, step: 5, unit: 'm', g: '范围',
         d: '贴近近山时，鸟至少比山面高出多少米；调小能贴山脊飞，调大则更早被托起来' },
       { k: 'castleClear', label: '建筑净空', min: 4, max: 60, step: 2, unit: 'm', g: '范围',
         d: '飞过城堡（主堡/角塔/城墙）时至少留多高；压到 4m 就是贴着塔尖掠过（鸟不会穿模，只是贴得近）' },
-      { k: 'freeMaxY', label: '机位最高', min: 200, max: 4000, step: 50, unit: 'm', g: '范围',
-        d: '点空白脱离跟随后，自由相机能升到多高' },
+      { k: 'freeMaxY', label: '机位最高', min: 200, max: 10000, step: 100, unit: 'm', g: '范围',
+        d: '点空白脱离跟随后，自由相机能升到多高。高空看云海时可以拉到几千；太大不会自动用，得自己推' },
       { k: 'freeMaxR', label: '机位最远', min: 500, max: 3800, step: 50, unit: 'm', g: '范围',
         d: '点空白脱离跟随后，自由相机能离世界中心多远' },
     ];
@@ -2030,14 +2034,16 @@ boot(
       bank: 0.72, yawRate: 1.15, hold: 2.5, recover: 0.55, wingTurn: 34,
       diveAngle: 15, diveDur: 1.7, diveBoost: 0.55,
       fovMin: 8, fovMax: 88, fovBase: 50, fovThr: 16, aperture: 2.8,
-      // 环顾回位（秒）：默认 2s。手感页「镜头范围」里可调，0 = 关掉自动归位。
-      lookBack: 2.0,
+      // 环顾回位：lookBack = 停手后等多久开始归位（0 = 关掉），
+      // lookBackDur = 归位这段转场走 95% 要几秒（越长越像自然回眸）。
+      lookBack: 2.0, lookBackDur: 2.0,
       radius: 2900, ridgeClear: 45, castleClear: 14, freeMaxY: 2600, freeMaxR: 3400,
       // 起飞默认放慢到 80：140 时整段只有 2 秒上下，读起来是「瞬间腾空、
       // 镜头一下拉远」。慢一点才像一只大鸟真的把自己抬起来。
       landSpeed: 130, takeoffSpeed: 80,
       // 走路 4m/s 对一只翼展 22m 的鸟几乎看不出来在动，默认提到 6；⇧ ×2
-      walkSpeed: 6,
+      // walkRange：就地落脚后的草地活动半径（台面落地走的是院子环带，不受它管）
+      walkSpeed: 6, walkRange: 40,
       wheelLift: 0.25, freeMinY: 90, fovBaseLock: 0,
       ambience: 0.55,
     };
@@ -2306,8 +2312,28 @@ boot(
     const groundPos = new THREE.Vector3();     // 手动走路的脚底锚点
     // 走路速度走手感参数（走路速度），不再写死常量：4m/s 对翼展 22m 的鸟
     // 太慢，默认 6，面板里 1.5~20 随便调；⇧ 仍然 ×2。
-    const PAD_WALK_R = 7.4;                    // 台面半宽 10.4，留出鸟身余量
-    const GRASS_WALK_R = 26;                   // 就地落脚后能在草坡上走多远
+    // 台面是 20.8m×20.8m 的方板（半宽 10.4）：按**方板**判在不在台上，
+    // 不用内切圆——圆半径只有 7.4 时，走出去那 3m 人还压在板上，
+    // 脚下却已经按草地高度算，鸟会陷进木板里。
+    const PAD_DECK_HALF = 10.3;
+    // 台面落地后的可走范围是「城堡基座—城墙」之间的环形空地，一圈约 600m：
+    // 走路速度拉到 20m/s 时，21m 的台面 0.4 秒就撞边（读起来像没走动），
+    // 环形跑道上却能一直跑。
+    // 外圈不能贴到城墙：落地机位是「鸟外侧 24m」的固定挂距，鸟 r=136 时
+    // 相机就顶到墙体内表面（rw 139），实测被迫收到 18m、鸟占满画幅。
+    // 114 + 24 ≈ 138，正好留在墙内。
+    const YARD_WALK_IN = 76;                    // 城堡基座 r=74，再留 2m
+    const YARD_WALK_OUT = 114;                  // 机位挂距决定的上限，见上
+    // 不能站的地方：水里、城堡体量上、院子里的井/马厩/草垛。
+    const walkBlocked = (x, z) => {
+      if (world.heightAt(x, z) < -1.2) return true;
+      if (castleTopAt(x, z) > -1e8) return true;
+      for (const b of world.yardBlocks || []) {
+        const dx = x - b[0], dz = z - b[1];
+        if (dx * dx + dz * dz < b[2] * b[2]) return true;
+      }
+      return false;
+    };
     const _walkF = new THREE.Vector3();
     const _walkR = new THREE.Vector3();
     const _walkDir = new THREE.Vector3();
@@ -2745,12 +2771,35 @@ boot(
           lastCapture = { kind: isMp4 ? 'mp4' : 'webm', name, bytes: blob.size, w, h, at: Date.now() };
           toast(`录屏已保存 · ${name}`);
         } else toast('录屏为空');
+        recSync();
       };
       recorder.start(1000);
+      recT0 = performance.now();
+      recTick();
+      clearInterval(recTimer);
+      recTimer = setInterval(recTick, 500);
+      recSync();
       const res = `${w}×${h}`;
-      toast(`录屏开始 ${res} · ${isMp4 ? 'MP4' : 'WebM'} · 再按两次 P 结束`);
+      toast(`录屏开始 ${res} · ${isMp4 ? 'MP4' : 'WebM'} · 点右上红方块结束`);
     };
     const stopRec = () => { if (recorder && recorder.state !== 'inactive') recorder.stop(); };
+
+    // 录屏常驻条：录到第几秒 + 一颗红方块。键盘 P P 和按钮走同一个 stopRec，
+    // 状态只有一个来源（recorder），条只是在旁边照出一个影子。
+    const recBar = document.getElementById('rec-bar');
+    const recClock = document.getElementById('rec-clock');
+    let recT0 = 0, recTimer = 0;
+    const recSync = () => {
+      const on = !!recorder;
+      recBar.hidden = !on;
+      if (!on) { clearInterval(recTimer); recTimer = 0; }
+      window.dispatchEvent(new CustomEvent('ride:capture', { detail: { recording: on } }));
+    };
+    const recTick = () => {
+      const s = Math.max(0, Math.floor((performance.now() - recT0) / 1000));
+      recClock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    };
+    document.getElementById('rec-stop')?.addEventListener('click', () => stopRec());
     // QA 把手：headless 里读最后一笔产物和录制状态，不必翻下载目录
     window.__capture = {
       shot: () => { shotPending = true; },
@@ -3845,7 +3894,17 @@ boot(
         const ms = (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0);
         if ((mv || ms) && !groundWalkInit) {
           groundWalkInit = true;
-          groundPos.set(bird.position.x, groundFree ? groundAnchor.y : PAD_STAND, bird.position.z);
+          // 起点要取「上一帧站的位置」，不能读 bird.position：飞行块的积分每帧
+          // 先跑一遍、把鸟写到航线上，到这儿读到的其实是几百米外的航线点
+          // （旧版靠台面 7.4m 的硬钳把这个错点拉回来，所以一直没暴露）。
+          // 没按键时两个分支的站位都是解析式：台面是小椭圆，草坡钉在落点。
+          if (groundFree) {
+            groundPos.copy(groundAnchor);
+          } else {
+            const w0 = t * 0.24;
+            groundPos.set(PAD_POS.x + Math.cos(w0) * 4.2 * er, PAD_STAND,
+              PAD_POS.z + Math.sin(w0) * 2.9 * er);
+          }
           groundWalkYaw = groundFree ? groundYaw : Math.atan2(-_gFwd.x, -_gFwd.z);
         }
         if ((mv || ms) && groundWalkInit) groundManual = true;
@@ -3864,6 +3923,7 @@ boot(
           if (moving) _walkDir.normalize();
           if (dt > 0) {
             const spd = TUNING.walkSpeed * (keys.has('fast') ? 2 : 1);
+            const px0 = groundPos.x, pz0 = groundPos.z;
             if (moving) {
               groundPos.addScaledVector(_walkDir, spd * dt);
               const wantYaw = Math.atan2(-_walkDir.x, -_walkDir.z);
@@ -3875,26 +3935,57 @@ boot(
             } else {
               groundStrideW = Math.max(0, groundStrideW - dt * 4);
             }
-            // 边界：台面不许走下木板；草地按落点画一个活动圈。
-            // 高度每帧按地面重取——草坡上走会自然高高低低，不会踩进土里。
+            // 边界与地面。
+            // ① 就地落脚：以落点为圆心的活动圈（手感页「草地可走」），
+            //    水里和城堡上不能站。
+            // ② 台面落地：走出木板就下到院子里，可走范围是城堡基座与城墙
+            //    之间的环形空地（见 YARD_WALK_IN/OUT）。超界只夹半径、不动
+            //    角度——切向的分量照样走，贴着环带边缘推 W 会沿边滑行，
+            //    而不是钉在原地。
+            // 高度每帧按地面重取：草坡上走会自然高高低低，不会踩进土里。
+            // 撞到挡路物（水里/城堡墩/井）时按单轴拆开再试一次：整步回退会
+            // 「整个人钉住」，贴着塔楼墩推 S 明明还有切向可以去。这是
+            // 平台跳跃游戏最常见的分轴滑动。
             if (groundFree) {
               const dx = groundPos.x - groundAnchor.x, dz = groundPos.z - groundAnchor.z;
               const d = Math.hypot(dx, dz);
-              if (d > GRASS_WALK_R) {
-                groundPos.x = groundAnchor.x + (dx / d) * GRASS_WALK_R;
-                groundPos.z = groundAnchor.z + (dz / d) * GRASS_WALK_R;
+              if (d > TUNING.walkRange) {
+                groundPos.x = groundAnchor.x + (dx / d) * TUNING.walkRange;
+                groundPos.z = groundAnchor.z + (dz / d) * TUNING.walkRange;
+              }
+              if (walkBlocked(groundPos.x, groundPos.z)) {
+                if (!walkBlocked(groundPos.x, pz0)) groundPos.z = pz0;
+                else if (!walkBlocked(px0, groundPos.z)) groundPos.x = px0;
+                else { groundPos.x = px0; groundPos.z = pz0; }
               }
               groundPos.y = groundAt(groundPos.x, groundPos.z) + STAND_OFF;
               groundBaseY = groundPos.y;
             } else {
-              const dx = groundPos.x - PAD_POS.x, dz = groundPos.z - PAD_POS.z;
-              const d = Math.hypot(dx, dz);
-              if (d > PAD_WALK_R) {
-                groundPos.x = PAD_POS.x + (dx / d) * PAD_WALK_R;
-                groundPos.z = PAD_POS.z + (dz / d) * PAD_WALK_R;
+              let rr = Math.hypot(groundPos.x, groundPos.z);
+              let rrC = THREE.MathUtils.clamp(rr, YARD_WALK_IN, YARD_WALK_OUT);
+              if (rrC !== rr) {
+                groundPos.x *= rrC / rr;
+                groundPos.z *= rrC / rr;
               }
-              groundPos.y = PAD_STAND;
-              groundBaseY = PAD_STAND;
+              if (walkBlocked(groundPos.x, groundPos.z)) {
+                if (!walkBlocked(groundPos.x, pz0)) groundPos.z = pz0;
+                else if (!walkBlocked(px0, groundPos.z)) groundPos.x = px0;
+                else { groundPos.x = px0; groundPos.z = pz0; }
+                rr = Math.hypot(groundPos.x, groundPos.z);
+                rrC = THREE.MathUtils.clamp(rr, YARD_WALK_IN, YARD_WALK_OUT);
+                if (rrC !== rr) {
+                  groundPos.x *= rrC / rr;
+                  groundPos.z *= rrC / rr;
+                }
+              }
+              const onPad = Math.max(Math.abs(groundPos.x - PAD_POS.x),
+                Math.abs(groundPos.z - PAD_POS.z)) <= PAD_DECK_HALF;
+              // 上下台面有 1.35m 落差：直接切换高度是瞬移，按指数靠近
+              // 让它读成「跨了一步」。λ=12 大约 0.25s 到位。
+              const yWant = onPad ? PAD_STAND : groundAt(groundPos.x, groundPos.z) + STAND_OFF;
+              groundPos.y += (yWant - groundPos.y) * (1 - Math.exp(-12 * dt));
+              if (Math.abs(yWant - groundPos.y) < 0.02) groundPos.y = yWant;
+              groundBaseY = groundPos.y;
             }
           }
           bird.position.copy(groundPos);
@@ -4195,7 +4286,9 @@ boot(
         // 保证 ?shot&t=N 的确定性一点不受墙上时钟影响。
         if (dt > 0 && !dragging && TUNING.lookBack > 0 &&
           performance.now() - lastLookMs > TUNING.lookBack * 1000) {
-          const k = 1 - Math.exp(-1.6 * dt);
+          // λ 由「归位时长」换算：走到 95% 约 3τ，τ = 1/λ ⇒ λ = 3 / 时长。
+          // 2s 对应 λ≈1.5，和原来写死的 1.6 基本一档；调长更像自然回眸。
+          const k = 1 - Math.exp(-(3 / Math.max(0.2, TUNING.lookBackDur)) * dt);
           viewYawOff -= viewYawOff * k;
           viewPitch -= viewPitch * k;
           if (Math.abs(viewYawOff) < 2e-3) viewYawOff = 0;
@@ -4341,6 +4434,15 @@ boot(
         camera.rotation.set(freePitch, freeYaw, 0, 'YXZ');
       }
 
+      // 自由机位能升到几千米：远裁剪面跟着相机高度放宽，否则地面先被裁掉，
+      // 画面里剩一块圆形地面漂在天空球的云海色里——那道硬边一眼是穿帮。
+      // 平时仍是 4200，只有升高才放宽，近景的深度精度不受影响。
+      const farWant = Math.min(30000, Math.max(4200, camera.position.y * 2.0 + 1200));
+      if (Math.abs(camera.far - farWant) > farWant * 0.02) {
+        camera.far = farWant;
+        camera.updateProjectionMatrix();
+      }
+
       // ── 景深 ──
       // 焦点锁鸟（主体永远清楚）。但滚轮拉长焦看地面时要收光圈：
       // 「放大看清村镇和城堡」是这条片子的硬需求，长焦下还压一档虚化，
@@ -4450,6 +4552,8 @@ boot(
         // 就地落地：groundFree 表示这次落在草地上而不是起降台；
         // clearance 是脚下净空（地形/山体/城堡顶取最高，不含鸟自身高度）。
         groundFree,
+        // 走路：起点锚、是否被方向键接管、脚底锚（QA 验「按住方向键到底有没有位移」）
+        groundManual, groundPos: groundPos.toArray(),
         clearance: bird.position.y - groundAt(bird.position.x, bird.position.z),
         anchor: groundAnchor.toArray(),
         cam: camera.position.toArray(),
@@ -4505,11 +4609,13 @@ boot(
     sound: document.getElementById('set-tab-sound'),
     tune: document.getElementById('set-tab-tune'),
     view: document.getElementById('set-tab-view'),
+    cap: document.getElementById('set-tab-cap'),
   };
   const panes = {
     sound: document.getElementById('set-pane-sound'),
     tune: document.getElementById('set-pane-tune'),
     view: document.getElementById('set-pane-view'),
+    cap: document.getElementById('set-pane-cap'),
   };
   // 视角页的按钮：模式两档 + 机位预设。点一下走 window 事件进机位控制器
   // （那边才有 setFollow / viewYaw），这里只负责把「现在选中哪一档」点亮。
@@ -4545,6 +4651,27 @@ boot(
       syncView();
     });
   }
+  // 截图 / 录屏页：键盘 P / P P 在手机上没有，这里给两颗按钮。
+  // 状态只在录屏那一侧（window.__capture / 常驻条），按钮文字跟着
+  // ride:capture 事件改——不自己存一份「开没开」。
+  const capShot = document.getElementById('cap-shot');
+  const capRec = document.getElementById('cap-rec');
+  const syncCap = () => {
+    const on = !!window.__capture?.recording;
+    capRec?.classList.toggle('is-on', on);
+    if (capRec) capRec.textContent = on ? '停止录屏' : '开始录屏';
+  };
+  // 落盘提示由截图那一侧自己弹（`截图已保存 · 文件名`），这里不重复弹
+  capShot?.addEventListener('click', () => { window.__capture?.shot(); });
+  capRec?.addEventListener('click', () => {
+    const cap = window.__capture;
+    if (!cap) return;
+    if (cap.recording) cap.stop(); else cap.start();
+    syncCap();
+  });
+  addEventListener('ride:capture', syncCap);
+  syncCap();
+
   let curTab = 'sound';
   const setTab = (name) => {
     if (!panes[name]) name = 'sound';
@@ -4556,6 +4683,7 @@ boot(
       tabs[k]?.setAttribute('aria-selected', String(on));
     }
     if (name === 'view') syncView();
+    if (name === 'cap') syncCap();
   };
   for (const [k, el] of Object.entries(tabs)) {
     el?.addEventListener('click', () => setTab(k));

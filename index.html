@@ -15,13 +15,23 @@
      气候胶囊原来挂在动作行下面一层，现在并进这一行，让右上角只有一条线。
      起降挪到了右下角，和操作说明同一行（见 .hud-helpbar）。 -->
 <div class="hud hud-actions">
+  <!-- 录屏常驻条：开录就一直待在右上动作行里（和跟回/气候/设置同一行），
+       设置面板从这一行下面展开，所以盖不住它。红方块随手结束。 -->
+  <div class="rec-bar" id="rec-bar" hidden>
+    <span class="rec-dot" aria-hidden="true"></span>
+    <span class="rec-txt">录屏中</span>
+    <span class="rec-clock" id="rec-clock">0:00</span>
+    <button class="rec-stop" id="rec-stop" type="button" aria-label="停止录屏">
+      <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="1" y="1" width="8" height="8" rx="1.2"/></svg>
+    </button>
+  </div>
   <button class="hud-btn hud-follow" id="follow-btn" type="button" hidden>
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 11.5a8 8 0 1 1 3 6.1"/><path d="M4 4.6v6.9h6.9"/></svg></span><span class="lbl">跟回大鸟</span>
   </button>
   <button class="hud-climate" id="climate-btn" type="button" aria-expanded="false">
     <span id="climate-label">☀ 夏 · 晴 · 午后</span>
   </button>
-  <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音 · 手感 · 视角">
+  <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音 · 视角 · 手感 · 截图录屏">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.41 3.45L13.59 3.45L13.55 6.2L15 6.8L16.93 4.83L19.17 7.07L17.2 9L17.8 10.45L20.55 10.41L20.55 13.59L17.8 13.55L17.2 15L19.17 16.93L16.93 19.17L15 17.2L13.55 17.8L13.59 20.55L10.41 20.55L10.45 17.8L9 17.2L7.07 19.17L4.83 16.93L6.8 15L6.2 13.55L3.45 13.59L3.45 10.41L6.2 10.45L6.8 9L4.83 7.07L7.07 4.83L9 6.8L10.45 6.2Z"/><circle cx="12" cy="12" r="3.05"/></svg></span><span class="lbl">设置</span>
   </button>
 </div>
@@ -93,13 +103,14 @@
     </div>
     <div class="help-grp">
       <div class="help-grp-k">面板</div>
-      <div class="help-row"><span class="help-key">,</span><span class="help-dsc">设置 · 声音 / 视角 / 手感</span></div>
+      <div class="help-row"><span class="help-key">,</span><span class="help-dsc">设置 · 声音 / 视角 / 手感 / 截图录屏</span></div>
       <div class="help-row"><span class="help-key">M</span><span class="help-dsc">配乐开关</span></div>
     </div>
     <div class="help-grp">
       <div class="help-grp-k">截图</div>
       <div class="help-row"><span class="help-key">P</span><span class="help-dsc">截图 · 存到下载目录</span></div>
       <div class="help-row"><span class="help-key">P P</span><span class="help-dsc">录屏开始 / 结束 · MP4</span></div>
+      <div class="help-row"><span class="help-key">右上红方块</span><span class="help-dsc">录屏中随时结束</span></div>
     </div>
   </div>
 </div>
@@ -133,6 +144,7 @@
     <button class="set-tab is-on" id="set-tab-sound" type="button" role="tab" aria-selected="true" aria-controls="set-pane-sound">声音</button>
     <button class="set-tab" id="set-tab-view" type="button" role="tab" aria-selected="false" aria-controls="set-pane-view">视角</button>
     <button class="set-tab" id="set-tab-tune" type="button" role="tab" aria-selected="false" aria-controls="set-pane-tune">手感</button>
+    <button class="set-tab" id="set-tab-cap" type="button" role="tab" aria-selected="false" aria-controls="set-pane-cap">截图</button>
   </div>
   <div class="set-pane" id="set-pane-sound" role="tabpanel" aria-labelledby="set-tab-sound">
     <div class="sound-body">
@@ -183,6 +195,16 @@
     </div>
     <div class="sound-note">机位跟着这个预设走，刷新后仍记得。拖动 / 双指只是临时环顾（不改预设），R 回到预设。自由视野里驾驶键改开镜头：WASD 前后左右、QE 升降、Shift 加速（⌥ + 拖拽同效）；鸟交给自动驾驶接着飞。</div>
   </div>
+  <!-- 截图 / 录屏：手机上没有 P 键，这两颗就是触屏入口。按钮文字由
+       main.js 按录屏状态改（开始录屏 / 停止录屏）。 -->
+  <div class="set-pane set-pane-cap" id="set-pane-cap" role="tabpanel" aria-labelledby="set-tab-cap" hidden>
+    <div class="view-k">画面产物</div>
+    <div class="view-opts">
+      <button class="view-opt" id="cap-shot" type="button">截一张图</button>
+      <button class="view-opt" id="cap-rec" type="button">开始录屏</button>
+    </div>
+    <div class="sound-note">截库存 PNG、录屏存 MP4（设备不支持时退回 WebM），都落到「下载」目录。录屏期间右上常驻一条提示，点那颗红方块随时结束；键盘上仍是 P / P P。</div>
+  </div>
 </div>
 <style>
 /* 只属于这一页：站点级样式表不因为一个番外新增规则 */
@@ -212,6 +234,55 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+/* 录屏常驻条：动作行里的一颗（不是独立的 .hud ——那样会被 position:fixed
+   从 flex 行里摘出去）。红点在呼吸：只动透明度、不动尺寸，否则整条字跟着抖。 */
+.rec-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  padding: 6px 7px 6px 12px;
+  border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 999px;
+  background: rgba(10,11,14,0.62);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.rec-bar[hidden] { display: none; }
+.rec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e5533f;
+  box-shadow: 0 0 6px rgba(229,83,63,0.75);
+  animation: recPulse 1.6s ease-in-out infinite;
+}
+@keyframes recPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+.rec-clock { font-variant-numeric: tabular-nums; opacity: 0.78; }
+/* 红色方块 = 停止。做成按钮而不是纯图标：触屏上没有「按 P 两下」 */
+.rec-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 8px;
+  background: rgba(214,72,55,0.92);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.2s;
+}
+.rec-stop:hover { background: #f0644f; }
+.rec-stop svg { width: 10px; height: 10px; fill: #fff; }
+@media (prefers-reduced-motion: reduce) {
+  .rec-dot { animation: none; }
 }
 /* 行内按钮必须自己接事件：.hud 默认 pointer-events:none（整页拖拽靠 canvas） */
 .hud-btn {
@@ -581,6 +652,9 @@
   /* 气候胶囊也在这一行里，跟按钮同一档缩放；面板挂在行走完的位置下面 */
   .hud-climate { padding: 8px 10px; font-size: 11px; letter-spacing: 0.02em; }
   .climate-panel { top: 62px; right: 16px; }
+  /* 录屏条跟着动作行一起缩：窄屏右让 16、上边距 62 正好在按钮底下 */
+  .rec-bar { font-size: 10.5px; gap: 5px; padding: 5px 6px 5px 9px; }
+  .rec-stop { width: 24px; height: 24px; }
 }
 /* 竖屏 / 触屏：说明卡片里键盘、触控板那几行没有意义（手机没有键盘），
    收起来；留在卡片里的都是手指真能做的动作。 */
@@ -659,6 +733,6 @@
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261120o"></script>
+<script type="module" src="./main.js?v=20261120u"></script>
 </body>
 </html>
