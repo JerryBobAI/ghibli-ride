@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261120u';
+import { buildWorld } from './world.js?v=20261120w';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -1929,6 +1929,9 @@ boot(
     let freeYaw = 0;
     let freePitch = 0;
     const freePos = new THREE.Vector3();
+    // 自由机位升降的长按加速：同方向按住越久，爬升/下降越快（见 update 那一支）
+    let freeLiftHold = 0;
+    let freeLiftDir = 0;
     const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
     // 自由机位的键盘状态：只认这几个键，且焦点不在按钮/输入框上时才吃
     const keys = new Set();
@@ -2309,6 +2312,11 @@ boot(
     let groundStride = 0;                      // 步态相位（只给腿摆动用）
     let groundStrideW = 0;                     // 步幅权重 0~1
     let groundWalkYaw = 0;                     // 走路时的机头朝向
+    let groundStepT = 0;                       // 脚步节拍：距下一步的计时
+    let groundStepFlip = 0;                    // 左右脚交替（音高微差）
+    // 地面追尾机位的方位：null = 还没接上（每次进入 ground 复位，见 setRest）。
+    // 停着时用固定机位 azG；玩家一走路它就绕到行走方向背后（见相机段）。
+    let groundCamAz = null;
     const groundPos = new THREE.Vector3();     // 手动走路的脚底锚点
     // 走路速度走手感参数（走路速度），不再写死常量：4m/s 对翼展 22m 的鸟
     // 太慢，默认 6，面板里 1.5~20 随便调；⇧ 仍然 ×2。
@@ -2562,6 +2570,9 @@ boot(
         liftBounce = 0; liftBounceV = 0; liftAtLim = false;
       }
       restWStart = restW;
+      // 每次落地/起飞换相位：地面追尾方位重新接住（进入 ground 时置空，
+      // 相机段第一帧拿 azG 起步）。
+      if (phase === 'ground' || phase === 'ascend') groundCamAz = null;
       _restFrom.copy(bird.position);
       _restFromQ.copy(bird.quaternion);
       _restFwd.copy(_fwd);
@@ -2739,9 +2750,31 @@ boot(
       if (!dom.captureStream || !window.MediaRecorder) { toast('这台设备不支持录屏'); return; }
       let stream;
       try { stream = dom.captureStream(60); } catch { toast('录屏不可用'); return; }
+      // 声音：画面轨只有 canvas 的像素。环境音走 __ambience 的 WebAudio 图，
+      // BGM / 起降 cue 也接进那张图混成一条音轨（见 captureStream 的注释）。
+      // 拿不到就静音录——不能因为声音失败把整个录屏挡下来。
+      let hasAudio = false;
+      try {
+        const aStream = window.__ambience?.captureStream?.();
+        for (const tr of aStream?.getAudioTracks?.() || []) { stream.addTrack(tr); hasAudio = true; }
+      } catch (err) { console.warn('[rec] audio', err); }
       // 优先 MP4（H.264）：Chrome 126+ 的 MediaRecorder 已经能直接封装 MP4，
-      // 移动端相册/剪辑软件都认。不支持时退回 webm，不静默失败。
-      const mimes = [
+      // 移动端相册/剪辑软件都认。带音轨时优先 AAC——MP4 里的 Opus 在
+      // QuickTime / iOS 相册里打不开；AAC 不被支持时再退回不声明音频编码
+      // （浏览器自己挑，一般是 Opus，仍能播），最后才是 webm。
+      // 最佳分辨率 = canvas 的绘制缓冲原尺寸（captureStream 默认就是它，
+      // 也就是 devicePixelRatio × 窗口）。码率按像素数给：0.12 bit/px/帧，
+      // 1080p60 约 15Mbps，2× DPR 的 2560×1600 约 30Mbps；夹在 12~40Mbps。
+      const mimes = hasAudio ? [
+        'video/mp4;codecs=avc1.640028,mp4a.40.2',
+        'video/mp4;codecs=avc1,mp4a.40.2',
+        'video/mp4;codecs=avc1.640028',
+        'video/mp4;codecs=avc1',
+        'video/mp4',
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm',
+      ] : [
         'video/mp4;codecs=avc1.640028',
         'video/mp4;codecs=avc1',
         'video/mp4',
@@ -2749,17 +2782,22 @@ boot(
         'video/webm;codecs=vp8',
         'video/webm',
       ];
-      const mime = mimes.find((m) => window.MediaRecorder.isTypeSupported?.(m));
-      const isMp4 = !!mime && mime.startsWith('video/mp4');
-      // 最佳分辨率 = canvas 的绘制缓冲原尺寸（captureStream 默认就是它，
-      // 也就是 devicePixelRatio × 窗口）。码率按像素数给：0.12 bit/px/帧，
-      // 1080p60 约 15Mbps，2× DPR 的 2560×1600 约 30Mbps；夹在 12~40Mbps。
       const w = dom.width || 1920, h = dom.height || 1080;
       const bps = Math.round(Math.min(40e6, Math.max(12e6, w * h * 60 * 0.12)));
-      try {
-        recorder = new MediaRecorder(stream,
-          mime ? { mimeType: mime, videoBitsPerSecond: bps } : undefined);
-      } catch { toast('录屏不可用'); return; }
+      let mime = null;
+      for (const m of mimes) {
+        if (!window.MediaRecorder.isTypeSupported?.(m)) continue;
+        try {
+          recorder = new MediaRecorder(stream, { mimeType: m, videoBitsPerSecond: bps });
+          mime = m;
+          break;
+        } catch { /* 声明支持但真构造失败：换下一条 */ }
+      }
+      if (!mime) {
+        // 一条都不声明也要录：让浏览器自己挑默认容器
+        try { recorder = new MediaRecorder(stream); } catch { toast('录屏不可用'); return; }
+      }
+      const isMp4 = (mime || recorder.mimeType || '').startsWith('video/mp4');
       recChunks = [];
       recorder.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
       recorder.onstop = () => {
@@ -2780,7 +2818,7 @@ boot(
       recTimer = setInterval(recTick, 500);
       recSync();
       const res = `${w}×${h}`;
-      toast(`录屏开始 ${res} · ${isMp4 ? 'MP4' : 'WebM'} · 点右上红方块结束`);
+      toast(`录屏开始 ${res} · ${isMp4 ? 'MP4' : 'WebM'}${hasAudio ? ' · 含声音' : ''} · 点右上红方块结束`);
     };
     const stopRec = () => { if (recorder && recorder.state !== 'inactive') recorder.stop(); };
 
@@ -3987,6 +4025,26 @@ boot(
               if (Math.abs(yWant - groundPos.y) < 0.02) groundPos.y = yWant;
               groundBaseY = groundPos.y;
             }
+            // 脚步：按**实际走过的距离**起步——顶着墙推 W 不动，就没有脚步。
+            // 步频跟速度走但做了钳制：20m/s 时 0.32s 一步，不会变成一串蜂鸣。
+            const stepD = Math.hypot(groundPos.x - px0, groundPos.z - pz0);
+            const stepGap = THREE.MathUtils.clamp(0.95 - spd * 0.045, 0.32, 0.95);
+            if (stepD > 0.02) {
+              groundStepT += dt;
+              if (groundStepT >= stepGap) {
+                groundStepT = 0;
+                groundStepFlip ^= 1;
+                const onDeck = Math.max(Math.abs(groundPos.x - PAD_POS.x),
+                  Math.abs(groundPos.z - PAD_POS.z)) <= PAD_DECK_HALF;
+                window.__ambience?.step?.({
+                  side: groundStepFlip ? 1 : -1,
+                  k: Math.min(1, 0.4 + spd / 14),
+                  wood: onDeck,
+                });
+              }
+            } else {
+              groundStepT = stepGap;   // 站住：下一步一迈腿就响
+            }
           }
           bird.position.copy(groundPos);
           bird.position.y += Math.abs(Math.sin(t * 2.1)) * 0.16 * er
@@ -4173,8 +4231,28 @@ boot(
         const elF = Math.asin(THREE.MathUtils.clamp(_fwd.y, -1, 1));
         const elG = Math.asin(THREE.MathUtils.clamp(_gFwd.y, -1, 1));
         const el = Math.min(elF + (elG - elF) * restW, 0.38);  // 0.38rad ≈ 22°
-        // 地面：机位是架好的固定机位，方位一律 azG（跟航向会绕鸟公转）
+        // 地面：停着时是架好的固定机位（方位 azG，不跟鸟的机头转——鸟在台面
+        // 上会自己转圈，跟航向就成了绕着鸟公转）；但只要玩家自己在走，镜头
+        // 就该绕到行走方向背后——「固定后方跟随」要的是追尾，不是把相机钉死
+        // 在一个罗盘方位上。停下后停在当前方位，不弹回 azG（弹回去像被拽一把）。
         const groundW = restPhase === 'ground' ? 1 : 0;
+        if (groundW && groundStrideW > 0.05) {
+          if (groundCamAz === null) groundCamAz = azG;
+          // 机位不在鸟正后方：横向错开 8+8·restW=16m、挂距 24m，视线中轴比
+          // 机位方位偏 atan(16/24)≈34°。追尾要追的是**屏幕中轴**，所以目标
+          // 方位得减掉这个偏角——不减的话，按 W 走路的方向（按视线算）永远
+          // 比机位多偏 34°，镜头会一直原地打转，走直线也在转圈。
+          const azSide = Math.atan2(8.0 + 8.0 * restW, 24);
+          let dW = (groundWalkYaw - azSide) - groundCamAz;
+          dW = Math.atan2(Math.sin(dW), Math.cos(dW));
+          // 差角超过 ~100°（按 S 倒退）不追：镜头留在原地看它朝自己走来，
+          // 比甩 180° 自然。限速 1.4rad/s → 压着 A/D 走出来的是一道弧，
+          // 不是原地打转（移动方向按相机算，追尾会把这个偏差一直续上）。
+          const chase = 1 - _s01((Math.abs(dW) - 1.7) / 0.5);
+          const step = THREE.MathUtils.clamp(
+            dW * (1 - Math.exp(-4 * dt)) * chase, -1.4 * dt, 1.4 * dt);
+          groundCamAz += step;
+        }
         const hl = Math.hypot(_fwd.x, _fwd.z);
         // 再来一道**高度闸**：鸟还在院墙里时（起降台到塔尖有 55m），机位必须
         // 留在 azG 那一侧——院里的鸟被塔楼挡住，镜头跟着航向转过去就是
@@ -4186,7 +4264,9 @@ boot(
         // 不参与平滑（否则按键转向会拖泥带水）。
         let dH = Math.atan2(-_fwd.x, -_fwd.z) - azG;
         dH = Math.atan2(Math.sin(dH), Math.cos(dH));
-        const azBaseGoal = azG + dH * hw;
+        // 地面这一支用追尾方位（没接过就是固定机位 azG）；空中照旧 azG+航迹。
+        const azGround = groundW ? (groundCamAz === null ? azG : groundCamAz) : azG;
+        const azBaseGoal = azGround + dH * hw;
         if (dt <= 0 || camAzS === null) {
           camAzS = azBaseGoal;          // 截图路径：方位必须是 t 的纯函数
         } else {
@@ -4415,12 +4495,25 @@ boot(
           const mv = keys.has('fwd') - keys.has('back');
           const ms = keys.has('right') - keys.has('left');
           const mu = keys.has('up') - keys.has('down');
-          if (mv || ms || mu) {
+          if (mv || ms) {
             freeBasis();
             const sp = (keys.has('fast') ? 3.2 : 1) * 55 * dt;
             if (mv) freePos.addScaledVector(_panF, mv * sp);
             if (ms) freePos.addScaledVector(_panR, ms * sp);
-            if (mu) freePos.y += mu * sp;
+          }
+          if (mu) {
+            // 升降单独长按加速：恒定的 55m/s 从巡航高度按到 6800 要近两分钟，
+            // 读起来就是「按了没反应、到顶了」。同方向按住 2.5s 内速度平滑
+            // 抬到 8 倍（440m/s），Shift 再 ×3.2；松开或换方向从 55 重新起算。
+            freeLiftHold = mu === freeLiftDir ? freeLiftHold + dt : 0;
+            freeLiftDir = mu;
+            const r = Math.min(1, freeLiftHold / 2.5);
+            const ramp = r * r * (3 - 2 * r);   // smoothstep：起步不突兀
+            const sp = (keys.has('fast') ? 3.2 : 1) * 55 * (1 + 7 * ramp) * dt;
+            freePos.y += mu * sp;
+          } else {
+            freeLiftHold = 0;
+            freeLiftDir = 0;
           }
           // 钳制：钻到地形下面会看到一片空洞，飞出世界半径会看到边界
           freePos.y = THREE.MathUtils.clamp(freePos.y, TUNING.freeMinY, TUNING.freeMaxY);
@@ -5091,6 +5184,8 @@ boot(
   let ctx = null;
   let built = false;
   let master = null;
+  let stepNoise = null;     // 脚步用的白噪底（build 时挂上）
+  let stepCount = 0;        // QA：一共踩了几步
   let windBP = null, windMid = null, windLow = null, windHigh = null;
   let rainGain = null, snowGain = null;
   let waterBP = null, waterGain = null, waterBody = null;
@@ -5132,6 +5227,7 @@ boot(
 
     const white = noise(false);
     const brown = noise(true);
+    stepNoise = white;
 
     windBP = ctx.createBiquadFilter();
     windBP.type = 'bandpass';
@@ -5195,6 +5291,44 @@ boot(
   // 0.35s 的目标时间 ≈ 一次呼吸：慢到听不出阶梯，快到速度变化跟得上。
   const set = (param, v) => param.setTargetAtTime(v, ctx.currentTime, 0.35);
 
+  // 脚步声：低频「咚」+ 一小撮摩擦噪声，整段 <0.2s。翼展 22m 的鸟，体量感
+  // 全靠 60Hz 的尾巴撑住；草地是闷的摩擦，木板多一层亮的箱响。
+  // side 让左右脚有一点点音高差，k 是力度（跟走路速度）。每步新建节点、
+  // 自己停——不常驻振荡器，停下来就没有底噪。
+  const step = ({ side = 1, k = 1, wood = false } = {}) => {
+    if (!built || hidden || !ctx || ctx.state !== 'running') return;
+    stepCount++;
+    const t0 = ctx.currentTime;
+    const f0 = (wood ? 132 : 104) * (1 + side * 0.05);
+    const g = ctx.createGain();
+    g.connect(master);
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime((wood ? 0.95 : 0.8) * k, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + (wood ? 0.15 : 0.19));
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(f0, t0);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 0.45, t0 + 0.13);
+    osc.connect(g);
+    osc.start(t0);
+    osc.stop(t0 + 0.2);
+    if (stepNoise) {
+      const n = ctx.createBufferSource();
+      n.buffer = stepNoise;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = wood ? 1500 : 850;   // 木板更亮、草地更闷
+      bp.Q.value = 0.7;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0, t0);
+      ng.gain.linearRampToValueAtTime((wood ? 0.17 : 0.12) * k, t0 + 0.006);
+      ng.gain.exponentialRampToValueAtTime(0.001, t0 + 0.09);
+      n.connect(bp).connect(ng).connect(master);
+      // 每次换一段随机起点，避免每步的噪声波形一模一样（听成「复读」）
+      n.start(t0, Math.random() * 3.5, 0.1);
+    }
+  };
+
   document.addEventListener('visibilitychange', () => {
     hidden = document.hidden;
     if (!ctx) return;
@@ -5222,6 +5356,13 @@ boot(
   // 10Hz 足够：耳朵分辨不出 100ms 的音量台阶，而每帧算一遍纯属浪费。
   setInterval(() => {
     if (!built) return;
+    // 录屏混音里元素那几路的增益跟着播放音量走（元素捕获拿到的是音量前的
+    // 信号，不跟的话静音了照样录到声音）。放在早退之前：总开关关掉时
+    // 这几路也得跟着降到 0。
+    for (const [el, g] of capGains) {
+      const want = el.muted ? 0 : el.volume;
+      if (Math.abs(g.gain.value - want) > 0.002) g.gain.value = want;
+    }
     const st = window.__demo?.controller?.state?.();
     const p = window.__climate?.params;
     const vol = st?.tuning?.ambience ?? 0.55;
@@ -5279,11 +5420,42 @@ boot(
     set(waterBody.gain, clamp(water * 0.45 * lap, 0, 1));
   }, 100);
 
+  // 录屏要带声音：canvas.captureStream 只有画面。环境音本来就在这张 WebAudio
+  // 图里，挂一个媒体目的地就是「你听到什么就录什么」的副本。BGM 和两段起降
+  // cue 是三个 <audio>，各自 captureStream 后再接进同一张图（MediaStream 源
+  // 不占元素、不改变播放路径）；几个不同来源的流并不成一条轨，必须先在这里
+  // 混好，MediaRecorder 才只带一条音轨。
+  let capDest = null;
+  const capGains = new Map();
+  const captureStream = () => {
+    if (!build()) return null;
+    if (!capDest) {
+      capDest = ctx.createMediaStreamDestination();
+      master.connect(capDest);
+    }
+    for (const el of document.querySelectorAll('audio')) {
+      if (capGains.has(el) || typeof el.captureStream !== 'function') continue;
+      try {
+        // 元素捕获在 Chrome 里拿的是**音量之前**的信号：实测把 volume 拧到 0
+        // 仍录到满电平。所以每个元素过一道自己的增益，跟播放音量同步
+        // （见下面 10Hz 的循环）——静音/调小音量时录出来的也跟着变。
+        const g = ctx.createGain();
+        g.gain.value = el.muted ? 0 : el.volume;
+        ctx.createMediaStreamSource(el.captureStream()).connect(g).connect(capDest);
+        capGains.set(el, g);
+      } catch { /* 老浏览器没有元素捕获：至少还有环境音 */ }
+    }
+    return capDest.stream;
+  };
+
   // QA 把手：headless 里没有真手势，靠它手动建图并读实际增益。
   window.__ambience = {
     get ctx() { return ctx; },
     get state() { return ctx ? ctx.state : 'none'; },
     build,
+    captureStream,
+    step,
+    get steps() { return stepCount; },
     levels: () => ({
       master: master?.gain.value ?? 0,
       windMid: windMid?.gain.value ?? 0,
