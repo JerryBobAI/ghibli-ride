@@ -1809,6 +1809,8 @@ boot(
         d: '点空白脱离跟随后，自由相机能升到多高' },
       { k: 'freeMaxR', label: '机位最远', min: 500, max: 3800, step: 50, unit: 'm', g: '范围',
         d: '点空白脱离跟随后，自由相机能离世界中心多远' },
+      { k: 'ambience', label: '环境音', min: 0, max: 1, step: 0.05, unit: '', g: '声音',
+        d: '风/雨/雪的总音量。风声跟空速走（点鸟、油门越快越响），雨雪跟当前气候走；0 = 只留配乐' },
     ];
     const TUNE_DEF = {
       liftUp: 230, liftClear: 55, castleCap: 260,
@@ -1819,6 +1821,7 @@ boot(
       radius: 2900, ridgeClear: 45, castleClear: 14, freeMaxY: 2600, freeMaxR: 3400,
       landSpeed: 130, takeoffSpeed: 140,
       wheelLift: 0.25, freeMinY: 90, fovBaseLock: 0,
+      ambience: 0.55,
     };
     const TUNE_KEY = 'ghibli-ride.tuning.v1';
     const TUNING = { ...TUNE_DEF };
@@ -2396,6 +2399,9 @@ boot(
     // 自己慢慢掉下来——所以它不能写进 driveLift，否则一离开山就整个人挂着。
     let terrLift = 0;
     let terrLiftV = 0;
+    // 空速（m/s）。只给环境音与调试读数用：风声的音量和亮度跟着它走，
+    // 不然「飞得越快越有风」这件事在声音里完全没有体现。
+    let speedMps = 0;
     // 这一帧俯冲最多能扎多深。掉高上限放到 240m 之后，低空俯冲会一头扎进
     // 地里——余量按当前离地高度算，每帧刷新。
     let diveRoom = 200;
@@ -2772,6 +2778,9 @@ boot(
     });
 
     function update(t, dt = 0) {
+      // 起降/落地段的速度由航线独占，这里只给环境音一个「慢下来了」的近似值；
+      // 空中每帧由下面的 vDrv 覆盖。
+      if (restPhase !== 'air') speedMps = LAP_SPEED * 0.22;
       // 交互时钟：点鸟之后 dt 被放大，路径 u 就跟着走得快——
       // 「飞得更快」不靠改曲线，只靠改喂给曲线的时间。
       // 截图路径（dt=0）必须是「状态 = t 的纯函数」，所以那时不做累积，
@@ -2945,6 +2954,7 @@ boot(
         // 速度用航线自己的地面速度（含 boost 与油门），不是常数 140：
         // 两路速度不一致时，合速度方向就不是 dir，机头又和航迹分家了。
         const vDrv = LAP_SPEED * (1 + boost * TUNING.boostMul) * driveThr * (1 + TUNING.diveBoost * diveK);
+        speedMps = vDrv;
         _dirV.copy(_t0).normalize().applyAxisAngle(_up, -driveYaw);
         // t̂ 绕 Y 转θ 的 y 分量不变，所以 dir−t̂ 天然是水平的，不会给
         // driveOff 带来竖直分量（有的话会直接顶进 bird.position.y）。
@@ -3659,6 +3669,8 @@ boot(
         // 城堡占位：脚下这一列最高建筑的上表面（-1e9 = 不在城堡上）
         castleTop: castleTopAt(bird.position.x, bird.position.z),
         r: Math.hypot(bird.position.x, bird.position.z), y: bird.position.y,
+        // 空速：环境音的驱动量，也让 QA 能核对「点鸟/油门是否真的提速」
+        speed: speedMps,
         bankNow,
         pad: PERCH.pos.toArray(), padStand: PERCH.stand,
         cam: camera.position.toArray(),
@@ -3735,6 +3747,11 @@ boot(
       clearTimeout(sayT);
       sayT = setTimeout(() => modeEl.classList.remove('show'), 1700);
     };
+    // 环境音（下面的 WebAudio 块）跟的是**用户意图** want，不是「BGM 真的响了」：
+    // BGM 被自动播放策略拦下时，环境音仍然该在有手势后起来；用户按 M 关掉时，
+    // want 变 false，风声雨声一起停。用 getter 暴露，免得每次改 want 都同步一次。
+    Object.defineProperty(window, '__bgmOn', { get: () => want, configurable: true });
+
     const setLive = (v) => {
       live = v;
       btn.setAttribute('aria-pressed', String(v));
@@ -3899,4 +3916,182 @@ boot(
 
     setLive(false);   // 初始态：意图是要听，但还没出声 → 呼吸 + 「轻点开声」
   }
+}
+
+// ── 环境音：风 / 雨 / 雪 ────────────────────────────────────────
+// 素材全部是合成噪声：不加音频文件，也不碰上面那条 <audio> 链路。
+// BGM 是「带子」，这一路是 WebAudio 图，两套独立，只有总开关共享
+// （window.__bgmOn）——M 键关掉配乐时，风声雨声一起停。
+//
+// 为什么这么分层：
+//   wind 中频 = 带通噪声，吹过耳边那层「呼」，音量与中心频率都跟空速走
+//   wind 低频 = 低通褐噪，胸腔里的风压，只在高速段明显
+//   wind 高频 = 高通白噪，翼尖撕裂空气的细「嘶」，是速度感的主要来源
+//   rain      = 高通白噪，音量取气候表的 rain
+//   snow      = 低通噪声，很轻，只做「空气变厚」的暗示（雪本身几乎不发声）
+//
+// 所有增益都用 setTargetAtTime 追目标：直接赋值会在采样边界上留台阶，
+// 慢速巡航时听感是周期性的「滋」声。
+{
+  const GESTURES = ['pointerdown', 'keydown', 'touchstart', 'wheel'];
+  let ctx = null;
+  let built = false;
+  let master = null;
+  let windBP = null, windMid = null, windLow = null, windHigh = null;
+  let rainGain = null, snowGain = null;
+  let hidden = document.hidden;
+
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  // 4 秒的噪声底：loop 点落在首尾相接处，4 秒足够长到听不出周期。
+  // 不追求可复现——这层不进任何验收口径，和截图时间轴无关。
+  const noise = (brown) => {
+    const len = Math.floor(ctx.sampleRate * 4);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      if (brown) { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.2; }
+      else d[i] = w;
+    }
+    return buf;
+  };
+
+  const loopSource = (buf) => {
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.start();
+    return src;
+  };
+
+  const build = () => {
+    if (built) return true;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = 0;
+    master.connect(ctx.destination);
+
+    const white = noise(false);
+    const brown = noise(true);
+
+    windBP = ctx.createBiquadFilter();
+    windBP.type = 'bandpass';
+    windBP.frequency.value = 360;
+    windBP.Q.value = 0.8;
+    windMid = ctx.createGain();
+    windMid.gain.value = 0;
+    loopSource(white).connect(windBP).connect(windMid).connect(master);
+
+    const lowLP = ctx.createBiquadFilter();
+    lowLP.type = 'lowpass';
+    lowLP.frequency.value = 220;
+    windLow = ctx.createGain();
+    windLow.gain.value = 0;
+    loopSource(brown).connect(lowLP).connect(windLow).connect(master);
+
+    const highHP = ctx.createBiquadFilter();
+    highHP.type = 'highpass';
+    highHP.frequency.value = 2600;
+    windHigh = ctx.createGain();
+    windHigh.gain.value = 0;
+    loopSource(white).connect(highHP).connect(windHigh).connect(master);
+
+    const rainHP = ctx.createBiquadFilter();
+    rainHP.type = 'highpass';
+    rainHP.frequency.value = 1500;
+    rainGain = ctx.createGain();
+    rainGain.gain.value = 0;
+    loopSource(white).connect(rainHP).connect(rainGain).connect(master);
+
+    const snowLP = ctx.createBiquadFilter();
+    snowLP.type = 'lowpass';
+    snowLP.frequency.value = 800;
+    snowGain = ctx.createGain();
+    snowGain.gain.value = 0;
+    loopSource(white).connect(snowLP).connect(snowGain).connect(master);
+
+    armStateWatcher();
+    built = true;
+    return true;
+  };
+
+  // 0.35s 的目标时间 ≈ 一次呼吸：慢到听不出阶梯，快到速度变化跟得上。
+  const set = (param, v) => param.setTargetAtTime(v, ctx.currentTime, 0.35);
+
+  document.addEventListener('visibilitychange', () => {
+    hidden = document.hidden;
+    if (!ctx) return;
+    // 切后台挂起：噪声是常驻循环，不停的话回来会「积攒」一段时间（也费电）
+    if (hidden) ctx.suspend();
+    else ctx.resume();
+  });
+
+  // 只有真的跑起来才摘监听：wheel 不算用户激活，第一次手势若被拒，
+  // 摘了监听就永远不会再试——用户只能刷新页面才有风声。
+  const removeGestures = () => {
+    for (const ev of GESTURES) window.removeEventListener(ev, onGesture, true);
+  };
+  const onGesture = () => {
+    if (!ctx && !build()) return;
+    // 手势里 resume 才不会被自动播放策略拒绝
+    if (ctx.state === 'suspended') ctx.resume()?.catch?.(() => {});
+    if (ctx.state === 'running') removeGestures();
+  };
+  const armStateWatcher = () => {
+    ctx.onstatechange = () => { if (ctx.state === 'running') removeGestures(); };
+  };
+  for (const ev of GESTURES) window.addEventListener(ev, onGesture, { passive: true, capture: true });
+
+  // 10Hz 足够：耳朵分辨不出 100ms 的音量台阶，而每帧算一遍纯属浪费。
+  setInterval(() => {
+    if (!built) return;
+    const st = window.__demo?.controller?.state?.();
+    const p = window.__climate?.params;
+    const vol = st?.tuning?.ambience ?? 0.55;
+    if (!st || window.__bgmOn === false || hidden) {
+      set(master.gain, 0);
+      return;
+    }
+    // 空速归一到 1 倍巡航（约 140m/s 记作 1）；油门 2.2 倍就是 2.2。
+    const spdK = clamp((st.speed || 0) / 140, 0.2, 2.4);
+    // 高空空气薄：只做很轻的提亮，不做「越飞越响」——那会变成噪音攻击
+    const altK = 0.9 + clamp((st.y || 0) / 4000, 0, 1) * 0.2;
+    const wind = p?.wind ?? 1;
+    // 落地/起降段速度本来就低；俯冲反而要更明显（真的在往下扎）
+    const phaseK = st.restPhase === 'ground' ? 0.35
+      : st.restPhase === 'descend' ? 1.1 : 1.0;
+    const base = spdK * wind * altK * phaseK;
+
+    set(master.gain, 0.45 * vol);
+    set(windMid.gain, clamp(base * 0.50, 0, 1));
+    set(windLow.gain, clamp(base * 0.75, 0, 1));
+    // 细嘶只留给高速段：低速时出现会读成「沙沙的底噪」
+    set(windHigh.gain, clamp((spdK - 0.6) * 0.35 * wind, 0, 1));
+    // 中心频率 260Hz（慢）→ 900Hz（快），这是「越飞越快」最主要的听感线索
+    set(windBP.frequency, 260 + 640 * clamp((spdK - 0.4) / 1.8, 0, 1));
+
+    set(rainGain.gain, clamp((p?.rain ?? 0) * 1.0, 0, 1));
+    set(snowGain.gain, clamp((p?.snowfall ?? 0) * 0.25, 0, 1));
+  }, 100);
+
+  // QA 把手：headless 里没有真手势，靠它手动建图并读实际增益。
+  window.__ambience = {
+    get ctx() { return ctx; },
+    get state() { return ctx ? ctx.state : 'none'; },
+    build,
+    levels: () => ({
+      master: master?.gain.value ?? 0,
+      windMid: windMid?.gain.value ?? 0,
+      windLow: windLow?.gain.value ?? 0,
+      windHigh: windHigh?.gain.value ?? 0,
+      rain: rainGain?.gain.value ?? 0,
+      snow: snowGain?.gain.value ?? 0,
+      bp: windBP?.frequency.value ?? 0,
+      speed: window.__demo?.controller?.state?.().speed ?? 0,
+    }),
+  };
 }

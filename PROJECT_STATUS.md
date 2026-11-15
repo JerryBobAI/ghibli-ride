@@ -1,8 +1,36 @@
 # 项目状态
 
-更新时间：2026-11-20（build `20261120a`）
+更新时间：2026-11-16（build `20261120b`）
 
-## 当前阶段：手感 + 气候系统（build `20261120a`）
+## 当前阶段：美术打磨（build `20261120b`）
+
+下一阶段顺序见 `GAME.md` §6：美术 → 触屏 + 暂停 + 存档 → 一局状态机 → 收集结算 → 发布。
+
+## 本轮（build `20261120b`）：环境音（风 / 雨 / 雪）
+
+之前**只有 BGM 与起降 cue，没有任何环境音**——飞行时听不到风，雨雪也没有声音。
+
+| 项 | 位置 | 状态 |
+|---|---|---|
+| 风声三层（中频带通 / 低频褐噪 / 高频细嘶） | `main.js` 末尾环境音块 | ✅ 音量与带通中心频率跟空速 |
+| 雨声 / 雪声 | 同上，取 `climate.params.rain / snowfall` | ✅ 随气候切换 |
+| 手势解锁 + 切后台挂起 | 同上，`AudioContext` 在图内合成，不新增音频文件 | ✅ 只有 `state === 'running'` 才摘监听（wheel 不算激活） |
+| 总开关跟 M / 配乐按钮 | `window.__bgmOn`（getter 读 `want`，不是 `live`） | ✅ 关配乐时环境音一起停；BGM 被拦也不影响环境音 |
+| 手感面板新增「声音 · 环境音」 | `main.js` `TUNE_SPEC` / `TUNE_DEF`（`ambience: 0.55`） | ✅ 0 = 只留配乐 |
+| QA 把手 | `window.__ambience.{build,state,levels}`；`state().speed` | ✅ 供 headless 验增益 |
+
+验证（headless CDP，真手势解锁 + 焦点/生命周期拉活）：
+
+| 场景 | master | windMid | windLow | windHigh | 带通 | rain |
+|---|---|---|---|---|---|---|
+| 巡航 140 m/s | 0.245 | 0.454 | 0.681 | 0.139 | 472 Hz | 0 |
+| 按住 W（308 m/s） | 0.247 | 0.998 | 0.999 | 0.558 | 898 Hz | 0 |
+| 切雨 | 0.247 | 0.713 | 0.990 | 0.234 | 497 Hz | 0.477 |
+| 关配乐 | →0 | — | — | — | — | — |
+
+`node --check` 通过，无 console 错误、无运行时异常。
+
+## 历史阶段：手感 + 气候系统（build `20261120a`）
 
 - 仓库根：`/Users/baoxiehao/Workspace/Creation/ghibli-ride`（main）
 - 预览：`python3 -m http.server 8893 --bind 0.0.0.0` →
