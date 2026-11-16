@@ -248,27 +248,63 @@ boot(
       return tex;
     };
 
-    // 鸟身：一排排叠压的羽鳞。只画半圆的压边，不画整片——
-    // 整片填色会让身体变成「鱼鳞」，半圆只留一道很浅的弧线，远看是绒面。
-    const bodyFeatherTex = makeCharTex(512, 256, (g, W, H) => {
+    // 鸟身：三层羽片叠压。近景（<20m）要能数出羽片，远景只读到一层暖暖的绒面。
+    // 第一版只画了半圆的压边弧线，贴图均值压到 0.95——1600 宽的成片里身体
+    // 只有几百像素，近看的塑料感全在这里。这版把羽片画全：羽轴、羽缘暗线、
+    // 叠压阴影、羽枝；颜色抖动控制在 ±1 色阶，整张图均值仍在 0.95 以上，
+    // 远看等于没加。
+    // 每个羽片的位置/宽度/色温抖动都走固定哈希，保证截图可复现。
+    const bodyFeatherTex = makeCharTex(1024, 512, (g, W, H) => {
+      const h1 = (n) => { const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
       g.fillStyle = '#fefcf7';
       g.fillRect(0, 0, W, H);
-      const rows = 9, cols = 18;
+      const rows = 12, cols = 24;
       const cw = W / cols, chh = H / rows;
-      g.lineWidth = 2;
       for (let r = 0; r < rows; r++) {
         for (let c = -1; c <= cols; c++) {
-          const x = c * cw + (r % 2 ? cw * 0.5 : 0);
-          const y = (r + 0.55) * chh;
+          const i = r * (cols + 2) + c + 1;
+          const x = c * cw + (r % 2 ? cw * 0.5 : 0) + (h1(i) - 0.5) * cw * 0.12;
+          const y = (r + 0.62) * chh;
+          const wF = cw * (1.02 + h1(i + 3) * 0.14);
+          const hF = chh * (1.22 + h1(i + 5) * 0.16);
+          // 羽片轮廓：底部圆、顶部收成一点（羽尖朝上）
           g.beginPath();
-          g.arc(x, y, cw * 0.62, Math.PI * 0.10, Math.PI * 0.90);
-          g.strokeStyle = 'rgba(150,128,92,0.125)';
+          g.moveTo(x, y - hF * 0.62);
+          g.quadraticCurveTo(x + wF * 0.62, y - hF * 0.10, x + wF * 0.52, y + hF * 0.30);
+          g.quadraticCurveTo(x, y + hF * 0.62, x - wF * 0.52, y + hF * 0.30);
+          g.quadraticCurveTo(x - wF * 0.62, y - hF * 0.10, x, y - hF * 0.62);
+          g.closePath();
+          // 羽片本体：轻微色温抖动（-1.5%~+1.5%），均值不变的「绒」
+          const warm = 1 + (h1(i + 11) - 0.5) * 0.03;
+          g.fillStyle = `rgba(${Math.round(253 * warm)},${Math.round(250 * warm)},${Math.round(244 * warm)},0.50)`;
+          g.fill();
+          // 羽片内明暗：羽尖提亮、下缘压暗，身体才有绒面的起伏
+          const fg = g.createLinearGradient(0, y - hF * 0.62, 0, y + hF * 0.62);
+          fg.addColorStop(0.0, 'rgba(255,255,255,0.11)');
+          fg.addColorStop(0.55, 'rgba(255,255,255,0.0)');
+          fg.addColorStop(1.0, 'rgba(120,100,70,0.09)');
+          g.fillStyle = fg;
+          g.fill();
+          // 叠压阴影：只压下缘一道
+          g.strokeStyle = `rgba(150,128,92,${0.06 + h1(i + 7) * 0.05})`;
+          g.lineWidth = 1.5;
           g.stroke();
-          // 每片中间一点点提亮：羽片鼓起来才有绒的读法
+          // 羽轴：中间一道极细亮线
           g.beginPath();
-          g.arc(x, y - chh * 0.06, cw * 0.44, Math.PI * 0.16, Math.PI * 0.84);
-          g.strokeStyle = 'rgba(255,255,255,0.10)';
+          g.moveTo(x, y - hF * 0.58);
+          g.lineTo(x, y + hF * 0.42);
+          g.strokeStyle = 'rgba(255,255,255,0.18)';
+          g.lineWidth = 1;
           g.stroke();
+          // 羽枝：上半段几道斜纹，只在近景可见
+          g.strokeStyle = 'rgba(150,128,92,0.045)';
+          g.lineWidth = 0.8;
+          for (let b = 0; b < 3; b++) {
+            const yy = y - hF * 0.34 + b * hF * 0.17;
+            const wq = wF * 0.30;
+            g.beginPath(); g.moveTo(x - wq, yy + hF * 0.09); g.lineTo(x, yy); g.stroke();
+            g.beginPath(); g.moveTo(x + wq, yy + hF * 0.09); g.lineTo(x, yy); g.stroke();
+          }
         }
       }
     }, 3, 2);
@@ -1911,15 +1947,20 @@ boot(
       // UV 由 ExtrudeGeometry 的 WorldUVGenerator 给，uv = 形状坐标 (x, y)，
       // 所以纹理用 repeat/offset 把「展向 0~6.95 / 弦向 -2.86~1.90」归一化。
       const featherTex = (() => {
-        const W = 1024, H = 512;
+        // 1024 → 2048：1600 宽的成片里翼面只有三百来像素，1024 贴图已经够用；
+        // 拉到 2048 是为了长焦近景（竖屏路线 / 玩家拉近）——羽轴和羽枝要经得起
+        // 两倍放大。代价只是一张 8MB 的 canvas 纹理。
+        const W = 2048, H = 1024;
         const cv = document.createElement('canvas');
         cv.width = W; cv.height = H;
         const g2 = cv.getContext('2d');
         g2.fillStyle = '#ffffff';
         g2.fillRect(0, 0, W, H);
-        // 展向每单位 147px、弦向每单位 108px：两个方向比例不同，画的时候要各自换算，
+        // 展向每单位 294px、弦向每单位 215px：两个方向比例不同，画的时候要各自换算，
         // 否则椭圆会变成横向拉长的「眼睛」。
         const SX = W / 6.95, SY = H / 4.76;
+        // 固定哈希：羽片的宽窄/色温抖动必须可复现，?shot 截图才能逐帧对比。
+        const h1 = (n) => { const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
         const LEAD = [[0, 1.90], [1.6, 1.70], [3.55, 1.46], [5.05, 0.81], [6.25, 0.18], [6.95, -0.60]];
         const TRAIL = [[0, -2.24], [1.6, -2.66], [3.55, -2.86], [5.05, -2.70], [6.25, -1.32], [6.95, -1.00]];
         const at = (tab, x) => {
@@ -1931,25 +1972,63 @@ boot(
           }
           return tab[0][1];
         };
-        const feather = (x, y, len, wid, rot, fill, line) => {
+        const feather = (x, y, len, wid, rot, fill, line, seed = 0) => {
           const L = len * SY, Wd = wid * SX;
+          // 羽片轮廓：底部收在一点、中段最宽、顶端再收成羽尖
+          const path = () => {
+            g2.beginPath();
+            g2.moveTo(0, 0);
+            g2.quadraticCurveTo(Wd * 0.62, L * 0.40, 0, L);
+            g2.quadraticCurveTo(-Wd * 0.62, L * 0.40, 0, 0);
+            g2.closePath();
+          };
           g2.save();
           g2.translate(x * SX, (1.90 - y) * SY);
           g2.rotate(rot);
-          g2.beginPath();
-          g2.moveTo(0, 0);
-          g2.quadraticCurveTo(Wd * 0.62, L * 0.40, 0, L);
-          g2.quadraticCurveTo(-Wd * 0.62, L * 0.40, 0, 0);
-          g2.closePath();
           // 羽片下面垫一道偏移阴影：羽片之间才会互相「压」出层次
           g2.save();
-          g2.translate(2, 5);
+          g2.translate(4, 10);
+          path();
           g2.fillStyle = 'rgba(96,84,58,0.16)';
           g2.fill();
           g2.restore();
+          path();
           g2.fillStyle = fill;
           g2.fill();
-          g2.lineWidth = 2.6;
+          // 羽片内的明暗：基部压暗、中段透白、羽尖再收一点——一片羽要读成
+          // 「圆柱形羽片」而不是「贴纸」，靠的就是这一道沿羽长的渐变。
+          const grad = g2.createLinearGradient(0, 0, 0, L);
+          grad.addColorStop(0.00, 'rgba(118,100,70,0.16)');
+          grad.addColorStop(0.35, 'rgba(118,100,70,0.03)');
+          grad.addColorStop(0.62, 'rgba(255,255,255,0.10)');
+          grad.addColorStop(1.00, 'rgba(132,116,88,0.10)');
+          g2.fillStyle = grad;
+          g2.fill();
+          // 片间色温抖动：暖/冷各一半，幅度压在 ±2 色阶内，远看是绒不是斑点
+          const j = h1(seed * 7.13 + 3.37);
+          g2.fillStyle = j > 0.5
+            ? `rgba(255,250,238,${(0.05 + (j - 0.5) * 0.14).toFixed(3)})`
+            : `rgba(214,224,238,${(0.04 + (0.5 - j) * 0.10).toFixed(3)})`;
+          g2.fill();
+          // 羽枝：沿羽片中线两侧的细斜纹。只在近景可见，远看平均进羽片色。
+          g2.strokeStyle = 'rgba(120,106,78,0.07)';
+          g2.lineWidth = 1.2;
+          for (let s = 0.10; s < 0.92; s += 0.11) {
+            const bx = 2 * (1 - s) * s * Wd * 0.62;
+            const by = 2 * (1 - s) * s * L * 0.40 + s * s * L;
+            g2.beginPath(); g2.moveTo(0, by); g2.lineTo(bx * 0.92, by + L * 0.022); g2.stroke();
+            g2.beginPath(); g2.moveTo(0, by); g2.lineTo(-bx * 0.92, by + L * 0.022); g2.stroke();
+          }
+          // 羽轴：从基部到近羽尖的一道亮线
+          g2.beginPath();
+          g2.moveTo(0, L * 0.02);
+          g2.lineTo(0, L * 0.93);
+          g2.strokeStyle = 'rgba(255,255,255,0.24)';
+          g2.lineWidth = 2.4;
+          g2.stroke();
+          // 羽片外缘：暗线压住轮廓（羽枝/羽轴已经把路径换掉了，得重新描一遍）
+          path();
+          g2.lineWidth = 5.2;
           g2.strokeStyle = line;
           g2.stroke();
           g2.restore();
@@ -1958,15 +2037,27 @@ boot(
         // 鸟翼的辨识度来自「一束平行长羽 + 一圈扇贝边」，不是「三排叠瓦鳞片」——
         // 叠瓦短羽画出来是鱼鳞/网兜，远看完全不像翅膀。
         // 从左往右画，后画的盖住前一片的右缘，天然就有了压叠顺序。
-        const N = 14;
+        const N = 16;
         for (let i = 0; i < N; i++) {
           const t = i / (N - 1);
-          const x = 0.25 + t * 5.95;
+          const x = 0.22 + t * 6.0;
           const lead = at(LEAD, x), trail = at(TRAIL, x);
           const ch = lead - trail;
           const k = 1 - 0.30 * t;                        // 外段弦长收缩
-          feather(x, lead - ch * 0.02, ch * 0.82 * k, 0.30 * (1 - 0.15 * t),
-            0.05 + t * 0.55, i % 2 ? '#f7f4ea' : '#fbf8f0', '#c8c0ab');
+          const jw = (h1(i + 17) - 0.5) * 0.03;          // 羽宽抖动
+          const jr = (h1(i + 29) - 0.5) * 0.05;          // 羽向抖动
+          feather(x, lead - ch * 0.02, ch * 0.82 * k,
+            0.30 * (1 - 0.15 * t) + jw, 0.05 + t * 0.55 + jr,
+            i % 2 ? '#f7f4ea' : '#fbf8f0', '#c8c0ab', i + 1);
+        }
+        // 中覆羽：长羽羽根上再压一层，翼面中段才有「层」而不是一张大扇子
+        for (let i = 0; i < 9; i++) {
+          const t = i / 8;
+          const x = 0.35 + t * 4.1;
+          const lead = at(LEAD, x), trail = at(TRAIL, x);
+          const ch = lead - trail;
+          feather(x, lead - ch * 0.04, ch * 0.40, 0.32 + (h1(i + 41) - 0.5) * 0.03,
+            0.05 + t * 0.30, '#fbf7ee', '#d2cab6', i + 30);
         }
         // 肩部小覆羽：只在翼根那一段加一层短的，压住长羽的羽根——
         // 整翼都铺短羽会回到「鳞片」的读法
@@ -1976,7 +2067,7 @@ boot(
           const lead = at(LEAD, x), trail = at(TRAIL, x);
           const ch = lead - trail;
           feather(x, lead - ch * 0.03, ch * 0.27, 0.34, 0.06 + t * 0.22,
-            '#fdfbf6', '#d7d1c0');
+            '#fdfbf6', '#d7d1c0', i + 60);
         }
         // 翼尖青绿走顶点色（见 wingGeo 的 color 属性）：试过画进贴图，
         // 但挤出的侧壁 UV 不按世界 x 走，翼面上会多出一块硬边矩形色块，
