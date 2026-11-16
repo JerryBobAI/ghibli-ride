@@ -3712,6 +3712,8 @@ boot(
       // 云影与水面涟漪共用同一个时钟。必须是 t 而不是 performance.now()，
       // 否则 ?shot&t=N 出来的每一帧都不一样。
       world.uniforms.uTime.value = t;
+      // 主角位置喂给草坪「拨草」：引用同一步推进，无额外每帧开销
+      world.uniforms.uHero.value.copy(bird.position);
       // 驱动的插值时钟也吃 dt：截图路径 dt=0 时参数原地不动，
       // URL 组合已经直接进了构造函数，所以首帧就是目标帧。
       applyClimate(climate.update(dt));

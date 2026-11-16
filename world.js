@@ -7,7 +7,7 @@
 // 城堡/民居/树用「模板几何 + 实例变换」合批。
 import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
-import { buildYardGrass } from './yardGrass.js?v=20261121l';
+import { buildYardGrass } from './yardGrass.js?v=20261121o';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -427,6 +427,9 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
     // 直接引用天空的太阳方向，不再 clone：光柱、天空、世界三方必须是同一个
     // Vector3，否则任何一方改动光照方向，三处会各走各的。
     uSunDir: { value: sunDir },
+    // 主角世界坐标：main.js 每帧 copy(bird.position)，草坪用它做「拨草」。
+    // 初始丢到 1 万米外——没接线时推开逻辑天然不激活。
+    uHero: { value: new THREE.Vector3(0, -9999, 0) },
     uCloud: { value: 0.76 },   // 云影最深压到这一档
     uDebugClass: { value: 0 },
     // 季节分级：默认全 0，夏天基线一个像素都不动。
@@ -1409,6 +1412,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
       heightAt,
       roadA: Math.PI * 0.25,        // 城门石路的方位角（与 §7 石路同一角度）
       sun,                          // 透传给草材质采样 shadowmap
+      uHero: WU.uHero,              // 主角位置（引用共享），草坪「拨草」用
     });
     group.add(grass);
   }
