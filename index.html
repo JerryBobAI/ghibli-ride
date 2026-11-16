@@ -27,7 +27,7 @@
     </button>
   </div>
   <button class="hud-btn hud-follow" id="follow-btn" type="button" aria-pressed="true" aria-label="视角：跟随大鸟（点按切到自由视野）">
-    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 11.5a8 8 0 1 1 3 6.1"/><path d="M4 4.6v6.9h6.9"/></svg></span><span class="lbl" id="follow-lbl">跟随</span>
+    <span class="ico ico-follow" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.4"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6"/></svg></span><span class="ico ico-free" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><path d="M9.4 5.6 12 3l2.6 2.6M9.4 18.4 12 21l2.6-2.6M5.6 9.4 3 12l2.6 2.6M18.4 9.4 21 12l-2.6 2.6"/></svg></span><span class="lbl" id="follow-lbl">跟随</span>
   </button>
   <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音 · 视角 · 手感 · 截图录屏">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.41 3.45L13.59 3.45L13.55 6.2L15 6.8L16.93 4.83L19.17 7.07L17.2 9L17.8 10.45L20.55 10.41L20.55 13.59L17.8 13.55L17.2 15L19.17 16.93L16.93 19.17L15 17.2L13.55 17.8L13.59 20.55L10.41 20.55L10.45 17.8L9 17.2L7.07 19.17L4.83 16.93L6.8 15L6.2 13.55L3.45 13.59L3.45 10.41L6.2 10.45L6.8 9L4.83 7.07L7.07 4.83L9 6.8L10.45 6.2Z"/><circle cx="12" cy="12" r="3.05"/></svg></span><span class="lbl">设置</span>
@@ -339,10 +339,16 @@
 .tune-row input[type="range"]:focus {
   outline: none;
 }
-/* 起降与跟回是「动作」，给一点暖色的边，和气候/设置区分开 */
+/* 起降与视角切换是「动作」，给一点暖色的边，和气候/设置区分开 */
 .hud-follow,
 #land-btn { border-color: rgba(216,201,166,0.45); }
 .hud-follow[hidden] { display: none; }
+/* 视角按钮图标随模式换：跟随 = 锁定准星，自由 = 四向移动；文字同时在变。
+   隐藏侧用 :not(.is-free) 拉到 3 个类：`.hud-btn .ico { display:inline-flex }`
+   在后面、同为 2 类，2 类的隐藏规则会被它盖掉（实测两个图标一起出现）。 */
+.hud-follow:not(.is-free) .ico-free { display: none; }
+.hud-follow.is-free .ico-follow { display: none; }
+.hud-follow.is-free .ico-free { display: inline-flex; }
 /* 图标一律描边 SVG：emoji 在不同系统里字形、基线、粗细全不一样，
    和这套药的排版放一起像两种字体拼的。 */
 .hud-btn .ico { display: inline-flex; }
@@ -754,6 +760,6 @@
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261121b"></script>
+<script type="module" src="./main.js?v=20261121c"></script>
 </body>
 </html>

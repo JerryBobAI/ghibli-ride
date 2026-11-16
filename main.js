@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261121b';
+import { buildWorld } from './world.js?v=20261121c';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -3299,6 +3299,8 @@ boot(
     const syncFollowBtn = () => {
       if (!followBtn) return;
       followBtn.setAttribute('aria-pressed', String(followCam));
+      // 图标跟模式走：跟随 = 锁定准星，自由 = 四向移动
+      followBtn.classList.toggle('is-free', !followCam);
       followBtn.setAttribute('aria-label', followCam
         ? '视角：跟随大鸟（点按切到自由视野）'
         : '视角：自由视野（点按回到跟随）');
