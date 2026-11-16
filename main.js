@@ -1679,7 +1679,8 @@ boot(
       // 身体顶点色渐变的两端（胸→背），同样按主角曝光压一档
       bodyCol: new THREE.Color(charCol(0xf7e8ca)),
       backCol: new THREE.Color(charCol(0x4e8f7c)),
-      beak: toonC(0xe8a13f),
+      // 喙挂顶点色（见下方喙的梯度），颜色留在材质上，顶点色只做明暗乘子
+      beak: toonC(0xe8a13f, { vertexColors: true }),
       leg: toonC(0xd89a52),
       eye: new THREE.MeshBasicMaterial({ color: 0x2a2233 }),
       white: new THREE.MeshBasicMaterial({ color: 0xfdfbf5 }),
@@ -1762,12 +1763,31 @@ boot(
       const head = part(new THREE.SphereGeometry(0.92, 24, 18), MB.body, 0.05);
       headPivot.add(head);
 
-      // 喙：上下两瓣，中间留一道缝。锥尖朝 -z（前），锥体默认朝 +y，转 -90°
-      const beak = part(new THREE.ConeGeometry(0.40, 1.85, 8), MB.beak, 0.045);
+      // 喙：上下两瓣，中间留一道缝。锥尖朝 -z（前），锥体默认朝 +y，转 -90°。
+      // 8 棱锥在近景是几个硬邦邦的三角面；顶点色沿「根→尖」和「底→顶」各给
+      // 一档明暗（尖端和上脊提亮、根部压下），锥面才有圆喙的体积感。
+      const beakGrad = (geo) => {
+        const p = geo.attributes.position;
+        const c = new Float32Array(p.count * 3);
+        let lo = Infinity, hi = -Infinity;
+        for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y < lo) lo = y; if (y > hi) hi = y; }
+        const span = hi - lo || 1;
+        for (let i = 0; i < p.count; i++) {
+          const t = (p.getY(i) - lo) / span; // 0 = 喙根，1 = 喙尖
+          const x = p.getX(i), z = p.getZ(i);
+          const rr = Math.hypot(x, z) || 1;
+          // 转过 -90° 后局部 +z 朝上：z/r 就是「上脊程度」
+          const k = (0.80 + 0.32 * t * t) * (0.94 + 0.12 * (z / rr));
+          c[i * 3] = k; c[i * 3 + 1] = k; c[i * 3 + 2] = k;
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
+        return geo;
+      };
+      const beak = part(beakGrad(new THREE.ConeGeometry(0.40, 1.85, 8)), MB.beak, 0.045);
       beak.position.set(0, 0.10, -1.24);
       beak.rotation.x = -Math.PI / 2;
       headPivot.add(beak);
-      const jaw = part(new THREE.ConeGeometry(0.26, 1.12, 8), MB.beak, 0.04);
+      const jaw = part(beakGrad(new THREE.ConeGeometry(0.26, 1.12, 8)), MB.beak, 0.04);
       jaw.position.set(0, -0.15, -0.92);
       jaw.rotation.x = -Math.PI / 2;
       jaw.scale.y = 0.66;
@@ -1784,6 +1804,12 @@ boot(
         const g = new THREE.Mesh(new THREE.SphereGeometry(0.082, 8, 8), MB.white);
         g.position.set(0.455 * s, 0.30, -0.82);
         headPivot.add(g);
+        // 第二颗小高光：大点在上内、小点在下外，是卡通眼的双灯位。
+        // 只有单点时珠子在近景读成一张贴纸，两颗才「玻璃」。
+        // z 取 -0.845（眼珠椭球面附近），再往前的球心会整个浮在眼眶外。
+        const g2 = new THREE.Mesh(new THREE.SphereGeometry(0.036, 6, 6), MB.white);
+        g2.position.set(0.50 * s, 0.10, -0.85);
+        headPivot.add(g2);
       }
 
       // 冠羽：三根向后上方甩的红翎
@@ -1898,14 +1924,34 @@ boot(
       shape.lineTo(3.60, 1.45); // 前缘中
       shape.lineTo(6.10, 0.30); // 前缘尖
       shape.lineTo(6.95, -1.00); // 翼尖
-      shape.lineTo(6.25, -1.32);
-      shape.lineTo(6.45, -2.20);
-      shape.lineTo(5.40, -1.92);
-      shape.lineTo(5.05, -2.70);
-      shape.lineTo(4.20, -2.24);
-      shape.lineTo(3.55, -2.86);
-      shape.lineTo(2.45, -2.30);
-      shape.lineTo(1.60, -2.66);
+      // 后缘：沿一条基准曲线生成羽尖/羽缺。旧版只有 5 个大三角，远看是一把
+      // 锯齿刀；12 齿、齿深 0.26、齿距 ~0.55 才是「一圈扇贝边」。基准曲线
+      // 的六个控制点沿用旧轮廓（中段最鼓），齿深/齿高在基准上下对称展开，
+      // 整翼面积基本不变。
+      const BASE = [[6.95, -1.05], [6.25, -1.95], [5.20, -2.62], [3.60, -2.88], [2.20, -2.66], [0.90, -2.42], [0.20, -2.24]];
+      const baseAt = (x) => {
+        for (let i = 1; i < BASE.length; i++) {
+          if (x >= BASE[i][0] || i === BASE.length - 1) {
+            const [x0, y0] = BASE[i - 1], [x1, y1] = BASE[i];
+            const k = THREE.MathUtils.clamp((x - x0) / (x1 - x0), 0, 1);
+            return y0 + (y1 - y0) * k;
+          }
+        }
+        return BASE[0][1];
+      };
+      {
+        const TEETH = 12;
+        const x0 = 6.60, x1 = 0.55;
+        for (let i = 0; i < TEETH; i++) {
+          const xa = x0 + (x1 - x0) * (i / TEETH);
+          const xb = x0 + (x1 - x0) * ((i + 1) / TEETH);
+          const xt = (xa + xb) * 0.5;
+          // 羽缺（上提）→ 羽尖（下探）：下探量按齿宽给一点错落
+          shape.lineTo(xa, baseAt(xa) + 0.10);
+          shape.lineTo(xt, baseAt(xt) - 0.14 - 0.05 * Math.sin(i * 2.1));
+          shape.lineTo(xb, baseAt(xb) + 0.10);
+        }
+      }
       shape.lineTo(0.20, -2.24); // 后缘根
       shape.closePath();
 
@@ -2092,23 +2138,33 @@ boot(
       // 但羽根不会跟着泛紫。
       addSheen(wingMat, 0.75, 'mix(0.30, 1.0, smoothstep(0.0, 0.12, vColor.g - vColor.r))');
 
-      // 初级飞羽：翼尖外伸的四根「手指」。
+      // 初级飞羽：翼尖外伸的五根「手指」。
       // 这是整只鸟最省力也最有效的辨识线索——一片光滑的板永远像滑翔翼，
-      // 指尖分出三四根错落的羽，剪影立刻变成鸟。
+      // 指尖分出几根错落的羽，剪影立刻变成鸟。
+      // 五根而不是四根：中间三根最长、外缘两根收短，尾端才读成一把「扇」，
+      // 四根等长时远看像钉耙。每根中段沿展开方向弯 0.14~0.2，直三角是钉子，
+      // 带弧度的羽片在追尾机位才立得起来。
       const primGeo = (() => {
+        // [根 x, 根 y, 尖 x, 尖 y, 根宽, 弯度]
+        // 羽尖的展向（x）间距必须拉匀：两根羽尖 x 挨在一起时，追尾机位里
+        // 它们会糊成一片「蹼」，五根反而比四根更不像手指。
         const spec = [
-          [6.80, -1.12, 8.02, -1.52],
-          [6.48, -1.62, 7.60, -2.42],
-          [6.06, -2.02, 7.02, -3.06],
-          [5.56, -2.40, 6.32, -3.56],
+          [6.80, -1.12, 8.10, -1.42, 0.54, 0.10],
+          [6.48, -1.62, 7.62, -2.30, 0.70, 0.16],
+          [6.06, -2.02, 7.10, -3.00, 0.74, 0.18],
+          [5.56, -2.40, 6.52, -3.58, 0.66, 0.16],
+          [5.10, -2.68, 5.92, -3.90, 0.48, 0.12],
         ];
-        const shapes = spec.map(([ax, ay, bx, by]) => {
+        const shapes = spec.map(([ax, ay, bx, by, w0, bend]) => {
           const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy);
-          const nx = -dy / L, ny = dx / L, w0 = 0.74;
+          const nx = -dy / L, ny = dx / L;
+          // 两侧从羽根经控制点收到羽尖：控制点同时带「宽度」和「弯度」两个
+          // 偏移量，弯度沿同一侧法线叠在宽度上，羽片就整体朝展开方向弓出去。
+          const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5;
           const sh = new THREE.Shape();
           sh.moveTo(ax + nx * w0, ay + ny * w0);
-          sh.lineTo(bx, by);
-          sh.lineTo(ax - nx * w0, ay - ny * w0);
+          sh.quadraticCurveTo(mx + nx * (w0 + bend), my + ny * (w0 + bend), bx, by);
+          sh.quadraticCurveTo(mx + nx * (bend - w0), my + ny * (bend - w0), ax - nx * w0, ay - ny * w0);
           sh.closePath();
           return sh;
         });
@@ -2835,7 +2891,12 @@ boot(
     // 存档里可能存着非 1× 的航线速度：上面那几行是按基准 64 秒算的，
     // 这里把一圈秒数补正，顺带把 ?route 的偏移按真实 lapSec 重算一遍。
     lapSec = LAP_BASE / THREE.MathUtils.clamp(TUNING.lapScale, 0.5, 2);
-    if (qpRoute) qaRouteOffset = flightTForU(qpRoute.u);
+    // `?u=` 只给 QA 定格用：临时把这条路线挪到环上别的位置取景，不改路线数据。
+    // 和 `?vy` / `?vp` 一类，只在 `?shot&route=` 里生效，不落盘。
+    if (qpRoute) {
+      const qaU = qp.has('u') ? Number(qp.get('u')) : NaN;
+      qaRouteOffset = flightTForU(Number.isFinite(qaU) ? qaU : qpRoute.u);
+    }
     // 面板：内容挂在设置面板的「手感」页里。改一下 = 立刻生效 + 记住；
     // 重置 = 回到实测默认值。行是首次打开设置时建一次，之后只同步读数。
     let tuneBuilt = false;
