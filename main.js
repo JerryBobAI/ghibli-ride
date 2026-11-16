@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture } from './src/lib/boot.js?v=20261126t';
+import { boot, isCapture } from './src/lib/boot.js?v=20261126u';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261124j';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
@@ -2684,9 +2684,12 @@ boot(
         // ── 轮廓绒边 ──────────────────────────────────────────────
         // 翼板是挤出体，四周有一圈 0.48 高的平滑侧壁：俯视时读成一条硬
         // 轮廓线，压坡时就是一堵光板墙。鸟翼的边缘本来全是羽尖，没有墙。
-        // 沿外轮廓撒两层半立羽片：羽面贴着侧壁（法线朝外），羽长顺着
-        // 轮廓走——前缘、翼尖、后缘齿都各自沿自己的边，才不会拧成花。
-        // 侧壁高 0.48，羽宽约 0.2，两层错开才盖得满。
+        // 沿外轮廓撒半立羽片：羽面贴着侧壁（法线朝外），羽长顺着轮廓
+        // 走——前缘、翼尖、后缘齿都各自沿自己的边，才不会拧成花。
+        // 侧壁高 0.48，羽宽约 0.2，三层错开才盖得满。
+        // 另外顶面和底面各加一排**平躺**的外沿羽：侧壁那几层立面朝外，
+        // 俯视/仰视时只看到一条薄边，轮廓仍是硬切线；外沿这排躺着、
+        // 羽尖越过轮廓一撮，剪影才有真正的毛边。
         {
           const nPts = pts.length;
           const OUT2 = new THREE.Vector2();
@@ -2730,6 +2733,35 @@ boot(
                   len, wid: len * (0.58 + h1(i * 4.1 + k * 1.7 + tier * 7) * 0.16),
                   col: cc.clone(),
                   lift: 0.020, liftJitter: 0.008, twist: 0.24,
+                });
+              }
+              // 顶面（face=0）和底面（face=1）各一排平躺外沿羽
+              for (let face = 0; face < 2; face++) {
+                const down = face === 1;
+                const hh = h1(i * 17.3 + k * 5.1 + face * 133.7);
+                const len = 0.30 + hh * 0.14;
+                // 羽流往外 + 往后。前缘的外法线朝前，两者相消后仍朝外，
+                // 羽尖压在轮廓上，读成一撮被风吹回来的绒毛。
+                const dv2 = new THREE.Vector3(
+                  outX + (h1(i * 6.3 + k * 3.3 + face * 17) - 0.5) * 0.16,
+                  down ? -0.06 : 0.03,
+                  outZ + 0.45,
+                ).normalize();
+                // 羽面法线朝上（底面朝下）再往板外偏一点：整片贴着板沿
+                // 往外淌，羽尖垂过侧壁，俯视时才有越出轮廓的毛尖。
+                N.set(outX * 0.35, down ? -1 : 1, outZ * 0.35).normalize();
+                cc.copy(MB.wing.color).lerp(MB.tip.color, THREE.MathUtils.smoothstep(x, 5.0, 6.9) * 0.85);
+                cc.multiplyScalar(down ? 0.95 : 1.02);
+                // 中心往板内缩，羽尖只探出约 len/4——探太多会变成一圈锯齿
+                const inset = len * 0.25;
+                P.set(
+                  x - outX * inset, down ? yTop - 0.488 : yTop + 0.008, z - outZ * inset,
+                );
+                samples.push({
+                  p: P.clone(), n: N.clone(), dir: dv2,
+                  len, wid: len * (0.58 + h1(i * 3.7 + k * 2.9 + face * 23) * 0.18),
+                  col: cc.clone(),
+                  lift: 0.012, liftJitter: 0.006, twist: 0.30,
                 });
               }
             }
