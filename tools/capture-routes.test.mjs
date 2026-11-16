@@ -81,7 +81,8 @@ test('viewFor：横屏用原机位，竖屏用覆盖并逐字段回落', () => {
   for (const r of CAPTURE_ROUTES) {
     const wide = viewFor(r, 1.78);
     assert.equal(wide.yaw, r.yaw, `${r.id} 横屏 yaw 不该被改`);
-    assert.equal(wide.pitch, 0);
+    // 横屏也允许给 pitch（湖面低飞压低高度后要把城堡压回画框内），缺省仍是 0
+    assert.equal(wide.pitch, Number.isFinite(r.pitch) ? r.pitch : 0);
     assert.equal(wide.fov, 0);
     assert.equal(wide.u, r.u);
     const tall = viewFor(r, 390 / 844);
@@ -92,6 +93,7 @@ test('viewFor：横屏用原机位，竖屏用覆盖并逐字段回落', () => {
       assert.ok(Number.isFinite(tall.pitch) && Number.isFinite(tall.fov));
     } else {
       assert.equal(tall.yaw, r.yaw, `${r.id} 没有竖屏覆盖时应回落横屏 yaw`);
+      assert.equal(tall.pitch, wide.pitch, `${r.id} 没有竖屏覆盖时应回落横屏 pitch`);
     }
   }
   // 边界：宽高比缺失 / 非法时按横屏处理，不炸

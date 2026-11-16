@@ -10,7 +10,7 @@ import {
   CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt, viewFor,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
   routeById, climateLabel,
-} from './src/lib/capture-routes.js?v=20261125k';
+} from './src/lib/capture-routes.js?v=20261125o';
 
 // 场景意图：吉卜力式卡通渲染。照片级那套（PBR + 间接光 + 浅景深）在这里全部关掉，
 // 换成另一套「假」：平涂色阶 + 背面外扩描边 + 有形的体积云 + 强逆光。
@@ -1272,7 +1272,12 @@ boot(
         ],
       },
       {
-        key: 'lake', label: '湖圈', base: 340, clear: 150, wave: 1.3,
+        // 湖圈本来就是「贴水低飞」的那一圈：原来的 340/150 让基面成了主导项，
+        // 整圈浮在水面之上 340m——速度读不出来，也谈不上低飞。
+        // 底限不是越低越好：压到 60/70 时水面离鸟只有 60m，确实够低，但湖圈
+        // 到城堡隔着 280m 高的东岸山脊，城堡被完全挡住。190/110 是实测出来
+        // 的平衡点——西侧离水百米级，城堡仍露在对岸山脊之上。
+        key: 'lake', label: '湖圈', base: 190, clear: 110, wave: 1.3,
         pts: [
           [-700, 880], [-950, 300], [-1350, 400], [-1700, 700],
           [-1720, 1150], [-1480, 1450], [-1050, 1480], [-760, 1280],
