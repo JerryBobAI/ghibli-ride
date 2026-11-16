@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js?v=20261121b';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261121g';
+import { buildWorld } from './world.js?v=20261122a';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -429,6 +429,9 @@ boot(
       uSunW: { value: sunDir },
       uRimCol: { value: new THREE.Vector3(1.0, 0.86, 0.62) },
       uRimK: { value: 1 },   // 运行时可关：调试/验收时要能干净地 A/B
+      // 地面反射色：每帧按鸟脚下的地表反照率更新（world.bounceAt）
+      uBounce: { value: new THREE.Vector3(0.20, 0.26, 0.14) },
+      uBounceK: { value: 1 },
     };
     function addBackRim(mat, strength) {
       const s = strength.toFixed(2);
@@ -446,6 +449,8 @@ boot(
             uniform vec3 uSunW;
             uniform vec3 uRimCol;
             uniform float uRimK;
+            uniform vec3 uBounce;
+            uniform float uBounceK;
             varying vec3 vRimN;
             varying vec3 vRimP;`)
           // 锚点只能用 opaque_fragment：MeshToonMaterial 的片元着色器里
@@ -469,6 +474,13 @@ boot(
               // 一层白边；0.30 × 不到 1 的暖色，才是"边光"而不是"白边"。
               float w = clamp(rim * back * back * ${s} * uRimK, 0.0, 0.30);
               outgoingLight = mix(outgoingLight, uRimCol * 0.92, w);
+
+              // 地面反射：**朝下的面**吃到脚下的反照率。toon 的暗部本来只有
+              // 半球光那一层固定的蓝紫——飞过湖面、压过林梢、掠过城堡石墙，
+              // 底色都是同一个，模型就像贴在这片天地外面。按脚下地貌补一层，
+              // 冷暖和色相才会跟着环境走。加色且只吃下半球，不会糊平明暗。
+              float down = clamp(-N.y, 0.0, 1.0);
+              outgoingLight += uBounce * pow(down, 1.4) * 0.30 * uBounceK;
             }
             #include <opaque_fragment>`);
       };
@@ -4440,8 +4452,19 @@ boot(
     const BLOB_LEN = THREE.MathUtils.clamp(_blobSize.z * 0.62, 4.0, 9.0);
     const BLOB_WID = THREE.MathUtils.clamp(_blobSize.z * 0.34, 2.6, 5.5);
     const _blobFwd = new THREE.Vector3();
-    function updateContactShadow() {
+    const _bounceTarget = new THREE.Color();
+    const _bounceCur = new THREE.Color(0.20, 0.26, 0.14);
+    function updateContactShadow(dt = 0) {
       const bx = bird.position.x, bz = bird.position.z;
+
+      // 地面反射色：脚下这一片的反照率，喂给主角材质的下半球补光。
+      // 湖岸、城堡基座这类边界上会是一次跳变，用指数平滑压掉；
+      // 截图路径 dt=0 必须直接落位——同一个 t 得永远出同一张图。
+      world.bounceAt(bx, bz, _bounceTarget);
+      if (dt > 0) _bounceCur.lerp(_bounceTarget, 1 - Math.exp(-2.2 * dt));
+      else _bounceCur.copy(_bounceTarget);
+      backRim.uBounce.value.set(_bounceCur.r, _bounceCur.g, _bounceCur.b);
+
       _blobFwd.set(0, 0, -1).applyQuaternion(bird.quaternion);
       const hx = _blobFwd.x, hz = _blobFwd.z;
       const hl = Math.hypot(hx, hz) || 1;
@@ -5727,7 +5750,7 @@ boot(
       }
 
       // 接地影跟着的是「鸟的最终位置」，必须放在所有写 bird.position 的段之后
-      updateContactShadow();
+      updateContactShadow(dt);
 
       // 太阳跟着城堡（阴影相机要覆盖固定目标），但方向固定
       sun.target.position.set(0, 150, 0);
@@ -5821,6 +5844,8 @@ boot(
         // 走路：起点锚、是否被方向键接管、脚底锚（QA 验「按住方向键到底有没有位移」）
         groundManual, groundPos: groundPos.toArray(),
         clearance: bird.position.y - groundAt(bird.position.x, bird.position.z),
+        // 地面反射色（线性色彩空间）：QA 核对「飞过湖面/林梢时补光有没有跟着换」
+        bounce: [_bounceCur.r, _bounceCur.g, _bounceCur.b].map((v) => +v.toFixed(3)),
         anchor: groundAnchor.toArray(),
         cam: camera.position.toArray(),
       }),
