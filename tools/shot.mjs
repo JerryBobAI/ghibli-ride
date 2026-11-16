@@ -6,7 +6,10 @@ import { dirname, resolve } from 'node:path';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const DEBUG_PORT = 9333;
-const BASE = process.env.SHOT_BASE || 'http://127.0.0.1:8893';
+// 默认走 8900：8893 被另一 worktree 遗留的 python http.server（bind
+// 127.0.0.1:8893）占着，截图打过去看的是旧分支的世界——「改了没生效」
+// 的第二个坑。预览服务器统一 node tools/serve.mjs 8900。
+const BASE = process.env.SHOT_BASE || 'http://localhost:8900';
 
 const [, , relPath, outPath, ...rest] = process.argv;
 if (!relPath || !outPath) {
