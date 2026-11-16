@@ -601,12 +601,12 @@ function traceShoreline(heightAt, LAKE, RIVER) {
 export function buildShoreGrass({ rng, uTime, uSnow, heightAt, sun, uHero, mat, lake, river }) {
   const shore = traceShoreline(heightAt, lake, river);
 
-  // 预算：湖岸 ~5.5 撮/m²（岸带 5.9 万 m² ≈ 33 万撮）、河岸 ~2.2 撮/m²
-  //（12.4 万 m² ≈ 27 万撮），疏密 gate 淘汰后实际 ~45 万撮 ≈ 250 万根，
-  // 和院子一个量级。260m 外塌缩兜底，巡航帧率与院子同构
+  // 预算：湖岸 ~5.5 撮/m² × 14m 带（gate 前 ≈ 32.5 万撮）、河岸 ~4.0 撮/m²
+  // × 28m 带（gate 前 ≈ 99 万撮——河是飞行视角，14m 窄条在 200m 外读不出，
+  // 带宽翻倍才有一条绿边）。疏密 gate 淘汰 ~57% 后合计 ~58 万撮 ≈ 320 万根，
+  // 仍在 CLUMPS×6 预算内。260m 外塌缩兜底，巡航帧率与院子同构
   const CLUMPS = 620000;
   const MAX_BLADES = CLUMPS * 6;
-  const BAND = 14;           // 草带宽度（岸线向外）
   const geo = makeBladeGeometry();
   const offsets = new Float32Array(MAX_BLADES * 3);
   const params = new Float32Array(MAX_BLADES * 4);
@@ -614,19 +614,22 @@ export function buildShoreGrass({ rng, uTime, uSnow, heightAt, sun, uHero, mat, 
 
   let n = 0;
   for (const p of shore) {
-    // 每岸点在自己段长 × 带宽的矩形里铺撮；sqrt 采样让撒点沿带面均匀
+    // 每岸点在自己段长 × 带宽的矩形里铺撮；sqrt 采样让撒点沿带面均匀。
+    // 湖岸窄带高密（贴脸玩法），河岸宽带中密（飞行绿边）
+    const band = p.lake ? 14 : 28;
+    const feStart = p.lake ? 6 : 12;         // 羽化起点随带宽走
     const perPoint = Math.max(1, Math.round(
-      (p.lake ? 5.5 : 2.2) * p.along * BAND));
+      (p.lake ? 5.5 : 4.0) * p.along * band));
     for (let k = 0; k < perPoint; k++) {
       const at = rng.next() * p.along;
-      const d = 0.5 + Math.sqrt(rng.next()) * (BAND - 0.5);
+      const d = 0.5 + Math.sqrt(rng.next()) * (band - 0.5);
       const bx = p.x + p.tx * at + p.nx * d;
       const bz = p.z + p.tz * at + p.nz * d;
 
-      // 疏密噪声 + 外缘羽化（带外缘 6→14m 密度降到 20%——草缘渐稀，
+      // 疏密噪声 + 外缘羽化（带外缘 feStart→band 密度降到 20%——草缘渐稀，
       // 不是地毯边）+ 靠水 1.2m 内让岸沙露头（草从水线外一点长起）
       const dn = fbm(bx * 0.02 + 3.3, bz * 0.02 + 9.1, 3);
-      const gate = (0.42 + 0.58 * dn) * (1 - sstep(6, BAND, d) * 0.8);
+      const gate = (0.42 + 0.58 * dn) * (1 - sstep(feStart, band, d) * 0.8);
       if (rng.next() > gate) continue;
 
       const clumpH = (0.26 + rng.next() * 0.34) * (0.8 + 0.5 * dn);  // 岸边草矮一档
