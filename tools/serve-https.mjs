@@ -3,14 +3,18 @@
 // 用法：node tools/serve-https.mjs [port]
 import { createServer } from 'node:https';
 import { createReadStream } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { extname, join, normalize, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = resolve(new URL('..', import.meta.url).pathname);
+// 根目录先取真实路径：后面所有包含性校验都拿规范路径比较，
+// 否则 certs/ 或 .git 是符号链接时，前缀比较会被绕过。
+const ROOT = await realpath(fileURLToPath(new URL('..', import.meta.url)));
+const CERTS_DIR = join(ROOT, 'certs');
 const PORT = Number(process.argv[2] || 8894);
-const CERT = join(ROOT, 'certs', 'server.pem');
-const KEY = join(ROOT, 'certs', 'server-key.pem');
-const CA_PEM = join(ROOT, 'certs', 'ca.pem');
+const CERT = join(CERTS_DIR, 'server.pem');
+const KEY = join(CERTS_DIR, 'server-key.pem');
+const CA_PEM = join(CERTS_DIR, 'ca.pem');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -46,7 +50,8 @@ const server = createServer({
       res.end(pem);
       return;
     }
-    if (pathname.split('/').some((seg) => seg.startsWith('.'))) {
+    // macOS 文件系统大小写不敏感：.GIT / .CLAUDE 也要按点开头拦。
+    if (pathname.toLowerCase().split('/').some((seg) => seg.startsWith('.'))) {
       res.writeHead(403).end('forbidden');
       return;
     }
@@ -55,13 +60,20 @@ const server = createServer({
       res.writeHead(403).end('forbidden');
       return;
     }
-    if (file === join(ROOT, 'certs') || file.startsWith(join(ROOT, 'certs') + sep)) {
+    // 规范路径再校验一次：符号链接可能把 file 指到根目录外或 certs/ 里。
+    let realFile;
+    try { realFile = await realpath(file); } catch { res.writeHead(404).end('not found'); return; }
+    if (realFile !== ROOT && !realFile.startsWith(ROOT + sep)) {
       res.writeHead(403).end('forbidden');
       return;
     }
-    const st = await stat(file);
+    if (realFile === CERTS_DIR || realFile.startsWith(CERTS_DIR + sep)) {
+      res.writeHead(403).end('forbidden');
+      return;
+    }
+    const st = await stat(realFile);
     if (!st.isFile()) { res.writeHead(404).end('not found'); return; }
-    const type = MIME[extname(file).toLowerCase()] || 'application/octet-stream';
+    const type = MIME[extname(realFile).toLowerCase()] || 'application/octet-stream';
     const head = {
       'Content-Type': type,
       'Accept-Ranges': 'bytes',
@@ -83,12 +95,12 @@ const server = createServer({
         'Content-Length': end - start + 1,
       });
       if (req.method === 'HEAD') { res.end(); return; }
-      createReadStream(file, { start, end }).pipe(res);
+      createReadStream(realFile, { start, end }).pipe(res);
       return;
     }
     res.writeHead(200, { ...head, 'Content-Length': st.size });
     if (req.method === 'HEAD') { res.end(); return; }
-    createReadStream(file).pipe(res);
+    createReadStream(realFile).pipe(res);
   } catch (e) {
     if (e?.code === 'ENOENT') res.writeHead(404).end('not found');
     else { console.error(e); res.writeHead(500).end('server error'); }
