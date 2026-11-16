@@ -1,13 +1,13 @@
 # 项目状态
 
-更新时间：2026-11-16（build `20261121b`）
+更新时间：2026-11-16（build `20261121c`）
 
-## 当前阶段：美术打磨（build `20261121b`）
+## 当前阶段：美术打磨（build `20261121c`）
 
 下一阶段顺序见 `GAME.md` §6：美术 → 触屏 + 暂停 + 存档 → 一局状态机 → 收集结算 → 发布。
 美术基线与待修清单见 `ART.md`（8 帧基线、6 项问题、修复顺序：树影 → 远山 → 云）。
 
-## 本轮（build `20261121b`）：气候胶囊挪左下 + 视角切换常驻按钮 + 点图面不再切视角
+## 本轮（build `20261121c`）：气候胶囊挪左下 + 视角切换常驻按钮 + 点图面不再切视角
 
 用户三条（手机截图反馈）：天气放到左下角；大鸟视野跟随不允许单击图面切换；
 设置左边加一个「自由 / 跟随」按钮。
@@ -18,6 +18,7 @@
 | 窄屏面板的 left/bottom 写进了基类 `.climate-panel` **之前**的同优先级规则，源顺序被后面基类整个盖掉（宽屏 20px 吃掉窄屏 16px）——把窄屏块挪到基类之后 | `index.html` 末尾 @media | ✅ 面板 left 由 20 回到 16 |
 | 单击图面不再切换视角：点空白不再 `enterFree()`；点鸟不再 `setFollow(true)`（自由视野里点鸟直接忽略；跟随中保留点身体加速 / 点翼转弯） | `main.js` `pointerup` | ✅ 点画布空白后 `followCam` 仍为 true |
 | 右上常驻「跟随 / 自由」按钮（替换原来只在自由视野出现的「跟回大鸟」），文字标当前模式，`aria-pressed` 同步；点按切换，`I` / `O` / `R` / 设置页视角入口行为不变 | `index.html` `#follow-btn`；`main.js` `syncFollowBtn` | ✅ 点按钮 `followCam` true→false→true，文字「跟随」→「自由」→「跟随」 |
+| 视角按钮图标随模式换：跟随 = 锁定准星，自由 = 四向移动（文字同时变）。隐藏侧必须用 `.hud-follow:not(.is-free) .ico-free`（3 个类）：`.hud-btn .ico` 在后面、同为 2 类，2 类的隐藏规则会被它盖掉 | `index.html` `.ico-follow` / `.ico-free`；`main.js` `syncFollowBtn` | ✅ 跟随：follow flex / free none；自由：follow none / free flex（`/tmp/gh-ico-follow.png`、`/tmp/gh-ico-free.png`） |
 | 帮助卡：删「点空白 = 自由视野」，加「右上跟随/自由」；「右上胶囊」改「左下胶囊」 | `index.html` help-panel | ✅ |
 | 运行时异常 | — | ✅ 无（仅 favicon 404，旧有） |
 
