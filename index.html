@@ -12,7 +12,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="天空骑行">
-<link rel="apple-touch-icon" href="./assets/icon-180.png">
+<!-- iOS 12+ 按 180×180 取主屏图标。带 ?v= 是为了换图时能绕开 iOS 对这个
+     图标 URL 的长期缓存（曾经取失败过一次，就会一直显示「首字」占位图）。 -->
+<link rel="apple-touch-icon" sizes="180x180" href="./assets/icon-180.png?v=20261121">
 <script>
   /* 截图 / 自动化模式直接跳过启动页：?shot 由 boot 走锁帧，?nosplash 给脚本用。
      写在 head 里是为了让 .splash 在第一帧之前就 display:none，别截进图里。 */
@@ -254,12 +256,13 @@
      镜头范围）。全部写在 localStorage 里，进页默认全开——用户关过一次
      才算「他说不要」。 -->
 <div class="hud sound-panel" id="sound-panel" hidden>
-  <div class="tune-head"><b>设置</b><span>自动记住</span></div>
+  <div class="tune-head"><b>设置</b><span id="build-tag">自动记住</span></div>
   <div class="set-tabs" role="tablist" aria-label="设置分类">
     <button class="set-tab is-on" id="set-tab-sound" type="button" role="tab" aria-selected="true" aria-controls="set-pane-sound">声音</button>
     <button class="set-tab" id="set-tab-view" type="button" role="tab" aria-selected="false" aria-controls="set-pane-view">视角</button>
     <button class="set-tab" id="set-tab-tune" type="button" role="tab" aria-selected="false" aria-controls="set-pane-tune">手感</button>
     <button class="set-tab" id="set-tab-cap" type="button" role="tab" aria-selected="false" aria-controls="set-pane-cap">截图</button>
+    <button class="set-tab" id="set-tab-cfg" type="button" role="tab" aria-selected="false" aria-controls="set-pane-cfg">配置</button>
   </div>
   <div class="set-pane" id="set-pane-sound" role="tabpanel" aria-labelledby="set-tab-sound">
     <div class="sound-body">
@@ -330,8 +333,33 @@
     </div>
     <div class="sound-note">截库存 PNG、录屏存 MP4（设备不支持时退回 WebM），都落到「下载」目录。录屏期间右上常驻一条提示，点那颗红方块随时结束；键盘上仍是 P / P P。</div>
   </div>
+  <!-- 配置页：把四组 localStorage 设置整包导出 / 导入。存在理由：换设备、
+       换端口、重装主屏图标（删图标会清空这个 Web App 的本地数据）之后，
+       不必再一根一根把滑杆调回来。导入后整页重载。 -->
+  <div class="set-pane set-pane-cfg" id="set-pane-cfg" role="tabpanel" aria-labelledby="set-tab-cfg" hidden>
+    <div class="view-k">配置文件</div>
+    <div class="view-opts">
+      <button class="view-opt" id="cfg-export" type="button">导出到文件</button>
+      <button class="view-opt" id="cfg-import" type="button">从文件导入</button>
+    </div>
+    <div class="view-opts view-cfg-row">
+      <button class="view-opt" id="cfg-copy" type="button">复制配置</button>
+    </div>
+    <input class="cfg-file" type="file" id="cfg-file" accept=".json,application/json" aria-label="选择配置文件">
+    <div class="cfg-status" id="cfg-status">还没有导出或导入</div>
+    <div class="sound-note">导出的文件里是四组设置：声音（开关与音量）、视角（镜头模式与机位预设）、手感（全部滑杆）、手感页上次停在哪一栏。文件很小，AirDrop / iCloud 传到手机再导入即可。导入会覆盖本机同名设置并自动刷新一次。</div>
+  </div>
 </div>
 <style>
+/* 刘海 / 状态栏 / 圆角：主屏 Web App 用 black-translucent，画面铺到屏幕边缘，
+   所有贴边 HUD 得自己让出安全区（iPhone 竖屏顶 59，横屏左右各 59）。
+   viewport-fit=cover 已在 <meta viewport> 里——没有它这些 env() 全是 0。 */
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
 /* 触屏长按会弹出「文字放大器」和选中框（iOS 的 callout）——这是一整页游戏，
    没有任何文字需要被选中。输入控件单独放开，不然连滑杆的读数都没法复制。 */
 html, body {
@@ -359,8 +387,8 @@ input, textarea, [contenteditable] {
 /* 标题搬去左上：底部留给说明文字，顶部左边原来只挂着一个返回键，
    现在返回键进了右上动作行，左上就空出来了。 */
 .hud-title {
-  top: 22px;
-  left: 24px;
+  top: calc(22px + var(--sat));
+  left: calc(24px + var(--sal));
   bottom: auto;
 }
 /* 左上角压着的是一片**亮天**，不是深色地面：站点的 cream 色文字在那上面
@@ -375,8 +403,8 @@ input, textarea, [contenteditable] {
   text-shadow: 0 1px 2px rgba(14,16,22,0.55), 0 2px 20px rgba(14,16,22,0.38);
 }
 .hud-actions {
-  top: 22px;
-  right: 24px;
+  top: calc(22px + var(--sat));
+  right: calc(24px + var(--sar));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -517,8 +545,8 @@ input, textarea, [contenteditable] {
 /* 右下角常驻条：起降 + 说明，两颗一排。底部对齐，说明在右——手指/鼠标
    最后落的位置就是这两个高频道具。 */
 .hud-helpbar {
-  right: 20px;
-  bottom: 18px;
+  right: calc(20px + var(--sar));
+  bottom: calc(18px + var(--sab));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -527,8 +555,8 @@ input, textarea, [contenteditable] {
 /* 左下角气候条：只装一颗胶囊，底部和右下角常驻条同高（18px）；
    面板从它上方展开，朝上长。 */
 .hud-climatebar {
-  left: 20px;
-  bottom: 18px;
+  left: calc(20px + var(--sal));
+  bottom: calc(18px + var(--sab));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -538,8 +566,8 @@ input, textarea, [contenteditable] {
 /* 说明卡片：多行、分组、左键右意的两列。贴着常驻条上方 10px，
    最大高度扣掉上下常驻元素，内部滚动——手机上不会顶到天气胶囊。 */
 .help-panel {
-  right: 20px;
-  bottom: 68px;
+  right: calc(20px + var(--sar));
+  bottom: calc(68px + var(--sab));
   width: 292px;
   max-height: min(66vh, calc(100vh - 140px));
   display: flex;
@@ -590,7 +618,7 @@ input, textarea, [contenteditable] {
 /* 机位切换提示：只闪两秒。常驻文字会把画面读成说明书 */
 .hud-mode {
   left: 50%;
-  bottom: 76px;
+  bottom: calc(76px + var(--sab));
   transform: translate(-50%, 6px);
   padding: 8px 16px;
   border: 1px solid rgba(255,255,255,0.14);
@@ -610,10 +638,10 @@ input, textarea, [contenteditable] {
 /* 设置面板（声音 / 视角 / 手感三页，手感页再分三个二级页）：
    高度跟视口走，超出时只滚当前那个 .tune-body，标题、tab 和重置页脚常驻。 */
 .sound-panel {
-  top: 70px;
-  right: 24px;
+  top: calc(70px + var(--sat));
+  right: calc(24px + var(--sar));
   width: 288px;
-  max-height: calc(100vh - 94px);
+  max-height: calc(100vh - 94px - var(--sat) - var(--sab));
   display: flex;
   flex-direction: column;
   padding: 12px 12px 10px;
@@ -630,7 +658,7 @@ input, textarea, [contenteditable] {
 }
 .sound-panel[hidden] { display: none; }
 /* 两个 tab：实心暖色 = 当前页，和 .hud-btn.is-active 同一套语言 */
-.set-tabs { display: flex; gap: 6px; padding: 0 2px 10px; }
+.set-tabs { flex: 0 0 auto; display: flex; gap: 6px; padding: 0 2px 10px; }
 .set-tab {
   flex: 1;
   padding: 6px 0;
@@ -650,13 +678,23 @@ input, textarea, [contenteditable] {
   border-color: rgba(226,207,166,0.92);
   color: #211b13;
 }
-.set-pane { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+/* 页内容比面板高时自己滚：高度由 .sound-panel 的 max-height 定，标题和 tab 常驻。
+   横屏手机只有 390px 高——不滚的话下半个开关被面板的 overflow:hidden 裁掉，
+   而且裁掉的那几行连点击都会穿透到画布上（读到的是「设置项不生效」）。 */
+.set-pane {
+  display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
 .set-pane[hidden] { display: none; }
+.set-pane::-webkit-scrollbar { width: 4px; }
+.set-pane::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 2px; }
 .set-pane-tune { overflow: hidden; }
 .set-pane-tune .tune-body { flex: 1 1 auto; min-height: 0; }
 /* 手感页的二级分类：比一级 tab 轻一档（半透明底、无描边），
    一眼能分出「这是同一页里的分组，不是换页」 */
-.tune-cats { display: flex; gap: 4px; padding: 0 2px 8px; }
+.tune-cats { flex: 0 0 auto; display: flex; gap: 4px; padding: 0 2px 8px; }
 .tune-cat {
   flex: 1;
   padding: 5px 0;
@@ -702,7 +740,7 @@ input, textarea, [contenteditable] {
   border-color: rgba(226,207,166,0.92);
   color: #211b13;
 }
-.tune-head { display: flex; align-items: baseline; gap: 8px; padding: 0 2px 8px; }
+.tune-head { flex: 0 0 auto; display: flex; align-items: baseline; gap: 8px; padding: 0 2px 8px; }
 .tune-head b { font-size: 12px; letter-spacing: 0.08em; }
 .tune-head span { font-size: 9.5px; opacity: 0.45; letter-spacing: 0.04em; }
 .tune-body { overflow-y: auto; padding-right: 4px; min-height: 0; }
@@ -757,9 +795,13 @@ input, textarea, [contenteditable] {
 .sound-row input[type="range"]:focus-visible::-webkit-slider-thumb {
   box-shadow: 0 0 0 6px rgba(216,201,166,0.22), 0 0 16px rgba(216,201,166,0.55);
 }
-.tune-row:has(input:active),
-.tune-row:has(input:focus-visible) {
-  background: rgba(216,201,166,0.08);
+/* 高亮只落在滑杆本身：整行浮起来会读成「这一行可以点」，而标签和读数其实
+   什么都不做。轨道透明度不变，只让拇指所在的这一条亮一档。 */
+.tune-row input[type="range"]:active,
+.tune-row input[type="range"]:focus-visible,
+.sound-row input[type="range"]:active,
+.sound-row input[type="range"]:focus-visible {
+  background: rgba(216,201,166,0.10);
   border-radius: 7px;
   box-shadow: 0 0 12px rgba(216,201,166,0.10) inset;
 }
@@ -772,15 +814,21 @@ input, textarea, [contenteditable] {
   width: 16px; height: 16px; border-radius: 50%; border: none;
   background: rgba(216,201,166,0.95);
 }
-/* 说明行：固定两行高，避免「拖到某根滑杆时面板整体跳一下」 */
+/* 说明行：固定两行高，避免「拖到某根滑杆时面板整体跳一下」。
+   横屏只有 390px 高时说明会排到三四行：必须自己封顶 + 不参与 flex 压缩，
+   否则缩到 min-height 的那几行会溢出去压在「重置默认 / 复制参数」上面。 */
 .tune-note {
+  flex: 0 0 auto;
   min-height: 26px;
+  max-height: calc(3 * 1.45em);
+  overflow: hidden;
   padding: 8px 2px 0;
   font-size: 9.5px;
   line-height: 1.45;
   color: rgba(233,230,223,0.55);
 }
-.tune-foot { display: flex; gap: 8px; padding-top: 8px; }
+/* 页脚常驻：按钮永远压在面板最下面，不跟着滑杆区一起被挤 */
+.tune-foot { flex: 0 0 auto; display: flex; gap: 8px; padding-top: 8px; }
 .tune-foot button {
   flex: 1;
   padding: 6px 8px;
@@ -808,6 +856,18 @@ input, textarea, [contenteditable] {
 .sound-v { font-size: 10px; text-align: right; opacity: 0.62; font-variant-numeric: tabular-nums; }
 .sound-sep { height: 1px; margin: 5px 2px; background: rgba(255,255,255,0.08); }
 .sound-note { padding: 9px 2px 0; font-size: 9.5px; line-height: 1.45; color: rgba(233,230,223,0.55); }
+/* 配置页：文件选择框不能 display:none——iOS 上对隐藏 input 的 click()
+   经常不弹选择器，稳妥做法是留在文档流里但缩成 1px 不可见。 */
+.cfg-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.set-pane-cfg { position: relative; }
+.view-cfg-row { margin-top: 6px; }
+.cfg-status {
+  min-height: 2.9em;
+  padding: 9px 2px 0;
+  font-size: 9.5px;
+  line-height: 1.45;
+  color: rgba(226,207,166,0.8);
+}
 /* 总开关关掉：下面两组压暗但仍可点（先关总开关再调音量是常见顺序） */
 .sound-panel.is-muted .sound-body > *:not(:first-child) { opacity: 0.4; }
 /* 开关：一个 34×19 的胶囊，滑钮走位。状态只认 aria-checked——读屏、
@@ -855,17 +915,22 @@ input, textarea, [contenteditable] {
 }
 @media (max-width: 720px) {
   /* 动作行只剩两颗图标按钮，标题可以贴回顶部；右边给按钮行留出 180px */
-  .hud-title { top: 14px; left: 16px; max-width: calc(100vw - 180px); }
+  .hud-title { top: calc(14px + var(--sat)); left: calc(16px + var(--sal)); max-width: calc(100vw - 180px); }
   .hud-title h1 { font-size: 20px; }
   /* 英文标题在 62vw 里会折成两行（宽度只够 20 来个字母）：窄屏收字距，
      保证它仍是一行——折行就成了「三行标题」，那是要避免的。 */
   .hud-title .idx { font-size: 9px; letter-spacing: 0.08em; }
-  .sound-panel { width: calc(100vw - 40px); right: 20px; top: 64px; max-height: calc(100vh - 88px); }
+  .sound-panel {
+    width: calc(100vw - 40px - var(--sal) - var(--sar));
+    right: calc(20px + var(--sar));
+    top: calc(64px + var(--sat));
+    max-height: calc(100vh - 88px - var(--sat) - var(--sab));
+  }
   /* 窄屏动作行只剩视角切换 + 设置两颗：字号和横向内边距收一点，仍然保持「一行」 */
-  .hud-actions { gap: 5px; right: 16px; top: 18px; }
+  .hud-actions { gap: 5px; right: calc(16px + var(--sar)); top: calc(18px + var(--sat)); }
   .hud-btn { padding: 8px 9px; font-size: 11px; gap: 4px; }
   /* 左下角气候条跟着底部对齐：和右下角起降/说明同一档边距 */
-  .hud-climatebar { left: 16px; bottom: 14px; }
+  .hud-climatebar { left: calc(16px + var(--sal)); bottom: calc(14px + var(--sab)); }
   .hud-climate { padding: 8px 10px; font-size: 11px; letter-spacing: 0.02em; }
   /* 录屏条跟着动作行一起缩：窄屏右让 16、上边距 62 正好在按钮底下 */
   .rec-bar { font-size: 10.5px; gap: 5px; padding: 5px 6px 5px 9px; }
@@ -883,15 +948,20 @@ input, textarea, [contenteditable] {
   .help-touch { display: grid; }
 }
 @media (max-width: 720px) {
-  .hud-helpbar { right: 16px; bottom: 14px; gap: 6px; }
+  .hud-helpbar { right: calc(16px + var(--sar)); bottom: calc(14px + var(--sab)); gap: 6px; }
   .help-panel {
-    right: 16px;
-    bottom: 62px;
+    right: calc(16px + var(--sar));
+    bottom: calc(62px + var(--sab));
     width: calc(100vw - 32px);
     max-width: 330px;
     max-height: 62vh;
   }
-  .sound-panel { width: calc(100vw - 40px); right: 20px; top: 64px; max-height: calc(100vh - 88px); }
+  .sound-panel {
+    width: calc(100vw - 40px - var(--sal) - var(--sar));
+    right: calc(20px + var(--sar));
+    top: calc(64px + var(--sat));
+    max-height: calc(100vh - 88px - var(--sat) - var(--sab));
+  }
 }
 /* 气候：胶囊单独挂在左下角（见 .hud-climatebar），面板从胶囊上方展开。
    不碰左上角标题，也不压右下角起降/说明。 */
@@ -925,8 +995,8 @@ input, textarea, [contenteditable] {
   border-color: rgba(241,226,193,1);
 }
 .climate-panel {
-  left: 20px;
-  bottom: 64px;
+  left: calc(20px + var(--sal));
+  bottom: calc(64px + var(--sab));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -960,8 +1030,8 @@ input, textarea, [contenteditable] {
    后写的 left/right 整个盖掉（宽屏值 20px 曾把窄屏 16px 吃掉）。 */
 @media (max-width: 720px) {
   .climate-panel {
-    left: 16px;
-    bottom: 60px;
+    left: calc(16px + var(--sal));
+    bottom: calc(60px + var(--sab));
     max-width: calc(100vw - 32px);
   }
 }
@@ -1195,6 +1265,6 @@ input, textarea, [contenteditable] {
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261121h"></script>
+<script type="module" src="./main.js?v=20261121p"></script>
 </body>
 </html>
