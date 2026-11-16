@@ -199,7 +199,7 @@ function buildPadMesh({ uSnow, heightAt, sun }) {
   return pad;
 }
 
-export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun }) {
+export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun, uHero }) {
   // 密度按「撮」组织：一撮 4~7 根从同一个根散开（散布半径 20cm），
   // 撮与撮之间露垫面。45 万撮 × 平均 5.5 根 ≈ 247 万根，视觉密度
   // 比 200 万根均匀撒点高一档——丛生才是草地的读法。
@@ -301,6 +301,8 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
       uShadowMatrix: { value: sun ? sun.shadow.matrix : new THREE.Matrix4() },
       uShadowTexel: { value: new THREE.Vector2(1 / 4096, 1 / 4096) },
       uShadowOn: { value: sun ? 1 : 0 },
+      // 主角位置（引用 world.js WU.uHero，main.js 每帧 copy bird.position）
+      uHero: uHero || { value: new THREE.Vector3(0, -9999, 0) },
     },
     vertexShader: /* glsl */ `
       precision highp float;
@@ -311,6 +313,7 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
       uniform float uSnow;
       uniform vec3 uSunDir;
       uniform mat4 uShadowMatrix;
+      uniform vec3 uHero;
       varying float vY;
       varying float vTint;
       varying float vHue;
@@ -358,6 +361,22 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
         // 大倒伏在世界坐标的下风向上：波峰一到，全场朝同一方向伏——
         // 这是「涌」和「抖」的分界线
         world.xz += vec2(0.851, 0.526) * (gust * 1.45 * bend * h);
+
+        // 主角拨草：主角 0.7~2.2m 内的草向外倒伏+叶尖压低。bend 权重
+        // 让根不动尖动——草被「拨开」而不是「消失」。y 门控 2~6m：
+        // 行走时贴地生效，飞过草地上空时天然不激活。无状态每帧重算，
+        // 走过后草自己弹回来。
+        vec2 hd = world.xz - uHero.xz;
+        float heroD = length(hd);
+        float push = (1.0 - smoothstep(0.7, 2.2, heroD))
+                   * (1.0 - smoothstep(2.0, 6.0, abs(uHero.y - aOffset.y)));
+        if (push > 0.001) {
+          vec2 away = hd / max(heroD, 0.05);
+          // yaw 做伪随机：每根草响应强度不同——摊掉「完美放射」的人工感
+          float k = push * push * bend * h * (0.75 + 0.5 * fract(yaw * 7.13));
+          world.xz += away * (k * 1.5);
+          world.y -= k * 0.72;
+        }
 
         vY = t;
         vTint = aTintHue.x;
