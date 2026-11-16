@@ -82,7 +82,7 @@ function makeBladeGeometry() {
 }
 
 export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
-  const COUNT = 100000;
+  const COUNT = 200000;
   const R_IN = 72;      // 主堡基座半对角 ≈68，再留 4m
   const R_OUT = 141;    // 城墙内表面 ≈146，再留 5m
   const ROAD_HALF = 8.5;    // 石路半宽 6.5 + 2m 硬边
@@ -121,11 +121,11 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
     offsets[n * 3] = x;
     offsets[n * 3 + 1] = heightAt(x, z);                // 院内即 KEEP_Y，保持通用
     offsets[n * 3 + 2] = z;
-    params[n * 3] = (0.10 + rng.next() * 0.10) * (0.75 + 0.5 * dn);   // 7~24cm，密处高
+    params[n * 3] = (0.16 + rng.next() * 0.14) * (0.8 + 0.5 * dn);   // 13~37cm，密处高
     params[n * 3 + 1] = rng.range(0, TAU);              // 朝向 = 风相位，一鱼两吃
     params[n * 3 + 2] = rng.range(-0.45, 0.45);
     // 斑块亮度：跟随疏密噪声，草坡才有「一块深一块浅」
-    tints[n] = 0.84 + 0.30 * dn + rng.range(-0.05, 0.05);
+    tints[n] = 0.9 + 0.24 * dn + rng.range(-0.05, 0.05);
     n++;
   }
   if (n < COUNT) {
@@ -145,8 +145,8 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
       uTime,
       uSnow,
       uSunDir: { value: sunDir },
-      uRoot: { value: new THREE.Color(0x517c39) },   // 根部深绿
-      uTip: { value: new THREE.Color(0x9cc96b) },    // 尖部亮绿（比 meadowA 略亮）
+      uRoot: { value: new THREE.Color(0x5f8f42) },   // 根部绿（贴近草坪底色，暗根会读成脏点）
+      uTip: { value: new THREE.Color(0xa6d173) },    // 尖部亮绿（比 meadowA 略亮）
       uWave: { value: new THREE.Color(0xbdd87e) },   // 阵风扫过时叶尖跳的那一档
     },
     vertexShader: /* glsl */ `
@@ -177,7 +177,7 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
         float yaw = aParams.y;                // 叶片朝向：从正上方看下去每根
         float lean = aParams.z;               // 都有自己的方向，草坪才有碎边
 
-        vec3 local = vec3(position.x * 0.02, t * h, 0.0);   // 全宽 4cm
+        vec3 local = vec3(position.x * 0.03, t * h, 0.0);   // 全宽 6cm
         local.x += lean * bend * h * 0.55;
 
         // 风（借 04-grass）：双正弦波 + 低频阵风包络空间扫过。
@@ -197,9 +197,10 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
 
         vY = t;
         vTint = aTint;
-        // 跳亮只留给近处：40m 外一根草只剩 1~2 像素，色阶的「一步」
-        // 在那个尺度上读作闪烁的亮噪点，而不是草
-        float near = 1.0 - smoothstep(25.0, 80.0, dist);
+        // 跳亮只留给近处：太远的草只有 1~2 像素，色阶的「一步」
+        // 在那个尺度上读作闪烁的亮噪点。草加高后中景已有 4~8 像素，
+        // 边界放到 35~110m，让风浪能扫到更远
+        float near = 1.0 - smoothstep(35.0, 110.0, dist);
         vWave = gust * abs(sway) * near;      // 阵风里的草尖跳亮——风浪的可读性全在这
         // 逆光透光（色阶化）：视线对穿太阳时叶尖**跳**到亮档，权重集中在上半段
         vec3 V = normalize(cameraPosition - world);
