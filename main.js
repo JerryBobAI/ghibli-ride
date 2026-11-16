@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture } from './src/lib/boot.js?v=20261122a';
+import { boot, isCapture } from './src/lib/boot.js?v=20261125c';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261124j';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
@@ -103,11 +103,10 @@ boot(
       // aperture 3.6e-6：600m 内只有一两像素的软化，远山才到顶。
       // 6.5e-6 会把 400m 处的村镇压成 maxblur——那是「放大看建筑」的死敌。
       // update() 里还会随 fov 把 aperture 再收掉九成（长焦观察档）。
-      // 手机上关掉：BokehPass 要**额外把整个场景再渲一遍深度**，再叠一圈
-      // 9 抽样的全屏模糊——这是整条链里唯一「按场景复杂度二倍计费」的 pass，
-      // 手机 GPU 上最贵。换来的是分辨率：省下的预算全部推给像素比（见上面
-      // quality 那段），用户选的是「清晰优先」，宁可丢一点前后层次。
-      dof: MOBILE ? null : { focus: 42, aperture: 3.6e-6, maxblur: 0.0038 },
+      // 手机仍关着，但理由变了：新实现（src/lib/dof.js）直接吃主缓冲的深度，
+      // 不再像 BokehPass 那样把整个场景重渲一遍，成本从「按场景复杂度二倍」
+      // 降到 4 个全屏 pass。要不要在真机上开，等实测帧率再定。
+      dof: MOBILE ? null : { focus: 42, aperture: 3.6e-6, maxblur: 0.0038, taps: 48 },
       // 4× MSAA 试过：和 FXAA 叠在一起反而更软（FXAA 在解析后的图上再抹一遍），
       // 只开 MSAA 关 FXAA 又和原来肉眼无法区分——代价是这几张 HDR target 的
       // 带宽和显存 ×4。没有可见收益，不留。
@@ -6481,22 +6480,22 @@ boot(
       // 「放大看清村镇和城堡」是这条片子的硬需求，长焦下还压一档虚化，
       // 远处建筑就永远是一团糊——观察权和电影感在这里选观察权。
       if (ctx.pipeline) {
-        const bp = ctx.pipeline.bokehPass;
+        const dp = ctx.pipeline.dofPass;
         if (followCam) {
           ctx.pipeline.setFocus(Math.max(4, camera.position.distanceTo(bird.position)));
-          if (bp) {
+          if (dp) {
             const zoomIn = THREE.MathUtils.clamp((TUNING.fovBase - camera.fov) / 22, 0, 1);
             // 用户可调的光圈按 f 值存：强度 ∝ 1/N（薄透镜的弥散圆），
             // 除以默认的 f/2.8 归到「1 = 标定档」。f/1 → 2.8 倍，f/22 → 0.13 倍。
             // 乘在这里而不是改管线配置——滑杆一动下一帧就生效，不用重建 pass。
             const fStop = THREE.MathUtils.clamp(TUNING.aperture ?? 2.8, 1, 22);
-            bp.uniforms.aperture.value = 3.6e-6 * (1 - zoomIn * 0.9) * (2.8 / fStop);
+            ctx.pipeline.setAperture(3.6e-6 * (1 - zoomIn * 0.9) * (2.8 / fStop));
           }
         } else {
           // 自由视野里没有「主体」，焦点概念失效：焦点推远 + 光圈收到几乎全清晰，
           // 把「站在空中观察」这个用途做实。
           ctx.pipeline.setFocus(300);
-          if (bp) bp.uniforms.aperture.value = 3.6e-6 * 0.12;
+          if (dp) ctx.pipeline.setAperture(3.6e-6 * 0.12);
         }
       }
 
