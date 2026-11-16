@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture } from './src/lib/boot.js';
+import { boot, isCapture } from './src/lib/boot.js?v=20261121a';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261121g';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
@@ -2391,6 +2391,18 @@ boot(
     let legW = 0;               // 伸腿进度：先伸腿，再触地
     let restK = 0;              // 当前过渡的进度
     let restDur = 1;
+    // 过渡段的长按加速（0~1）。不能用 boost：那是「点鸟」的瞬时量，直接乘在
+    // 进度上会让这一段镜头一帧跳 1+boostMul 倍；这里再平滑一次，0.3s 内提速、
+    // 松手同样 0.3s 回到默认降落/起飞速度。
+    let restBoost = 0;
+    // 这段爬升是怎么来的：'ground' = 正常起飞，'descend' = 取消降落拉起来。
+    // 决定了爬到一半再点按钮该怎么办（见 toggleRest）。
+    let ascendOrigin = 'ground';
+    // 换相位那一刻的收翼/伸腿进度。正常起降这两条曲线的起点是 0 / 1 的定值，
+    // 但「取消降落拉起」「取消起飞落回去」都是从半空接的：收着的翅膀不能在
+    // 换相那一帧突然张开（也不能突然合上），得从这个值接着走。
+    let restFromFold = 0;
+    let restFromLeg = 0;
     let restLen = 1;            // 当前走的那条过渡曲线有多长（米）
     let restWStart = 0;         // 起降那一刻的机位混合值，过渡从它接着走，不跳
     let groundT0 = 0;           // 触地时刻：机位用它做 0.8s 的摆正
@@ -2635,6 +2647,39 @@ boot(
       return _path.len;
     };
 
+    // 取消起飞：从当前位置直接俯冲回台面。
+    // 不能借 buildLandRoute（环绕城堡进场）——那条航线本来就是先把鸟拉到
+    // 进场高度（288）再绕圈，从半空按「取消」等于看着它又飞了两秒才回落，
+    // 读起来就是「取消之后继续起飞」。这里直接对准台面收下去：起飞是近乎
+    // 垂直离开台面的，所以回程很短。
+    // 末段必须带水平向前量：纯垂直的切线会让姿态基向量 `_right = fwd × up`
+    // 退化成零向量（同 buildDropRoute 的坑）。
+    const buildPadReturnRoute = () => {
+      const cur = bird.position.clone();
+      const drop = Math.max(1, cur.y - PAD_STAND);
+      const dir = new THREE.Vector3(PAD_POS.x - cur.x, 0, PAD_POS.z - cur.z);
+      const reach = dir.length();
+      // 正上方起飞时水平方向为零：拿台面朝向的反向当进近方向
+      if (reach < 0.5) dir.copy(PERCH.fwd).negate();
+      dir.normalize();
+      const lead = THREE.MathUtils.clamp(reach * 0.5, 2, 8);
+      _routePts.length = 0;
+      _routePts.push(cur.clone());
+      _routePts.push(new THREE.Vector3(
+        THREE.MathUtils.lerp(cur.x, PAD_POS.x, 0.5),
+        cur.y - drop * 0.42,
+        THREE.MathUtils.lerp(cur.z, PAD_POS.z, 0.5)));
+      _routePts.push(new THREE.Vector3(
+        PAD_POS.x - dir.x * lead,
+        PAD_STAND + Math.max(4, drop * 0.16),
+        PAD_POS.z - dir.z * lead));
+      _routePts.push(PAD_POS.clone());
+      _route.points = _routePts;
+      _route.updateArcLengths();
+      _path = _smoothPath(_route, 12);
+      return _path.len;
+    };
+
     // 起飞汇入点：不咬「离台面最近」那一点，而是沿航线再往前 160m。
     //
     // 最近点几乎就在台面正上方（水平只差 33m），航线经过那里时是**横穿院子**
@@ -2687,6 +2732,7 @@ boot(
       restPhase = phase;
       restK = 0;
       restDur = dur;
+      restBoost = 0;
       // 驾驶位移在落地时归零：进场航线的起点就是「鸟此刻的位置」（含这段
       // 偏移），所以清零本身不产生位移；不归零的话它会一直挂着，起飞时
       // 再叠回去——飞机已经落过地了，那段侧偏不该还在。
@@ -2697,6 +2743,8 @@ boot(
         glideGear = 0; glideK = 1;
       }
       restWStart = restW;
+      restFromFold = foldW;
+      restFromLeg = legW;
       // 每次落地/起飞换相位：地面追尾方位重新接住（进入 ground 时置空，
       // 相机段第一帧拿 azG 起步）。
       if (phase === 'ground' || phase === 'ascend') groundCamAz = null;
@@ -2708,11 +2756,14 @@ boot(
         // 只改文字不改箭头，读到的还是「往下落」
         // ground = 已落地、可以起飞；ascend = 正在起飞。两段都该显示向上的
         // 箭头和「起飞」——旧写法只认 ground，爬升途中图标和文字会退回「降落」。
-        const up = phase === 'ground' || phase === 'ascend';
+        // 「取消降落 · 拉起回巡航」这一段虽然也走 ascend 相位，但它不是在起飞：
+        // 按钮此刻按下去要干的是**重新降落**（见 reverseRest），所以图标得是
+        // 「降落」、也不该高亮成正在进行中的起飞。
+        const up = phase === 'ground' || (phase === 'ascend' && ascendOrigin === 'ground');
         landBtn.classList.toggle('is-takeoff', up);
         // 下降 / 爬升这两段过渡里按钮实心高亮 + 露出文字（「降落」/「起飞」）；
         // 落到 ground 就只剩起飞图标，不再挂着文字。触屏的显示规则见 index.html。
-        landBtn.classList.toggle('is-busy', phase === 'descend' || phase === 'ascend');
+        landBtn.classList.toggle('is-busy', phase === 'descend' || (phase === 'ascend' && ascendOrigin === 'ground'));
         const lb = landBtn.querySelector('.lbl');
         // 两个字：按钮挪到右下角以后，和 i 图标同一行，长文案会把那颗圆图标挤走。
         // 「降落」已经说清了动作，「休息」是结果，不是这一个按钮在干的事。
@@ -2726,8 +2777,9 @@ boot(
       // setRest 只在真正换相位时调（每帧不会重复），所以不会连发。
       window.dispatchEvent(new CustomEvent('ride:phase', { detail: phase }));
     };
-    const startLand = () => {
-      if (restPhase !== 'air') return;
+    // 进场降落。从空中按降落和「起飞爬到一半反悔」共用这一条：两者的差别
+    // 只有 toast 的那两个字，航线、落点判定、机位全部一样。
+    const beginLanding = (label) => {
       // 盘旋中按降落：先退出彩蛋，再按当前位置做进场航线。
       if (orbit) endOrbit();
       // 已经压到下降限位时，就地落脚，不再拉出去绕圈。
@@ -2753,8 +2805,12 @@ boot(
           // 落地机位顺着落点机头看：草地上的固定机位没有「面朝主堡」可言，
           // 用台面那套 _gFwd 会把镜头架到鸟的正侧/正后方之外。
           _gFwd.copy(_groundFwd);
+          // 进场段是飞行机位：从「起飞爬到一半反悔」进来时，restW 还挂在
+          // 地面那套上（爬到 40% 时是 0.3 上下），不清掉整段进场都会带着
+          // 台面的仰角和挂距。
+          restW = 0;
           setRest('descend', THREE.MathUtils.clamp(restLen / Math.max(50, TUNING.landSpeed * 0.5), 1.2, 5));
-          toast(`降落 · 就地落脚（离地 ${Math.round(clear)}m）`);
+          toast(`${label} · 就地落脚（离地 ${Math.round(clear)}m）`);
           return;
         }
         groundFree = false;
@@ -2767,8 +2823,13 @@ boot(
       _gFwd.copy(PERCH.fwd);
       restLen = buildLandRoute();
       // 时长按航程给：在湖边按和贴着城堡按，不该是同一段 5 秒
+      restW = 0;
       setRest('descend', THREE.MathUtils.clamp(restLen / TUNING.landSpeed, 2.5, 20));
-      toast('降落 · 环绕城堡进场');
+      toast(`${label} · 环绕城堡进场`);
+    };
+    const startLand = () => {
+      if (restPhase !== 'air') return;
+      beginLanding('降落');
     };
     const startTakeoff = () => {
       if (restPhase !== 'ground') return;
@@ -2800,13 +2861,68 @@ boot(
       // 和 E 键自己爬升的手感完全对不上。0.4 倍把默认压到 10 秒上下
       // （≈20m/s 爬升），设大了照样能快，只是默认先慢下来。
       // 下限 5.5s 保底：哪怕拉到最大值也不会一帧起飞。
+      ascendOrigin = 'ground';
       setRest('ascend', THREE.MathUtils.clamp(restLen / (TUNING.takeoffSpeed * 0.4), 5.5, 26));
       toast('起飞');
+    };
+    // 取消降落 = 拉起回巡航。不沿进场航线倒着飞：那条航线此刻多半已经
+    // 拐向庭院、机头朝下，倒放等于要求鸟一帧之内掉头 180°、机头从俯冲
+    // 翻成仰飞，读起来是「被弹回去」。这里改走起飞那条路——从当前位置
+    // 近乎垂直地拉起来、再并回航线切线，终点正好是落地开始时冻结的那个
+    // 空中位姿（_airPos / _airT，flightT 没动过），交给 air 相位零跳变。
+    // 爬升段沿用 ascend 相位：起步姿态用 slerp 从当下的俯冲姿态接住，
+    // 不会一离手就扭机头。
+    const startAbort = () => {
+      if (restPhase !== 'descend') return;
+      const u0 = phaseU();
+      routePointAt(u0, _airPos);
+      routeTangentAt(u0, _airT);
+      restLen = buildTakeoffRoute();
+      restW = 0;
+      ascendOrigin = 'descend';
+      // 比正常起飞快一档（0.5 vs 0.4）：取消是个「算了」的动作，读起来该
+      // 比起飞利索。下限 4s / 上限 18s 同理。
+      setRest('ascend', THREE.MathUtils.clamp(restLen / (TUNING.takeoffSpeed * 0.5), 4, 18));
+      toast('取消降落 · 拉起回巡航');
+    };
+    // 取消起飞 = 就地掉头落回台面。走专门的台面回收航线（见
+    // buildPadReturnRoute），不借环绕进场——那条会先爬到 288 再绕圈，
+    // 从半空看就是「取消了还在起飞」。
+    const cancelTakeoff = () => {
+      if (restPhase !== 'ascend' || ascendOrigin !== 'ground') return;
+      if (orbit) endOrbit();
+      setFollow(true);
+      // 落点、朝向、地面机位全部按台面来，和进场航线的收尾一致。
+      // groundFree 必须清掉：它表示「落在草地上」，会切到草地那套行走/机位，
+      // 台面上按草地走会直接穿进台座。
+      groundFree = false;
+      groundBaseY = PAD_STAND;
+      groundAnchor.copy(PAD_POS);
+      _landQ.copy(_padQ);
+      _groundFwd.copy(PERCH.fwd);
+      _gFwd.copy(PERCH.fwd);
+      restLen = buildPadReturnRoute();
+      restW = 0;
+      // 回程短（台面就在脚下 25~120m），按航程/120 会一秒扎到底；这里给一档
+      // 固定的收降速度（60m/s），落起来是「收住」而不是「砸下来」。
+      setRest('descend', THREE.MathUtils.clamp(restLen / 60, 1.5, 6));
+      toast('取消起飞 · 落回台面');
+    };
+    // 过渡中途按一下 = 给这一段掉头。三条过渡共用这一份，按钮 / 点画布 /
+    // 点鸟 / L 键全都走它，免得四处各写一份、语义漂开。
+    const reverseRest = () => {
+      if (restPhase === 'descend') startAbort();
+      else if (restPhase === 'ascend') {
+        if (ascendOrigin === 'ground') cancelTakeoff();
+        // 「取消降落 · 拉起回巡航」爬升途中再按：重新降落。这一段的按钮显示
+        // 的就是「降落」（见 setRest），按下必须真的落，否则图标在骗人。
+        else beginLanding('降落');
+      }
     };
     const toggleRest = () => {
       if (restPhase === 'air') startLand();
       else if (restPhase === 'ground') startTakeoff();
-      // 过渡中不响应：让这一段镜头走完
+      else reverseRest();
     };
     const landBtn = document.getElementById('land-btn');
     landBtn?.addEventListener('click', toggleRest);
@@ -3009,7 +3125,13 @@ boot(
       // 起降拆成两个键：L 只降落、T 只起飞。一个键来回切，读起来永远是
       // 「我按的是降落还是起飞」——按钮上写着什么全看当前相位，记不住。
       // （右上那颗按钮仍然是切换，因为它自己会换图标和文字。）
-      if (e.code === 'KeyL' && !e.repeat) { startLand(); return; }
+      // L 跟右上那颗按钮同义：空中 = 降落，降落 / 起飞途中 = 给这一段掉头
+      // （见 reverseRest；L 只管下降这一侧，所以 air/ground 都走 startLand）。
+      if (e.code === 'KeyL' && !e.repeat) {
+        if (restPhase === 'descend' || restPhase === 'ascend') reverseRest();
+        else startLand();
+        return;
+      }
       if (e.code === 'KeyT' && !e.repeat) { startTakeoff(); return; }
       // 视角两键：I = 跟随大鸟（收回默认取景），O = 自由视野（就地脱离）
       if (e.code === 'KeyI' && !e.repeat) {
@@ -3511,7 +3633,10 @@ boot(
     };
     const applyTapAction = (tap) => {
       if (restPhase !== 'air') {
+        // 地面点一下 = 起飞；降落 / 起飞途中点一下 = 给这一段掉头（和右上那颗
+        // 按钮同一套语义，见 reverseRest）。
         if (restPhase === 'ground') startTakeoff();
+        else reverseRest();
         return;
       }
       if (!followCam || !tap.part) return;
@@ -3591,11 +3716,21 @@ boot(
       if (restPhase !== 'air') {
         // 落地后没有 WASD：左拇指就是虚拟摇杆（前推走前、右推走右），右手
         // 转视野 + 长按快走；点一下鸟或图面 = 起飞（T 键的触屏替身，见
-        // applyTapAction）。降落 / 起飞这两段过渡里两手都不接管。
+        // applyTapAction）。降落 / 起飞这两段过渡里左手不接管，右手照旧
+        // 能转视野，**也照旧能长按快进这一段**（松手回默认速度，不是取消）。
         if (restPhase !== 'ground') {
           if (hand === 'R' && lookPid === null) {
             dragging = true; lookPid = e.pointerId; pt.look = true;
             lastX = e.clientX; lastY = e.clientY;
+            const lpPhase = restPhase;
+            pt.lpTimer = setTimeout(() => {
+              pt.lpTimer = 0;
+              if (!touchPts.has(pt.id) || pt.moved > LP_MOVE || pinchState?.active) return;
+              pt.lp = true; pt.lpX = pt.x; pt.lpY = pt.y;
+              boostHold = true;
+              window.__ambience?.ui?.('tap');
+              toast(lpPhase === 'descend' ? '加速降落' : '加速起飞');
+            }, LP_MS);
           }
           return;
         }
@@ -3750,7 +3885,9 @@ boot(
       // 按住鸟身 = 持续加速。手机上只有「点一下鸟」这一个 2.2 秒的冲量，
       // 而键盘有 W 可以按到 2.2 倍——这就是「手机上感觉飞不动」的差距。
       // 只认「按在鸟身上」：按空白是脱离、按翼是转弯，都不该飙车。
-      boostHold = e.button === 0 && followCam && restPhase === 'air' && !!hitPart(e);
+      // 起降过渡里也认（restPhase !== 'ground'）：长按 = 这一段快进，
+      // 松手回到默认的降落 / 起飞速度，见 update 里的 restBoost。
+      boostHold = e.button === 0 && followCam && restPhase !== 'ground' && !!hitPart(e);
     });
     // 转视野的灵敏度跟着当前 fov 走。视野窄的时候画面里装的是很小一段角度，
     // 同样的摆幅在屏幕上就放大成好几倍——fov 8° 的一帧只有 fov 50° 的六分之一，
@@ -3903,10 +4040,12 @@ boot(
       // 点空白不再进自由视野（2026-11-16 用户裁决：单击图面不切换视角）。
       // 视角只由右上「跟随 / 自由」按钮、I / O 键和设置页的视角入口改。
       if (!part) return;
-      // 落地时点鸟 = 叫它起飞。加速/侧飞只对空中的鸟有意义。
+      // 落地时点鸟 = 叫它起飞；降落 / 起飞途中点鸟 = 取消这一段（和触屏的
+      // applyTapAction 同一套）。加速/侧飞只对空中的鸟有意义。
       if (restPhase !== 'air') {
         if (restPhase === 'ground') startTakeoff();
-        return;   // 降落/起飞途中点鸟不加速：这一段只讲一件事
+        else reverseRest();
+        return;
       }
       // 自由视野里点鸟也不切回跟随：同一个手势不该既改视角又给加速
       if (!followCam) return;
@@ -4433,7 +4572,13 @@ boot(
       _airQ.copy(bird.quaternion);
       restW = 0;
       if (dt > 0 && (restPhase === 'descend' || restPhase === 'ascend')) {
-        restK = Math.min(1, restK + dt / restDur);
+        // 长按加速这一段：进度按倍率走，松手 ~0.3s 滑回默认速度（restBoost
+        // 平滑回 0），不是一下松开就顿住。用平滑值而不是 boost 本身——
+        // boost 是「点鸟」那个瞬时量，直接乘会让镜头一帧跳 1+boostMul 倍。
+        restBoost += ((boostHold ? 1 : 0) - restBoost) * (1 - Math.exp(-6 * dt));
+        restK = Math.min(1, restK + (dt / restDur) * (1 + restBoost * TUNING.boostMul));
+        // 环境音读的空速：这一段就是曲线自己的速度（含加速），不写死巡航值。
+        speedMps = (restLen / Math.max(restDur, 1e-3)) * (1 + restBoost * TUNING.boostMul);
       }
       if (restPhase === 'descend') {
         // 过渡期间位置由航线接管：侧飞偏移要同时从鸟和机位上退掉，
@@ -4465,8 +4610,10 @@ boot(
         // 卡在城墙内侧、对着主堡的摄影机：塔楼会横切画面，鸟跟城堡糊在一起。
         // 触地之后再花 0.8s 把机位摆正（下面 ground 分支），那才是它该出现的时候。
         restW = restWStart;
-        legW = _s01((s - 0.80) / 0.13);
-        foldW = _s01((s - 0.93) / 0.07);
+        // 进场曲线自己只管「最后几米伸腿收翼」；从起飞段接进来时可能已经
+        // 收了一半，上半截再留一条从 restFrom* 衰减的路，换相那帧不跳。
+        legW = Math.max(restFromLeg * (1 - _s01(s / 0.08)), _s01((s - 0.80) / 0.13));
+        foldW = Math.max(restFromFold * (1 - _s01(s / 0.10)), _s01((s - 0.93) / 0.07));
         if (restK >= 1) {
           groundT0 = t;
           // 每次落地重新接：上一轮走过哪、机头朝哪，都不带进这一次。
@@ -4666,8 +4813,10 @@ boot(
         // 0.35 时前三分之一就拉完，画面读作「镜头猛拉远」；0.55 摊到
         // 一半航程上，鸟的上升和镜头的后退是同一件事。
         restW = THREE.MathUtils.lerp(restWStart, 0, _s01(s / 0.55));
-        legW = 1 - _s01(s / 0.10);
-        foldW = 1 - _s01(s / 0.14);
+        // 起点用换相那一刻的实际进度：正常起飞是 1（台面上收着翼伸着腿），
+        // 取消降落拉起来的时候是 0（翅膀本来就张着）。
+        legW = restFromLeg * (1 - _s01(s / 0.10));
+        foldW = restFromFold * (1 - _s01(s / 0.14));
         if (restK >= 1) {
           setRest('air', 1);
           restW = 0; legW = 0; foldW = 0;
@@ -5237,6 +5386,7 @@ boot(
         boost, diveK, steer, steerV, elapsed, fov: camera.fov,
         followCam, freeYaw, freePitch, viewYaw, viewYawOff, viewPitch,
         restPhase, restK, restW, foldW, legW, flightT, restLen, restDur,
+        restBoost, ascendOrigin, boostHold,
         turnDir, turnAge,
         driveYaw, driveLat, driveLatV, driveFwd, driveLift, liftV, liftRate, driveThr,
         // 触屏：收翅档位 / 生效倍率 / 左手模拟量 / 盘旋状态（QA 验手势用）

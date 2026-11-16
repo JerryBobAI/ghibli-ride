@@ -132,6 +132,73 @@ export async function boot(options, build) {
   });
   [0, 300, 1200].forEach((ms) => setTimeout(resize, ms));
 
+  // iOS 主屏 App 的视口收缩 bug（iOS 17 ~ 26 都在）：横竖屏切换、从后台回来、
+  // 或某些冷启动路径下，innerHeight / visualViewport / 100dvh 会**一起**少掉
+  // 一条状态栏的高度（实测 iPhone 15 Pro：852 → 793），底部永久露出一条 59px
+  // 的页面底色，固定底栏也随之整体浮高同样的距离。
+  // 这个差额在 CSS 里量不出来（100% 跟着错的视口走），只能拿 screen 的物理
+  // 尺寸对照；一旦对不上，就「隐藏一个整屏元素 → 同步回流 → 恢复」，逼
+  // WebKit 重新量一次窗口——通常这一下就把视口拉回真实高度。
+  const standalone = navigator.standalone === true
+    || matchMedia('(display-mode: standalone)').matches;
+  const screenLong = Math.max(screen.width, screen.height);
+  const screenShort = Math.min(screen.width, screen.height);
+  const viewportChin = () => {
+    if (!standalone) return 0;
+    const physical = window.innerHeight >= window.innerWidth ? screenLong : screenShort;
+    const short = physical - window.innerHeight;
+    return short > 8 ? short : 0;
+  };
+  const healProbe = document.createElement('div');
+  healProbe.setAttribute('aria-hidden', 'true');
+  healProbe.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1';
+  document.body.appendChild(healProbe);
+  const healViewport = () => {
+    if (!viewportChin()) return;
+    healProbe.style.display = 'none';
+    void healProbe.offsetHeight;   // 同步回流：中间不插绘制，不闪帧
+    healProbe.style.display = '';
+    resize();
+  };
+  [0, 300, 1200].forEach((ms) => setTimeout(healViewport, ms + 60));
+  addEventListener('pageshow', () => setTimeout(healViewport, 60));
+  addEventListener('orientationchange', () => setTimeout(healViewport, 260));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) setTimeout(healViewport, 120);
+  });
+
+  // 横向的同一类「视口没跟上」：先竖屏进入、启动页还挂着的时候转横屏，fixed
+  // 全屏层会停在旋转前的宽度——屏幕右边留一条页面底色（黑）；一进来就横屏
+  // 则不会。判据两条，任一成立就重排：
+  //   ① screen.orientation 说是横屏，但 innerWidth/innerHeight 还是竖的
+  //      （这就是 WebKit 那条「orientationchange 之后 innerWidth 不更新」的老 bug）；
+  //   ② 布局视口宽度（documentElement.clientWidth，fixed 层按它铺满）和
+  //      innerWidth 差出一大截——布局视口停在旋转前的尺寸上。
+  // 修法沿用上面那条：先滚一下（iOS 上这一下就会带着布局视口重算），不够再
+  // 用探针「隐藏 → 同步回流 → 恢复」逼整个文档重排，最后重算渲染尺寸。
+  const layoutStale = () => {
+    const t = screen.orientation?.type || '';
+    const wantLandscape = t ? t.startsWith('landscape') : null;
+    const isLandscape = window.innerWidth > window.innerHeight;
+    if (wantLandscape !== null && wantLandscape !== isLandscape) return true;
+    return Math.abs(document.documentElement.clientWidth - window.innerWidth) > 32;
+  };
+  const healLayout = () => {
+    if (!layoutStale()) return;
+    window.scrollTo(0, 0);
+    if (!layoutStale()) { resize(); return; }
+    healProbe.style.display = 'none';
+    void healProbe.offsetHeight;   // 同步回流：中间不插绘制，不闪帧
+    healProbe.style.display = '';
+    resize();
+  };
+  [0, 260, 700].forEach((ms) => setTimeout(healLayout, ms));
+  addEventListener('resize', () => setTimeout(healLayout, 140));
+  addEventListener('pageshow', () => setTimeout(healLayout, 60));
+  addEventListener('orientationchange', () => {
+    [0, 260, 700].forEach((ms) => setTimeout(healLayout, ms));
+  });
+
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) governor.reset();
   });
