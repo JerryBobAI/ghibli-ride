@@ -24,6 +24,10 @@ const FILM_SHADER = {
     uGrain: { value: 0.028 },
     uChroma: { value: 0.0016 },
     uFade: { value: 0.0 },
+    // 分离调色：暗部染一色、亮部染另一色。uSplitK=0 时整段是恒等。
+    uShadowTint: { value: new THREE.Vector3(1, 1, 1) },
+    uHighTint: { value: new THREE.Vector3(1, 1, 1) },
+    uSplitK: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -45,6 +49,9 @@ const FILM_SHADER = {
     uniform float uGrain;
     uniform float uChroma;
     uniform float uFade;
+    uniform vec3 uShadowTint;
+    uniform vec3 uHighTint;
+    uniform float uSplitK;
     varying vec2 vUv;
 
     // Uchimura 2017 曲线，P=1, a=1, m=0.22, l=0.4, c=1.33, b=0
@@ -100,6 +107,13 @@ const FILM_SHADER = {
       color = (color - 0.5) * uContrast + 0.5;
       float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
       color = mix(vec3(lum), color, uSaturation);
+
+      // 分离调色（split toning）：暗部往一个方向偏、亮部往另一个方向偏。
+      // 切分点按**感知明度**算，不能直接用线性 luma——线性空间里中灰只有
+      // 0.21，同一套阈值会把整片草地都判成「暗部」。
+      float lw = pow(clamp(lum, 0.0, 1.0), 0.4545);
+      float wSplit = smoothstep(0.18, 0.80, lw);
+      color *= mix(vec3(1.0), mix(uShadowTint, uHighTint, wSplit), uSplitK);
 
       // 提亮暗部（胶片 fade / lifted black）
       color = mix(color, color * 0.82 + 0.045, uFade * 0.35);
