@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261120z';
+import { buildWorld } from './world.js?v=20261121a';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -42,7 +42,7 @@ function makeRamp(stops) {
 
 boot(
   {
-    // seed 决定云/山的排布，也决定外环换圈的节奏（见 stepRoute 的 routeRng）。
+    // seed 决定云/山的排布，也决定三圈换圈的节奏（见 stepRoute 的 routeRng）。
     // URL 可以覆盖，QA 用两个 seed 对比「路线是不是真的不一样」。
     seed: Number(new URLSearchParams(location.search).get('seed')) || 1111,
     fov: 50,
@@ -873,76 +873,116 @@ boot(
     }
     applyClimate(climate.params);   // 首帧不能等 update：截图路径只跑几帧
 
-    // 闭合航线：从远山那边正对城堡飞来 → 从塔尖上方掠过 → 飞向湖边 →
-    // 绕湖一周 → 穿过田野回到起点。
+    // ── 三条巡航环（三圈之间随机游走）──────────────────────────────
     //
-    // 为什么不是「绕城堡转圈」：转圈时鸟的切线永远垂直于半径，相机挂在正后方
-    // 是看不到城堡的；相机改挂到径向上（正对城堡），就变成站在鸟的侧前方，
-    // 翼展被压缩成一条线——两个都不成立。
-    // 只有让鸟**朝城堡飞（或背离城堡飞）**，才能同时得到：相机在鸟正后方、
-    // 翼展横跨画面、城堡正好落在鸟的背后。
+    // 大圈在外（离城 1476~2307m），湖圈（996~2072m）和城堡草地圈（632~1904m）
+    // 套在里面，两两之间留 ≥200m 的间隙。三条环都是顺时针、绕开城堡的大回环：
+    // 转圈时鸟的切线永远垂直于半径，相机挂在正后方看不到城堡，所以「从塔尖
+    // 上方压过去」这件事交给降落/起飞航线（buildLandRoute / buildTakeoffRoute），
+    // 巡航段只负责在三个尺度上把城堡、湖、田野和远山轮流送进画面。
     //
-    // 高度全部在 330 上下：城堡塔尖约 270，这个高度既不会撞塔，
-    // 又让城堡正好落在画面的下三分之一，背后是天空、脚下是城与田。
-    const path = new THREE.CatmullRomCurve3(
-      [
-        new THREE.Vector3(1120, 362, -980),
-        new THREE.Vector3(760, 350, -600),
-        new THREE.Vector3(400, 338, -280), // 封面帧在它前面约 300m 的进场段上
-        new THREE.Vector3(70, 332, -30),   // 掠过主堡塔尖：水平离城心 76m，高差 60m
-        new THREE.Vector3(-330, 338, 270),
-        new THREE.Vector3(-760, 352, 640),
-        new THREE.Vector3(-1180, 372, 830), // 湖面上空
-        new THREE.Vector3(-1720, 386, 1320),
-        new THREE.Vector3(-1080, 376, 1760),
-        new THREE.Vector3(-260, 368, 1900),
-        new THREE.Vector3(480, 358, 1520),
-        new THREE.Vector3(940, 356, 840),
-        new THREE.Vector3(1260, 358, 120),
-      ], true, 'catmullrom', 0.5,
-    );
-
-    // 外圈（B 环）：和 A **同一组方位角、同一个点序**，只是更远更高。
-    // 自动巡航不该只有一条隐形轨道——内圈掠塔尖、贴湖面，外圈从山谷外侧
-    // 兜一大圈，同样的 13 个控制点一一对应，所以两条环之间可以「逐点插值」
-    // 出一条合法的中间环（见 routeCurveAt），而不是从一条轨道跳到另一条。
-    //
-    // 半径 ×1.2~1.35、高度 +60~70m 是有理由的：再大就贴着 r=2900 的飞行
-    // 边界和近山山脚，再高就脱离「贴着风景飞」的高度带（云顶 520）。
-    const routeB = new THREE.CatmullRomCurve3(
-      [
-        new THREE.Vector3(1340, 430, -1172), // 内圈 1488 → 1780
-        new THREE.Vector3(942, 418, -744),   // 968 → 1200
-        new THREE.Vector3(655, 408, -459),   // 488 → 800
-        new THREE.Vector3(395, 402, -169),   // 掠过城堡外侧 430m
-        new THREE.Vector3(-464, 404, 380),
-        new THREE.Vector3(-956, 420, 805),
-        new THREE.Vector3(-1472, 438, 1036), // 湖面外沿
-        new THREE.Vector3(-1983, 452, 1522), // 远岸 / 山脚外沿：留足净空
-        new THREE.Vector3(-1229, 445, 2003),
-        new THREE.Vector3(-291, 432, 2130),
-        new THREE.Vector3(572, 422, 1812),
-        new THREE.Vector3(1163, 412, 1039),
-        new THREE.Vector3(1553, 410, 148),
-      ], true, 'catmullrom', 0.5,
-    );
-
-    // 混合环：控制点原地插值 + 弧长表重算。两个端点是**同一批数字**，
-    // w=0/1 时直接返回 path / routeB —— 封面帧（w 恒为 0）因此逐像素不变。
-    const _ringPts = path.points.map((p) => p.clone());
-    const _ringMid = new THREE.CatmullRomCurve3(_ringPts, true, 'catmullrom', 0.5);
-    let _ringW = -1;
-    const routeCurveAt = (w) => {
-      if (w <= 1e-4) return path;
-      if (w >= 1 - 1e-4) return routeB;
-      if (w === _ringW) return _ringMid;
-      for (let i = 0; i < _ringPts.length; i++) {
-        _ringPts[i].copy(path.points[i]).lerp(routeB.points[i], w);
-      }
-      _ringMid.updateArcLengths();
-      _ringW = w;
-      return _ringMid;
+    // 控制点只写 [x, z]，高度按「地面 + 净空」算：heightAt 在湖面是负的，
+    // 所以湖圈压得低；近山脚下 ridgeAt 会顶上来，大圈自动抬到山脚以上再留 60m。
+    // 三条环的控制点数不同（12 / 8 / 15），换圈不是逐点插值，而是在等弧长
+    // 采样表上按比例混（见 routePointAt），点序和点数都不需要一一对应。
+    const RING_SPECS = [
+      {
+        key: 'castle', label: '城堡草地圈', base: 330, clear: 150, wave: 1.7,
+        // 顺时针（与原内圈同向）：东侧草地上空起笔，绕北、西、南一圈回来。
+        pts: [
+          [300, -1000], [-300, -650], [-620, 120], [-520, 780], [-150, 1300],
+          [450, 1600], [1150, 1450], [1620, 1000], [1780, 420], [1680, -180],
+          [1350, -600], [850, -950],
+        ],
+      },
+      {
+        key: 'lake', label: '湖圈', base: 340, clear: 150, wave: 1.3,
+        pts: [
+          [-700, 880], [-950, 300], [-1350, 400], [-1700, 700],
+          [-1720, 1150], [-1480, 1450], [-1050, 1480], [-760, 1280],
+        ],
+      },
+      {
+        key: 'outer', label: '大圈', base: 430, clear: 160, wave: 1.1,
+        pts: [
+          [-600, -1350], [-1300, -700], [-1900, 150], [-2050, 900], [-1750, 1500],
+          [-1150, 2000], [-300, 2150], [600, 2100], [1350, 1800], [1850, 1250],
+          [1950, 550], [1850, -250], [1500, -950], [1000, -1500], [300, -1900],
+        ],
+      },
+    ];
+    const ringPoint = (spec, i) => {
+      const [x, z] = spec.pts[i];
+      const y = Math.max(spec.base, world.heightAt(x, z) + spec.clear, ridgeAt(x, z) + 60)
+        + Math.sin(i * spec.wave) * 14;
+      return new THREE.Vector3(x, y, z);
     };
+    // 等弧长采样表：位置 + 单位切线，512 段。u 就是弧长比例，两条环在同一个
+    // u 上「走了同样的百分比」，逐点混合才不会一头快一头慢。
+    const RING_N = 512;
+    const rings = RING_SPECS.map((spec) => {
+      const curve = new THREE.CatmullRomCurve3(
+        spec.pts.map((_, i) => ringPoint(spec, i)), true, 'catmullrom', 0.5,
+      );
+      const pos = new Float32Array(RING_N * 3);
+      const tan = new Float32Array(RING_N * 3);
+      const _v = new THREE.Vector3(), _t = new THREE.Vector3();
+      for (let i = 0; i < RING_N; i++) {
+        curve.getPointAt(i / RING_N, _v);
+        curve.getTangentAt(i / RING_N, _t).normalize();
+        pos[i * 3] = _v.x; pos[i * 3 + 1] = _v.y; pos[i * 3 + 2] = _v.z;
+        tan[i * 3] = _t.x; tan[i * 3 + 1] = _t.y; tan[i * 3 + 2] = _t.z;
+      }
+      return { key: spec.key, label: spec.label, len: curve.getLength(), pos, tan };
+    });
+
+    // 单条环上的采样。pos / tan 传 null 就跳过那一路——云避让只需要位置，
+    // 不用白算一遍切线。
+    function ringSample(ring, u, pos, tan) {
+      let f = u * RING_N;
+      f -= Math.floor(f / RING_N) * RING_N;
+      const i = f | 0, k = f - i, j = (i + 1) % RING_N;
+      const a = i * 3, b = j * 3;
+      if (pos) {
+        pos.set(
+          ring.pos[a] + (ring.pos[b] - ring.pos[a]) * k,
+          ring.pos[a + 1] + (ring.pos[b + 1] - ring.pos[a + 1]) * k,
+          ring.pos[a + 2] + (ring.pos[b + 2] - ring.pos[a + 2]) * k,
+        );
+      }
+      if (tan) {
+        tan.set(
+          ring.tan[a] + (ring.tan[b] - ring.tan[a]) * k,
+          ring.tan[a + 1] + (ring.tan[b + 1] - ring.tan[a + 1]) * k,
+          ring.tan[a + 2] + (ring.tan[b + 2] - ring.tan[a + 2]) * k,
+        ).normalize();
+      }
+    }
+
+    // 当前这一帧的混合环：routeW = 0 时就是 routeRing，1 时是 routeTarget，
+    // 中间是两个等弧长点列的逐点 lerp。端点直接取单环采样，所以「落在某条环
+    // 上」是精确的，不会因为混合算法带来几米误差。
+    const _rpA = new THREE.Vector3(), _rpB = new THREE.Vector3();
+    const _rtA = new THREE.Vector3(), _rtB = new THREE.Vector3();
+    function routePointAt(u, out) {
+      if (routeTarget === routeRing || routeW <= 1e-4) return ringSample(rings[routeRing], u, out, null);
+      if (routeW >= 1 - 1e-4) return ringSample(rings[routeTarget], u, out, null);
+      ringSample(rings[routeRing], u, _rpA, null);
+      ringSample(rings[routeTarget], u, _rpB, null);
+      out.copy(_rpA).lerp(_rpB, routeW);
+    }
+    function routeTangentAt(u, out) {
+      if (routeTarget === routeRing || routeW <= 1e-4) return ringSample(rings[routeRing], u, null, out);
+      if (routeW >= 1 - 1e-4) return ringSample(rings[routeTarget], u, null, out);
+      ringSample(rings[routeRing], u, null, _rtA);
+      ringSample(rings[routeTarget], u, null, _rtB);
+      out.copy(_rtA).lerp(_rtB, routeW).normalize();
+    }
+    function routeLength() {
+      if (routeTarget === routeRing || routeW <= 1e-4) return rings[routeRing].len;
+      if (routeW >= 1 - 1e-4) return rings[routeTarget].len;
+      return rings[routeRing].len + (rings[routeTarget].len - rings[routeRing].len) * routeW;
+    }
 
 
     {
@@ -983,12 +1023,16 @@ boot(
       // 那就是「从云底下穿过去」，是最好看的镜头之一，不能误杀。
       // 只按 3D 距离过滤会把这类全删掉，天空就空了。
       const _cp = new THREE.Vector3();
+      // 三条环都要避让：换圈是随时可能发生的，只给开场那条环清云，
+      // 换过去正好撞进一堵白墙。
       const pathGap = (x, y, z) => {
         let best = Infinity, dy = 0;
-        for (let i = 0; i < 160; i++) {
-          path.getPointAt(i / 160, _cp);
-          const d = Math.hypot(_cp.x - x, _cp.z - z);
-          if (d < best) { best = d; dy = y - _cp.y; }
+        for (const ring of rings) {
+          for (let i = 0; i < 160; i++) {
+            ringSample(ring, i / 160, _cp, null);
+            const d = Math.hypot(_cp.x - x, _cp.z - z);
+            if (d < best) { best = d; dy = y - _cp.y; }
+          }
         }
         return { horiz: best, dy };
       };
@@ -1836,41 +1880,100 @@ boot(
     }
 
     // ── 飞行路径 ────────────────────────────────────────────────
-    const LAP = 64;      // 一圈的秒数
-    // 航线的地面速度（m/s）：getPointAt 按弧长均匀采样，所以沿航线每秒走
-    // 这么多米。驾驶位移的速度必须用它，否则航向和速度方向对不上——
-    // 点鸟加速（boost）时航线走 2.7 倍，偏移速度还按原速算就偏了 35°。
-    const LAP_SPEED = path.getLength() / LAP;
+    const LAP = 64;      // 一圈的秒数（三条环都一样：环越长，地速越快）
+    // 航线的地面速度（m/s）：采样按弧长均匀，所以沿航线每秒走这么多米。
+    // 驾驶位移的速度必须用它，否则航向和速度方向对不上——点鸟加速（boost）
+    // 时航线走 2.7 倍，偏移速度还按原速算就偏了 35°。
+    const LAP_SPEED = rings[0].len / LAP;
     // 相位偏置：让 t=0（演示打开的第一帧）就是封面。没人会先看第 4 秒。
-    // 0.136 = 鸟在主堡正前方的围合庭院里、双翼完整展开、整圈城墙与湖都在画里。
-    // 0.1485（原先的值）现在会让鸟被主塔吃掉——塔加高之后这个数就失效了，
-    // 封面帧必须每次改完几何都重新看一眼。
+    // 三条环共用同一个相位比例；0.136 是在城堡草地圈上重新挑过的——
+    // 原来那个值对应的是老内圈（掠过主堡塔尖），换环之后必须重新看一眼封面。
     const PHASE = 0.136;
     // 航线相位（0~1）：所有采样都从这一个数取，避免几处各算一遍走偏。
     const phaseU = () => ((flightT / LAP + PHASE) % 1 + 1) % 1;
 
-    // ── 内外双环巡航的状态 ──────────────────────────────────────
-    // routeW 是 A/B 两条环的混合权重：0 = 内圈（原来的航线），1 = 外圈。
-    // 目标 routeWT 只会是 0 或 1——鸟最终落在**某一条环**上，不会停在中间，
-    // 所以构图还是两套设计好的，而不是随机漂在半空。
+    // ── 三条环之间随机游走的状态 ────────────────────────────────
+    // routeRing 是**当前所在的环**（过渡中 = 出发环），routeTarget 是这段的
+    // 目标环，routeW 是两者按 smoothstep 混到几成（0 = 全在 routeRing，
+    // 1 = 全在 routeTarget）。过渡一收尾就把 routeRing 挪到 routeTarget、
+    // routeW 归零，所以「在中间再换目标」这种没有合法起点的情况不会出现；
+    // 过渡期间收到的选圈请求先存进 routePending，等落地再走。
+    // ?ring=1 给 QA 挑开场环（越界就夹回来，别让一个手写 URL 把演示打崩）
+    let routeRing = THREE.MathUtils.clamp(Math.round(Number(qp.get('ring')) || 0), 0, RING_SPECS.length - 1);
+    let routeTarget = routeRing;
     let routeW = 0;
-    let routeWT = 0;
-    let routeFrom = 0;         // 这次过渡的起点（smoothstep 的 0 端）
-    let routeGoal = 0;         // 上次采纳的目标：目标**变了**才开始新一段过渡
-    let routeT = 1;            // 过渡进度 0~1，1 = 已在目标环上
-    let routeLegEnd = -1;      // 本段结束时的圈序号（flightT / LAP，可带小数）
+    let routeMorphT = 1;        // 过渡进度 0~1，1 = 已经落在目标环上
+    let routeMorphing = false;
+    let routeMorphSec = 18;     // 这一段过渡的时长（按两环间距算）
+    let routePending = -1;      // 过渡中又收到选圈：等这段走完再执行
+    let routeLegEnd = -1;       // 本段结束时的圈序号（flightT / LAP，可带小数）
     let routePickArmed = false; // 握过舵、还没按位置选过圈
-    const ROUTE_MORPH_SEC = 18; // 换环的过渡时长
+    const RING_COUNT = rings.length;
+    const ROUTE_MORPH_MIN = 14;
+    const ROUTE_MORPH_MAX = 30;
     const routeRng = rng.fork(3301);
     const nextRouteSpan = () => {
       const r = routeRng.next();
       return r < 0.5 ? 1 : r < 0.82 ? 2 : 3;   // 1~3 圈，长的那几圈让它「记住」一条环
     };
-    // 当前环的地面速度：环越长，一圈还是 LAP 秒，所以外圈飞得快一点
-    // （倍率 ≈ 外圈/内圈周长）。驾驶位移、空速、风声都从这里取，三者不会各说各的。
-    const lapSpeed = () => routeCurveAt(routeW).getLength() / LAP;
-    const _gA = new THREE.Vector3();
-    const _gB = new THREE.Vector3();
+    // 当前混合环的地面速度：一圈还是 LAP 秒，所以大圈飞得快一点。
+    // 驾驶位移、空速、风声都从这里取，三者不会各说各的。
+    const lapSpeed = () => routeLength() / LAP;
+
+    const _pickP = new THREE.Vector3();
+    // 松手接环：按「同一个 u 上离哪条环最近」加权随机。这个距离就是换过去
+    // 要横着漂多远，所以权重直接对应「被拽回去」有多狠：在远郊松手时大圈
+    // 最近，大概率接着绕大圈；在湖上松手就接湖圈。权重用「相对最近那条的
+    // 差距」算（先减最小值再取指数），不用绝对距离的平方——鸟飞到 3km 边界
+    // 外时三条环都很远，平方项会一起下溢成 0，最后变成永远选 0 号环。
+    const pickRingByRadius = (u) => {
+      const bx = bird.position.x, bz = bird.position.z;
+      const ds = [];
+      let dmin = Infinity;
+      for (let i = 0; i < RING_COUNT; i++) {
+        ringSample(rings[i], u, _pickP, null);
+        const d = Math.hypot(_pickP.x - bx, _pickP.z - bz);
+        ds.push(d);
+        if (d < dmin) dmin = d;
+      }
+      // 差距 260m → 0.37 倍，700m → 0.068 倍：近的那条压倒性大概率，但仍是随机。
+      const w = [];
+      let sum = 0;
+      for (let i = 0; i < RING_COUNT; i++) {
+        const wi = Math.exp(-(ds[i] - dmin) / 260);
+        w.push(wi); sum += wi;
+      }
+      let r = routeRng.next() * sum;
+      for (let i = 0; i < RING_COUNT; i++) { r -= w[i]; if (r <= 0) return i; }
+      return RING_COUNT - 1;
+    };
+    // 均匀地「换到另外两条之一」，而不是固定 A→B→A：三圈之间才像随机游走。
+    const pickOtherRing = () => {
+      const k = Math.floor(routeRng.next() * (RING_COUNT - 1));
+      return k >= routeRing ? k + 1 : k;
+    };
+    // 开始一段换圈。时长按两环的实际间距给：间距 300m → 约 18s（和原来的
+    // 内→外一样），湖圈↔大圈 800m → 约 26s。夹在 14~30s：再快就会读成
+    // 「被横着推过去」，再慢又会让人觉得「怎么一直在慢慢飘」。
+    const startRingMorph = (to) => {
+      if (to < 0 || to === routeRing) {
+        routeTarget = routeRing; routeW = 0; routeMorphing = false; routeMorphT = 1;
+        return;
+      }
+      const u0 = phaseU();
+      let sum = 0;
+      for (let k = 0; k < 8; k++) {
+        const u = (u0 + k / 8) % 1;
+        ringSample(rings[routeRing], u, _rpA, null);
+        ringSample(rings[to], u, _rpB, null);
+        sum += Math.hypot(_rpA.x - _rpB.x, _rpA.z - _rpB.z);
+      }
+      routeMorphSec = THREE.MathUtils.clamp(sum / 8 / 40, ROUTE_MORPH_MIN, ROUTE_MORPH_MAX);
+      routeTarget = to;
+      routeMorphT = 0;
+      routeMorphing = true;
+      routeW = 0;
+    };
 
     const _p = new THREE.Vector3();
     const _t0 = new THREE.Vector3();
@@ -2650,13 +2753,11 @@ boot(
       // 把航线时钟拨到「离落脚点最近」的那一段：起飞是往上飞回航线，
       // 不是倒着飞回几百米外它落地时的那一点。世界时钟不动，天不会跳。
       // 就地落地的落脚点在草地上，用 groundAnchor 才对得上。
-      // 搜的是**当前那条混合环**：在远郊落地时 routeW 可能已经在 1，
-      // 拿 A 环去搜会得到几百米外的汇入点，起飞第一帧就被拽走。
-      const rcT = routeCurveAt(routeW);
+      // 搜的是**当前那条混合环**：在远郊落地时可能正混在两条环之间，
+      // 拿单条环去搜会得到几百米外的汇入点，起飞第一帧就被拽走。
       let bestD = Infinity, bestU = 0;
       for (let i = 0; i < 240; i++) {
-        _rp.set(0, 0, 0);
-        rcT.getPointAt(i / 240, _rp);
+        routePointAt(i / 240, _rp);
         // 用鸟**此刻**的位置而不是落脚锚点：落地后走过一段的话，
         // 起飞该从站的地方蹿起来，不是先退回原来的落点。
         const d = Math.hypot(_rp.x - bird.position.x, _rp.z - bird.position.z);
@@ -2665,12 +2766,12 @@ boot(
       // 汇入点 = 最近点再往前 160m（TAKEOFF_JOIN_M）。flightT 也跟着多走这
       // 一小段（160 / 环周长 ≈ 1.14s）：ascend 的终点和 air 相位第一帧必须
       // 是同一点、同一朝向，否则交接那一下鸟会被拽回去 160m。
-      const adv = TAKEOFF_JOIN_M / rcT.getLength();
+      const adv = TAKEOFF_JOIN_M / routeLength();
       const uJ = (((bestU + adv) % 1) + 1) % 1;
       flightT = (((uJ - PHASE) % 1) + 1) % 1 * LAP;
       const u0 = phaseU();
-      rcT.getPointAt(u0, _airPos);
-      rcT.getTangentAt(u0, _airT);
+      routePointAt(u0, _airPos);
+      routeTangentAt(u0, _airT);
       restLen = buildTakeoffRoute();
       // 时长 = 航程 / (0.4 × 起飞速度)。起飞航线本身是近乎竖直的 200m 爬升，
       // 按 1× 折算（旧版）默认 80 只有 4 秒：读作「一按 T 就蹿到高空」，
@@ -3438,42 +3539,45 @@ boot(
     // 最后才让 routeW 朝目标平滑过去。
     function stepRoute(u, dt, driving, kYaw) {
       const lapPos = flightT / LAP;
-      // ① 松手接环：握过舵就重新武装。松手并稳定 hold 秒后，按**离城堡多远**
-      //    决定接下来绕哪一圈——鸟当前半径落在内圈和外圈之间什么位置，
-      //    就是接外圈的概率。在很远的地方松手，大概率接外圈，于是飞出去
-      //    多远直接变成「接下来绕哪一圈」的倾向，而不是飞出去再被拽回原来那条线。
-      //    用**半径**而不是「在 A→B 连线上投影」：两条环的弧长参数不同步
-      //    （同一 u 在两条环上不是同一个位置），连线方向是歪的；半径是几何量，
-      //    离城心多远就是多远。
+      // ① 松手接环：握过舵就重新武装。松手并稳定 hold 秒后，按「同一个 u 上
+      //    离哪条环最近」加权随机接环——在很远的地方松手，大概率接大圈继续
+      //    绕；在湖边松手就接湖圈。飞出去多远直接变成「接下来绕哪一圈」的
+      //    倾向，而不是飞出去再被拽回原来那条线。
       if (kYaw) routePickArmed = true;
       else if (driving && routePickArmed && turnIdle > TUNING.hold) {
         routePickArmed = false;
-        path.getPointAt(u, _gA);
-        routeB.getPointAt(u, _gB);
-        const rNow = Math.hypot(bird.position.x, bird.position.z);
-        const rA = Math.hypot(_gA.x, _gA.z);
-        const rB = Math.hypot(_gB.x, _gB.z);
-        const wStar = THREE.MathUtils.clamp((rNow - rA) / Math.max(120, rB - rA), 0, 1);
-        routeWT = routeRng.next() < wStar ? 1 : 0;
+        const pick = pickRingByRadius(u);
+        // 过渡中先把选择存着：插值到一半没有「从中间换目标」的合法起点，
+        // 强行换会让鸟横着跳一段。等这段走完立刻接上。
+        if (routeMorphing) routePending = pick;
+        else if (pick !== routeRing) startRingMorph(pick);
         routeLegEnd = lapPos + nextRouteSpan();
       }
-      // ② 随机圈数：每 1~3 圈换到另一条环。
+      // ② 随机圈数：每 1~3 圈换到另外两条里随机的一条。
       //    首段只有 0.10~0.35 圈（6~22 秒）：开场要是先绕满一整圈，
-      //    读起来仍然是一条固定航线——换环要早一点发生，人才看得见「它在挑路」。
+      //    读起来仍然是一条固定航线——换圈要早一点发生，人才看得见「它在挑路」。
       if (routeLegEnd < 0) routeLegEnd = lapPos + routeRng.range(0.10, 0.35);
       else if (!kYaw && turnIdle > TUNING.hold && lapPos >= routeLegEnd) {
-        routeWT = routeWT > 0.5 ? 0 : 1;
+        if (routeMorphing) routePending = pickOtherRing();
+        else startRingMorph(pickOtherRing());
         routeLegEnd = lapPos + nextRouteSpan();
       }
-      // ③ 过渡：固定 18 秒、两端导数为零的 smoothstep。横向漂移的峰值
-      //    ≈ 1.5×环距/18s（环距 300m 时 ~25m/s，8° 偏流），加速度只有 0.05m/s²
-      //    量级——读起来是「压坡度改航向」，不是「被横着推过去」。
-      if (routeWT !== routeGoal) { routeGoal = routeWT; routeFrom = routeW; routeT = 0; }
-      if (routeT < 1) {
-        routeT = Math.min(1, routeT + dt / ROUTE_MORPH_SEC);
-        const e = routeT * routeT * (3 - 2 * routeT);
-        routeW = routeFrom + (routeWT - routeFrom) * e;
-        if (routeT >= 1) routeW = routeWT;
+      // ③ 过渡：时长按两环间距算（见 startRingMorph）、两端导数为零的
+      //    smoothstep。横向漂移的峰值 ≈ 1.5×环距/时长（环距 500m、时长 20s
+      //    时 ~37m/s），加速度很小——读起来是「压坡度改航向」，不是「被横着
+      //    推过去」。收尾时把 routeRing 挪到 routeTarget，下一段从这里开始。
+      if (routeMorphing) {
+        routeMorphT = Math.min(1, routeMorphT + dt / routeMorphSec);
+        const e = routeMorphT * routeMorphT * (3 - 2 * routeMorphT);
+        routeW = e;
+        if (routeMorphT >= 1) {
+          routeRing = routeTarget;
+          routeW = 0;
+          routeMorphing = false;
+          const pend = routePending;
+          routePending = -1;
+          if (pend >= 0 && pend !== routeRing) startRingMorph(pend);
+        }
       }
     }
 
@@ -3655,10 +3759,10 @@ boot(
         // 世界时钟（t）不停——云影和旗子跟着一起冻住的话，整片天像按了空格键。
         if (restPhase === 'air') flightT += dtw;
         const uNow = phaseU();
-        // 先在 A/B 之间决定这一帧走哪条环，再取切线：位移积分、机头、姿态
-        // 必须用的是**同一帧、同一条混合环**的切线。
+        // 先在三条环里决定这一帧走哪条（或混到哪），再取切线：位移积分、
+        // 机头、姿态必须用的是**同一帧、同一条混合环**的切线。
         stepRoute(uNow, dt, driving, kYaw);
-        routeCurveAt(routeW).getTangentAt(uNow, _t0);
+        routeTangentAt(uNow, _t0);
         // 位移由**世界航向**积分：总速度 = v·dir，dir = 航线切线绕 Y 转 θ。
         // 偏移量的变化率就是 v·(dir − 切线)——机头和实际速度方向严格一致，
         // 不再有「机头转了但身体横着走」的割裂。
@@ -3741,13 +3845,11 @@ boot(
         camera.updateProjectionMatrix();
       }
       const u = phaseU();
-      // 采样走**当前混合环**：routeW=0 时它就是原来的 path（封面/截图逐像素不变），
-      // 换到外圈时整条环的半径和高度一起挪过去，没有「跳轨」这一下。
-      const rc = routeCurveAt(routeW);
-
-      rc.getPointAt(u, _p);
-      rc.getTangentAt(u, _t0);
-      rc.getTangentAt((u + 0.004) % 1, _t1);
+      // 采样走**当前混合环**：routeW=0 时就是当前那条环自己，过渡中两条环的
+      // 位置和高度一起逐点挪过去，没有「跳轨」这一下。
+      routePointAt(u, _p);
+      routeTangentAt(u, _t0);
+      routeTangentAt((u + 0.004) % 1, _t1);
 
       _fwd.copy(_t0).normalize();
       _right.crossVectors(_fwd, _up).normalize();
@@ -4683,8 +4785,18 @@ boot(
         restPhase, restK, restW, foldW, legW, flightT, restLen, restDur,
         turnDir, turnAge,
         driveYaw, driveLat, driveLatV, driveFwd, driveLift, liftV, liftRate, driveThr,
-        // 巡航选圈：0=内圈 1=外圈；QA 靠这三个数判断「有没有被硬拉回轨道」。
-        routeW, routeWT, routeLegEnd,
+        // 巡航选圈：routeRing→routeTarget 混到 routeW；QA 靠这几个数判断
+        // 「有没有被硬拉回轨道」、换圈时是不是平滑过渡。
+        routeRing, routeTarget, routeW, routeMorphing, routeLegEnd,
+        ringLabel: routeMorphing
+        ? `${rings[routeRing].label}→${rings[routeTarget].label}`
+        : rings[routeRing].label,
+        // 松手接环的判据：鸟到三条环「同一个 u」那点的水平距离（就是换过去
+        // 要横着漂多远）。QA 靠它核对「飞远了是不是真的会接大圈」。
+        ringGap: rings.map((ring) => {
+          ringSample(ring, phaseU(), _pickP, null);
+          return Math.hypot(_pickP.x - bird.position.x, _pickP.z - bird.position.z);
+        }).map((d) => +d.toFixed(0)),
         downLim, liftBounce, tuning: TUNING,
         // 净空读数：terrLift 是被山托起来的高度，ridgeY 是脚下山面的上界，
         // r 是世界半径。三个数一起看就知道「是被边界挡住还是被山托着」。
