@@ -4008,6 +4008,7 @@ boot(
       catch (err) { console.warn('[hero]', err); }
     };
     afterRender = () => {
+      if (recorder) recFrames++;
       if (shotPending) grabPng();
       if (recorder && heroAt > 0 && !heroSettled
           && performance.now() - recT0 >= heroAt) grabHero();
@@ -4046,7 +4047,9 @@ boot(
       // 必须在 captureStream 之前定分辨率：捕获流的分辨率在轨道建立时就定了
       pinRecQuality();
       let stream;
-      try { stream = dom.captureStream(60); } catch { toast('录屏不可用'); unpinRecQuality(); return false; }
+      // 请求 30 而不是 60：手机实际只渲染到 13~15fps，请求 60 只是让捕获
+      // 通路多做一倍的无用帧读取（iOS 上每条捕获轨都要读回画布）。
+      try { stream = dom.captureStream(30); } catch { toast('录屏不可用'); unpinRecQuality(); return false; }
       recOpts = opts;
       recBase = opts.base || null;
       heroDataUrl = null;
@@ -4130,6 +4133,10 @@ boot(
         const optsNow = recOpts;
         const baseNow = recBase;
         const heroNow = heroDataUrl;
+        // 录制期间的平均渲染帧率：手机端成片只有十几帧时，这个数能立刻
+        // 区分是渲染慢还是编码丢帧（画面上看不出来）。
+        const secsNow = Math.max(0.001, (performance.now() - recT0) / 1000);
+        recFps = Math.round(recFrames / secsNow);
         // try/finally 是解锁的保险：endRouteCapture 是唯一清 cineLock /
         // is-cine 的地方，保存路径里任何一次抛出都不能把它跳过——否则整页
         // 键盘被吞、路线卡全灰，只能刷新。
@@ -4140,7 +4147,7 @@ boot(
             const name = saveBlob(blob, isMp4 ? 'mp4' : 'webm', baseNow);
             lastCapture = {
               kind: isMp4 ? 'mp4' : 'webm', name, bytes: blob.size, w, h,
-              at: Date.now(), hero: null,
+              at: Date.now(), hero: null, fps: recFps,
             };
             if (baseNow) {
               lastRouteCapture = {
@@ -4165,14 +4172,14 @@ boot(
               }
             }
             toast(optsNow?.route
-              ? `${optsNow.route.name} · 成片已保存`
-              : `录屏已保存 · ${name}`);
+              ? `${optsNow.route.name} · 成片已保存 · ${w}×${h} · ${recFps}fps`
+              : `录屏已保存 · ${name} · ${w}×${h} · ${recFps}fps`);
           } else toast('录屏为空');
         } catch (err) {
           console.warn('[rec] onstop', err);
           toast('录屏保存失败');
         } finally {
-          // **只停画轨**：画轨是这次 captureStream(60) 现开的，停了不伤人；音轨
+          // **只停画轨**：画轨是这次 captureStream(30) 现开的，停了不伤人；音轨
           // 是 __ambience 那张图里那条常驻的 MediaStreamAudioDestinationNode
           // 轨道——所有录制共用一个对象，第一段录完 stop() 就把它 ended 了，
           // 第二段再塞进 MediaRecorder 就是一条死轨：文件里没有声音。
@@ -4187,6 +4194,7 @@ boot(
       };
       recorder.start(1000);
       recT0 = performance.now();
+      recFrames = 0; recFps = 0;
       recTick();
       clearInterval(recTimer);
       recTimer = setInterval(recTick, 500);
@@ -4211,6 +4219,9 @@ boot(
     const recBar = document.getElementById('rec-bar');
     const recClock = document.getElementById('rec-clock');
     let recT0 = 0, recTimer = 0;
+    // 录制期间实际渲染了多少帧：成片存完把它算成 fps 报出来。
+    // 手机录出来只有十几帧时，这个数字是唯一能区分「渲染慢」和「编码慢」的线索。
+    let recFrames = 0, recFps = 0;
     const recSync = () => {
       const on = !!recorder;
       recBar.hidden = !on;
