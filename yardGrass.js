@@ -1,17 +1,19 @@
-// 院子草坪：贴着 toon 管线的短草叶，铺在城墙内 72~141 的环带上。
+// 院子草坪 v5：野草地（丛簇+高差参差）+ 定向麦浪 + 人迹痕迹。
 //
 // 借鉴 threejs-photo-10-demos/demos/04-grass 的三样东西：
 //   1) 风 = 两个不同频率的正弦 + 低频阵风包络空间扫过。不是逐叶独立摇摆，
 //      而是「一阵风浪」从场上扫过——草的「动」主要靠这个读出来；
 //   2) 根深尖浅的颜色梯度，吉卜力草坡的双色画法；
-//   3) 逆光透光——但色阶化：视线与太阳对穿时叶尖**跳**一档亮，
-//      不做照片感的连续泛白（管线是平涂色阶，连续亮度会把色块打碎）。
-// 不借的：真实感光照栈、全场铺草。院子环带两端顶在主堡与城墙上，
-// 没有「草到哪里为止」的接缝问题，也就不需要近密远疏。
-//
+//   3) 逆光透光——但色阶化：视线与太阳对穿时叶尖**跳**一档亮。
+// v5 的三处定向改造：
+//   - 倒伏改在世界坐标的固定下风向上（小抖动仍留叶平面内的碎动感）——
+//     波峰一到全场朝同一方向伏，浪才是「涌」，不是各自乱抖；
+//   - 草按「撮」撒：一撮 3~6 根从一个根散开，撮间露垫面——草地质感的
+//     大头在丛生结构，均匀撒点读作「插上去的」；
+//   - 高度跟撮走：撮基准 32~82cm、撮内 ±25%，高差参差是「野草地」
+//     与「草坪」的分界线。
 // 两处「塌缩」都动高度、不动 alpha：距离超过 120m 草高收零（巡航 330m
-// 高度整片草等于不存在，一个像素都不该有），下雪时草被雪埋掉（uSnow）。
-// 不透明材质免去排序，缩成零高度的三角形不产生片元。
+// 高度整片草等于不存在），下雪时草被雪埋掉（uSnow）。
 import * as THREE from 'three';
 
 const TAU = Math.PI * 2;
@@ -37,27 +39,43 @@ function fbm(x, y, oct = 3) {
   }
   return s / (1 - Math.pow(0.5, oct));   // 振幅和归一到 0..1
 }
+const sstep = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
-// 避让清单（世界坐标 [x, z, 半径]）。坐标镜像 world.js §7 的院中摆件——
-// 井 123°、草垛 232~250°、木桶群、菜圃 169~208°、晾衣绳两根杆、马厩 85°、
-// 路边灯柱三根。改摆件位置时这里要跟着改。
+const R_IN = 72;          // 主堡基座半对角 ≈68，再留 4m
+const R_OUT = 141;        // 城墙内表面 ≈146，再留 5m
+const ROAD_HALF = 8.5;    // 石路半宽 6.5 + 2m 硬边
+const ROAD_FEATHER = 13;  // 路边草变稀的过渡带
+const PAD_COLOR = 0x4e7d38;   // 草毯垫面/草根的暗绿
+
+// 避让清单：[x, z, 硬半径, 软过渡]。硬半径内一根不长（物件 footprint），
+// 软过渡带里草从 0 渐密——被人踩秃又慢慢长回来的边，边缘是参差的，
+// 不是程序挖的精确圆。改摆件位置时这里要跟着改。
 // 起降台面（r=105 那扇空草坪）不避：台面是架空的木板，草长在板下面。
 const KEEPOUTS = (() => {
   const at = (a, r) => [Math.cos(a) * r, Math.sin(a) * r];
   const list = [];
-  list.push([...at(2.15, 116), 8.5]);                    // 井（yardBlock 6.5 + 余量）
-  for (const [a, r] of [[4.35, 106], [4.95, 121], [3.75, 129]]) list.push([...at(a, r), 9]);
-  for (let i = 0; i < 9; i++) {                          // 木桶与木箱
-    list.push([...at(4.05 + (i % 3) * 0.17, 112 + Math.floor(i / 3) * 7), 3.2]);
+  list.push([...at(2.15, 116), 5.0, 3.0]);            // 井：台 r4.5，取水踩秃的外沿
+  for (const [a, r] of [[4.35, 106], [4.95, 121], [3.75, 129]]) {
+    list.push([...at(a, r), 6.5, 2.0]);                // 草垛（垛 r5 + 倒伏圈）
   }
-  for (const [a, r] of [[2.95, 92], [3.29, 103], [3.63, 114]]) list.push([...at(a, r), 12.5]);  // 菜圃
-  {                                                      // 晾衣绳两根杆
+  for (let i = 0; i < 9; i++) {                        // 木桶与木箱
+    list.push([...at(4.05 + (i % 3) * 0.17, 112 + Math.floor(i / 3) * 7), 2.2, 1.0]);
+  }
+  for (const [a, r] of [[2.95, 92], [3.29, 103], [3.63, 114]]) {
+    list.push([...at(a, r), 9.5, 2.5]);                // 菜圃（圃 19×11 的外接近似）
+  }
+  {                                                    // 晾衣绳两根杆
     const [x, z] = at(5.30, 124);
     const ox = -Math.sin(5.30), oz = Math.cos(5.30);
-    for (const s of [-1, 1]) list.push([x + ox * 7.2 * s, z + oz * 7.2 * s, 2]);
+    for (const s of [-1, 1]) list.push([x + ox * 7.2 * s, z + oz * 7.2 * s, 1.5, 0.5]);
   }
-  list.push([...at(1.48, 118), 17.5]);                   // 马厩（yardBlock 16.2 + 余量）
-  for (const r of [74, 98, 126]) list.push([...at(Math.PI * 0.25 - 0.085, r), 2]);  // 灯柱
+  list.push([...at(1.48, 118), 13.0, 2.5]);            // 马厩（footprint 24×15）
+  for (const r of [74, 98, 126]) {
+    list.push([...at(Math.PI * 0.25 - 0.085, r), 1.2, 0.6]);   // 灯柱
+  }
   return list;
 })();
 
@@ -81,12 +99,6 @@ function makeBladeGeometry() {
   return g;
 }
 
-const R_IN = 72;          // 主堡基座半对角 ≈68，再留 4m
-const R_OUT = 141;        // 城墙内表面 ≈146，再留 5m
-const ROAD_HALF = 8.5;    // 石路半宽 6.5 + 2m 硬边
-const ROAD_FEATHER = 13;  // 路边草变稀的过渡带
-const PAD_COLOR = 0x4e7d38;   // 草毯垫面/草根的暗绿
-
 // 草毯垫面：环形暗绿面片，铺在草叶底下 3cm。草叶是加色系、不接光照，
 // 地形的 meadow 底色又亮——亮底上稀疏草叶只会读成「脏点」。垫一层与
 // 根色一致的暗绿，叶尖的亮才有对比，草密处暗根与垫面融为一体。
@@ -96,6 +108,8 @@ const PAD_COLOR = 0x4e7d38;   // 草毯垫面/草根的暗绿
 //   2) 内外圈边缘径向羽化——硬边读作「地毯边缘」，渐隐才是草长密了。
 // 石板路面（顶 153.1）高于垫面，深度测试天然挡住垫面，不用开路洞。
 // 冬季随 uSnow 淡出，露出地形的雪色顶点——草塌雪埋时垫面一起退场。
+// 垫面自带同尺度的明暗斑块：草是按撮撒的，撮间会露垫面，一块恒定色
+// 的「绿纸」会从草缝里读出来——斑块让它读作「土皮」。
 function buildPadMesh({ uSnow, heightAt }) {
   const shape = new THREE.Shape();
   shape.absarc(0, 0, R_OUT + 2, 0, TAU, false);
@@ -126,6 +140,14 @@ function buildPadMesh({ uSnow, heightAt }) {
       uniform float uSnow;
       uniform vec3 uColor;
       varying vec3 vW;
+      float phash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float pvnoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = phash(i), b = phash(i + vec2(1.0, 0.0));
+        float c = phash(i + vec2(0.0, 1.0)), d = phash(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
       void main() {
         float r = length(vW.xz);
         float edge = smoothstep(${(R_IN - 3).toFixed(1)}, ${(R_IN + 3).toFixed(1)}, r)
@@ -133,7 +155,9 @@ function buildPadMesh({ uSnow, heightAt }) {
         float near = 1.0 - smoothstep(180.0, 320.0, distance(cameraPosition, vW));
         float a = edge * near * (1.0 - uSnow);
         if (a <= 0.003) discard;
-        gl_FragColor = vec4(uColor, a);
+        // 两oct值噪声的明暗斑块，波长与草的疏密噪声同为 ~20m
+        float m = 0.78 + 0.44 * (pvnoise(vW.xz * 0.05) * 0.67 + pvnoise(vW.xz * 0.11 + 13.0) * 0.33);
+        gl_FragColor = vec4(uColor * m, a);
       }
     `,
   });
@@ -141,25 +165,31 @@ function buildPadMesh({ uSnow, heightAt }) {
 }
 
 export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
-  // 密度是「草读作草」的第一决定因素：04-grass 是 112 根/m²（间距 ~9.5cm），
-  // 叶尖互相搭接连成草的表面；环带 46000 m²，200 万根 ≈43 根/m²（间距 ~15cm），
-  // 配合垫面暗底到「草毯」的门槛之上。再往上就是纯数量×渲染成本的线性交换。
-  const COUNT = 2000000;
+  // 密度按「撮」组织：一撮 3~6 根从同一个根散开（散布半径 24cm），
+  // 撮与撮之间露垫面。45 万撮 × 平均 4.5 根 ≈ 200 万根，视觉密度
+  // 比 200 万根均匀撒点高一档——丛生才是草地的读法。
+  const CLUMPS = 450000;
+  const MAX_BLADES = CLUMPS * 6;
+
+  // 下风向 = 浪的传播方向 normalize(0.55, 0.34)。倒伏朝这里，浪才「涌」
+  const WIND = [0.851, 0.526];
 
   const geo = makeBladeGeometry();
-  const offsets = new Float32Array(COUNT * 3);
-  const params = new Float32Array(COUNT * 3);   // [高度, 朝向兼风相位, 固有倾斜]
-  const tints = new Float32Array(COUNT);
+  const offsets = new Float32Array(MAX_BLADES * 3);
+  const params = new Float32Array(MAX_BLADES * 4);   // [高, 朝向, 固有倾斜, 全宽]
+  const tintHue = new Float32Array(MAX_BLADES * 2);  // [亮度, 冷暖(-1冷..1暖)]
 
   let n = 0;
   let tries = 0;
-  while (n < COUNT && tries < COUNT * 6) {
+  let clumps = 0;
+  while (clumps < CLUMPS && tries < CLUMPS * 8) {
     tries++;
     // 环带上均匀采样：sqrt 插值半径平方
     const r = Math.sqrt(R_IN * R_IN + rng.next() * (R_OUT * R_OUT - R_IN * R_IN));
     const a = rng.range(0, TAU);
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
 
+    // 撮心硬避让：物件 footprint 内一根不长
     let blocked = false;
     for (const [kx, kz, kr] of KEEPOUTS) {
       const dx = x - kx, dz = z - kz;
@@ -167,33 +197,57 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
     }
     if (blocked) continue;
 
-    // 石路：先硬避让，边上再按距离把密度衰减到 0——草贴着路缘石
-    // 一刀切齐就是「地毯边缘」，渐稀的过渡带才是「草长到路边渐渐让路」。
+    // 石路硬避让 + feather（撮级判定即可：根散布 24cm ≪ feather 带宽）
     const perp = Math.abs(r * Math.sin(a - roadA));
     if (perp < ROAD_HALF) continue;
     const dn = fbm(x * 0.05, z * 0.05, 3);              // 0..1 疏密噪声
     const roadFade = Math.min(1, (perp - ROAD_HALF) / (ROAD_FEATHER - ROAD_HALF));
-    const density = (0.42 + 0.58 * dn) * roadFade;
-    if (rng.next() > density) continue;
 
-    offsets[n * 3] = x;
-    offsets[n * 3 + 1] = heightAt(x, z);                // 院内即 KEEP_Y，保持通用
-    offsets[n * 3 + 2] = z;
-    params[n * 3] = (0.26 + rng.next() * 0.20) * (0.8 + 0.5 * dn);   // 21~62cm，密处高
-    params[n * 3 + 1] = rng.range(0, TAU);              // 朝向 = 风相位，一鱼两吃
-    params[n * 3 + 2] = rng.range(-0.45, 0.45);
-    // 斑块亮度：跟随疏密噪声，草坡才有「一块深一块浅」
-    tints[n] = 0.9 + 0.24 * dn + rng.range(-0.05, 0.05);
-    n++;
+    // 贴墙/贴主堡脚的草矮而稀：风小、背阴、人扫——「剪草机线」的解法
+    // 是渐变不是断掉
+    const edgeFade = 0.35 + 0.65 * Math.min(sstep(R_IN, R_IN + 10, r), 1 - sstep(R_OUT - 11, R_OUT, r));
+    const clumpH = (0.32 + rng.next() * 0.50) * (0.8 + 0.5 * dn) * edgeFade;   // 撮基准 32~82cm
+    const clumpTint = 0.9 + 0.24 * dn;
+    // 冷暖斑块（波长 ~50m）+ 贴墙偏冷：全场一个色相读作「绿漆」
+    const clumpHue = (fbm(x * 0.02 + 7.7, z * 0.02 + 3.1, 2) - 0.5) * 1.4 - sstep(118, R_OUT, r) * 0.45;
+    const blades = 3 + Math.floor(rng.next() * 4);      // 一撮 3~6 根
+    clumps++;
+
+    for (let b = 0; b < blades; b++) {
+      const br = Math.sqrt(rng.next()) * 0.24, ba = rng.range(0, TAU);
+      const bx = x + Math.cos(ba) * br, bz = z + Math.sin(ba) * br;
+
+      // 根级软避让：过渡带里密度从 0 渐升——洞的边缘是参差的
+      let density = (0.42 + 0.58 * dn) * roadFade;
+      let skip = false;
+      for (const [kx, kz, kr, ks] of KEEPOUTS) {
+        const dx = bx - kx, dz = bz - kz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < kr * kr) { skip = true; break; }
+        const krOut = kr + ks;
+        if (d2 < krOut * krOut) density *= (Math.sqrt(d2) - kr) / ks;
+      }
+      if (skip || rng.next() > density) continue;
+
+      offsets[n * 3] = bx;
+      offsets[n * 3 + 1] = heightAt(bx, bz);
+      offsets[n * 3 + 2] = bz;
+      params[n * 4] = clumpH * (0.75 + rng.next() * 0.5);          // 撮内 ±25% 高差
+      params[n * 4 + 1] = rng.range(0, TAU);                       // 朝向 = 风相位，一鱼两吃
+      params[n * 4 + 2] = rng.range(-0.8, 0.8);                    // 固有倾斜（大值=镰刀感）
+      params[n * 4 + 3] = 0.04 + rng.next() * 0.05;                // 全宽 4~9cm
+      tintHue[n * 2] = clumpTint + rng.range(-0.05, 0.05);
+      tintHue[n * 2 + 1] = clumpHue + rng.range(-0.1, 0.1);
+      n++;
+    }
   }
-  if (n < COUNT) {
-    // 避让+疏密筛掉的部分不再补——instanceCount 收到实际数量即可
-    geo.instanceCount = n;
+  if (n < MAX_BLADES) {
+    geo.instanceCount = n;   // 撒不满不补：instanceCount 收实际数量
   }
 
   geo.setAttribute('aOffset', new THREE.InstancedBufferAttribute(offsets, 3));
-  geo.setAttribute('aParams', new THREE.InstancedBufferAttribute(params, 3));
-  geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(tints, 1));
+  geo.setAttribute('aParams', new THREE.InstancedBufferAttribute(params, 4));
+  geo.setAttribute('aTintHue', new THREE.InstancedBufferAttribute(tintHue, 2));
 
   const mat = new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
@@ -205,59 +259,63 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
       uSunDir: { value: sunDir },
       uRoot: { value: new THREE.Color(PAD_COLOR) },  // 根部绿 = 垫面同色：密草的暗根沉进草毯底
       uTip: { value: new THREE.Color(0xaed377) },    // 尖部亮绿（比 meadowA 略亮）
-      uWave: { value: new THREE.Color(0xc4e088) },   // 阵风扫过时叶尖跳的那一档
+      uWave: { value: new THREE.Color(0xc4e088) },   // 阵风扫过时波峰带跳的那一档
     },
     vertexShader: /* glsl */ `
       precision highp float;
       attribute vec3 aOffset;
-      attribute vec3 aParams;
-      attribute float aTint;
+      attribute vec4 aParams;
+      attribute vec2 aTintHue;
       uniform float uTime;
       uniform float uSnow;
       uniform vec3 uSunDir;
       varying float vY;
       varying float vTint;
+      varying float vHue;
       varying float vGlow;
       varying float vWave;
 
       void main() {
         float t = position.y;                 // 0 根 → 1 尖
         float bend = t * t;
+        float h = aParams.x;
+        float yaw = aParams.y;                // 叶片朝向：从正上方看下去每根
+        float lean = aParams.z;               // 都有自己的方向，草坪才有碎边
+        float width = aParams.w;
 
         // 两处塌缩先算完，再决定这根草到底长多高
         float dist = distance(cameraPosition, aOffset);
         float collapse = (1.0 - smoothstep(120.0, 200.0, dist)) * (1.0 - uSnow);
-        float h = aParams.x * collapse;
-        // 退化片元丢到裁剪空间外（w=1，x=2 在裁剪体之外），不能写 w=0——
-        // 透视除以零是未定义行为
-        if (h <= 0.0001) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        if (h * collapse <= 0.0001) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        h *= collapse;
 
-        float yaw = aParams.y;                // 叶片朝向：从正上方看下去每根
-        float lean = aParams.z;               // 都有自己的方向，草坪才有碎边
+        vec3 local = vec3(position.x * (width * 0.5), t * h, 0.0);
+        local.x += lean * bend * h * 0.55;    // 固有倾斜：±0.8 的镰刀感
 
-        vec3 local = vec3(position.x * 0.03, t * h, 0.0);   // 全宽 6cm
-        local.x += lean * bend * h * 0.55;
-
-        // 风（借 04-grass）：双正弦小抖动 + 阵风波空间扫过。
+        // 风（借 04-grass）：双正弦波 + 阵风波空间扫过。
         // 麦浪三要素都在 gust 这一项：波长 2π/|(0.55,0.34)| ≈ 9.8m——
         // 贴地视野里能同时看到两三个波峰；波速 0.9/0.64 ≈ 1.4 m/s——
-        // 风推着浪走；gust² 让波峰比波谷宽不出一半，浪形才立得住。
+        // 风推着浪走；gust² 让波峰比波谷窄，浪形才立得住。
         vec2 wp = aOffset.xz;
         float w1 = sin(wp.x * 0.55 + uTime * 1.35 + yaw * 2.1);
         float w2 = sin(wp.y * 0.42 - uTime * 0.95 + yaw * 3.3);
         float wave = w1 * 0.6 + w2 * 0.4;
         float gust = 0.5 + 0.5 * sin(dot(wp, vec2(0.55, 0.34)) - uTime * 0.9);
         gust *= gust;
-        // 倒伏：波峰处叶尖横移过半身高，草「伏」下去而不是「晃」一下
-        float sway = wave * (0.18 + gust * 1.6);
-        local.x += sway * bend * h * 0.85;
+        // 小抖动留在叶片自身平面里：高频碎动的方向随机才自然
+        local.x += wave * 0.20 * bend * h;
 
         // 弯曲与摆动都在叶片自身平面里做，最后统一转到朝向
         float cy = cos(yaw), sy = sin(yaw);
-        vec3 world = aOffset + vec3(local.x * cy - local.z * sy, local.y, local.x * sy + local.z * cy);
+        vec3 world = aOffset + vec3(local.x * cy, local.y, local.x * sy);
+
+        // 大倒伏在世界坐标的下风向上：波峰一到，全场朝同一方向伏——
+        // 这是「涌」和「抖」的分界线
+        world.xz += vec2(0.851, 0.526) * (gust * 1.45 * bend * h);
 
         vY = t;
-        vTint = aTint;
+        vTint = aTintHue.x;
+        vHue = aTintHue.y;
         // 跳亮只留给近处：孤立的 1~2 像素草叶上，色阶的「一步」读作
         // 闪烁的亮噪点。边界放到 45~150m——收早了中景草叶只剩暗根色，
         // 会塌成一片灰绿断层（35~110 的旧边界就栽在这里）
@@ -280,6 +338,7 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
       uniform vec3 uWave;
       varying float vY;
       varying float vTint;
+      varying float vHue;
       varying float vGlow;
       varying float vWave;
 
@@ -292,6 +351,12 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
         col = mix(col, uWave, step(0.5, vWave * max(vY, 0.001)) * 0.6);
         // 逆光透光：只加色不换底，亮度收在 0.7 以内防 bloom 拉白
         col += uTip * vGlow * 0.7;
+        // 冷暖空间叙事：向阳斑块偏暖（黄绿）、贴墙阴角偏冷（蓝绿），
+        // ±10% 的偏移刚好读出「光照有方向」，又不破坏平涂色块
+        vec3 warm = col * vec3(1.10, 1.04, 0.84);
+        vec3 cool = col * vec3(0.86, 1.00, 1.12);
+        col = mix(col, cool, clamp(-vHue, 0.0, 1.0) * 0.5);
+        col = mix(col, warm, clamp(vHue, 0.0, 1.0) * 0.5);
         // 管线全程 linear HDR，sRGB encode 由末段 film pass 统一做
         gl_FragColor = vec4(col, 1.0);
       }
