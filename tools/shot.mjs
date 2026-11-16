@@ -6,7 +6,10 @@ import { dirname, resolve } from 'node:path';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const DEBUG_PORT = 9333;
-const BASE = process.env.SHOT_BASE || 'http://127.0.0.1:8893';
+// 默认走 localhost（IPv6）而不是 127.0.0.1：别的 worktree 可能遗留了绑
+// 127.0.0.1:8893 的旧预览服务器，127.0.0.1 会优先命中它——截图看的永远
+// 是旧分支的世界，「改了没生效」的第二个坑。
+const BASE = process.env.SHOT_BASE || 'http://localhost:8893';
 
 const [, , relPath, outPath, ...rest] = process.argv;
 if (!relPath || !outPath) {
