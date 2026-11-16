@@ -110,7 +110,7 @@ function makeBladeGeometry() {
 // 冬季随 uSnow 淡出，露出地形的雪色顶点——草塌雪埋时垫面一起退场。
 // 垫面自带同尺度的明暗斑块：草是按撮撒的，撮间会露垫面，一块恒定色
 // 的「绿纸」会从草缝里读出来——斑块让它读作「土皮」。
-function buildPadMesh({ sunDir, uTime, uSnow, heightAt, sun, uHero }) {
+function buildPadMesh({ uSnow, heightAt, sun }) {
   const shape = new THREE.Shape();
   shape.absarc(0, 0, R_OUT + 2, 0, TAU, false);
   const inner = new THREE.Path();
@@ -119,18 +119,11 @@ function buildPadMesh({ sunDir, uTime, uSnow, heightAt, sun, uHero }) {
   const g = new THREE.ShapeGeometry(shape, 128);   // 外圆周长 ~900m，128 段弦弓高 <10cm，草盖得住
   g.rotateX(-Math.PI / 2);
   g.translate(0, heightAt(0, 0) - 0.03, 0);
-  const mat = makeGrassMaterial({ sunDir, uTime, uSnow, sun, uHero });
+  const mat = makeGrassMaterial({ uSnow, sun });
 
   const pad = new THREE.Mesh(g, mat);
   // 同草叶：shadow.map 首帧才建，渲染前抓 texture
-  if (sun) {
-    pad.onBeforeRender = () => {
-      const tex = sun.shadow.map && sun.shadow.map.texture;
-      if (tex && mat.uniforms.uShadowMap.value !== tex) {
-        mat.uniforms.uShadowMap.value = tex;
-      }
-    };
-  }
+  feedShadowMap(pad, mat, sun);
   return pad;
 }
 
@@ -147,7 +140,12 @@ function feedShadowMap(mesh, mat, sun) {
 }
 
 // ── 草叶材质（院子/岸带两套 mesh 共用一个实例：uniform 相同，省一次编译）──
-function makeGrassMaterial({ sunDir, uTime, uSnow, sun, uHero }) {
+function makeGrassMaterial({ uSnow, sun }) {
+  // texel 从 shadow.mapSize 派生：main.js 改分辨率时垫面 PCF 自动跟随，
+  // 不再硬编码 4096 静默失配
+  const shadowTexel = sun
+    ? new THREE.Vector2(1 / sun.shadow.mapSize.x, 1 / sun.shadow.mapSize.y)
+    : new THREE.Vector2(1 / 4096, 1 / 4096);
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -156,7 +154,7 @@ function makeGrassMaterial({ sunDir, uTime, uSnow, sun, uHero }) {
       uColor: { value: new THREE.Color(PAD_COLOR) },
       uShadowMap: { value: null },
       uShadowMatrix: { value: sun ? sun.shadow.matrix : new THREE.Matrix4() },
-      uShadowTexel: { value: new THREE.Vector2(1 / 4096, 1 / 4096) },
+      uShadowTexel: { value: shadowTexel },
       uShadowOn: { value: sun ? 1 : 0 },
     },
     vertexShader: /* glsl */ `
@@ -217,15 +215,13 @@ function makeGrassMaterial({ sunDir, uTime, uSnow, sun, uHero }) {
   });
 }
 
-export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun, uHero }) {
+export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun, uHero, uHeroTrail }) {
   // 密度按「撮」组织：一撮 4~7 根从同一个根散开（散布半径 20cm），
-  // 撮与撮之间露垫面。45 万撮 × 平均 5.5 根 ≈ 247 万根，视觉密度
+  // 撮与撮之间露垫面。45 万撮 × 平均 5.5 根，疏密噪声与路/墙避让
+  // 淘汰后实测 ~170 万根（MAX_BLADES 2.7M 留出余量），视觉密度
   // 比 200 万根均匀撒点高一档——丛生才是草地的读法。
   const CLUMPS = 450000;
   const MAX_BLADES = CLUMPS * 6;
-
-  // 下风向 = 浪的传播方向 normalize(0.55, 0.34)。倒伏朝这里，浪才「涌」
-  const WIND = [0.851, 0.526];
 
   const geo = makeBladeGeometry();
   const offsets = new Float32Array(MAX_BLADES * 3);
@@ -270,6 +266,7 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
     // 幅度太小整带就是一层均匀的叶级高频磨砂
     const clumpHue = (fbm(x * 0.02 + 7.7, z * 0.02 + 3.1, 2) - 0.5) * 2.2 - sstep(118, R_OUT, r) * 0.45;
     const blades = 4 + Math.floor(rng.next() * 4);      // 一撮 4~7 根
+    if (n + blades > MAX_BLADES) break;                 // 容量兜底：TypedArray 越界写被静默丢弃
     clumps++;
 
     for (let b = 0; b < blades; b++) {
@@ -327,6 +324,12 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
       uShadowOn: { value: sun ? 1 : 0 },
       // 主角位置（引用 world.js WU.uHero，main.js 每帧 copy bird.position）
       uHero: uHero || { value: new THREE.Vector3(0, -9999, 0) },
+      // 拨草拖尾：world.js WU.uHeroTrail，heroTick 每帧推进权重衰减。
+      // 必须显式进 uniforms —— ShaderMaterial 不会自动从 shader 里
+      // 声明的名字补 uniform，漏了就是「未绑定默认 0」静默失效
+      uHeroTrail: uHeroTrail || {
+        value: Array.from({ length: 12 }, () => new THREE.Vector4(0, -9999, 0, 0)),
+      },
     },
     vertexShader: /* glsl */ `
       precision highp float;
@@ -516,16 +519,16 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
   mesh.renderOrder = 0;
   feedShadowMap(mesh, mat, sun);
   const group = new THREE.Group();
-  group.add(buildPadMesh({ sunDir, uTime, uSnow, heightAt, sun, uHero }));
+  group.add(buildPadMesh({ uSnow, heightAt, sun }));
   group.add(mesh);
   return { group, mat };
 }
 
-// ── 岸带草：湖岸 + 河谷两岸的贴水草坡 ─────────────────────────────
+// ── 岸带草：湖岸贴水草坡（河岸草已移除，见 traceShoreline 尾注）──
 // 不做垫面（地形本身就是草色）；草长在岸线向外 0.5~14m 的窄带上，
 // 靠水最近处让岸沙先露头。撒点不用全球 rejection（岸带只占全球面积
-// 0.1%，命中率高不了）——直接沿等高线追踪：湖按湖心射线、河按折线
-// 法向，二分找 heightAt 上穿点，得到岸线后在切向铺撮。
+// 0.1%，命中率高不了）——直接沿等高线追踪：湖按湖心射线，二分找
+// heightAt 上穿点，得到岸线后在切向铺撮。
 
 // 从 (x0,z0) 沿 (dx,dz) 步进，找 heightAt 首个 ≥ SHORE_Y 的位置。
 // 起点必须已在水下。粗扫 + 二分收敛，返回岸点或 null。
@@ -579,7 +582,7 @@ function traceShoreline(heightAt, LAKE) {
   return shore;
 }
 
-export function buildShoreGrass({ rng, uTime, uSnow, heightAt, sun, uHero, mat, lake }) {
+export function buildShoreGrass({ rng, heightAt, sun, mat, lake }) {
   const shore = traceShoreline(heightAt, lake);
 
   // 预算：湖岸 ~5.5 撮/m² × 14m 带（岸带 5.9 万 m²，gate 前 ≈ 32.5 万撮），

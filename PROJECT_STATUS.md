@@ -1,8 +1,8 @@
 # 项目状态
 
-更新时间：2026-11-16（build `20261121p`）
+更新时间：2026-11-16（build `20261121q`）
 
-## 当前阶段：美术打磨（build `20261121p`）
+## 当前阶段：美术打磨（build `20261121q`）
 
 下一阶段顺序见 `GAME.md` §6：美术 → 触屏 + 暂停 + 存档 → 一局状态机 → 收集结算 → 发布。
 美术基线与待修清单见 `ART.md`（8 帧基线、6 项问题、修复顺序：树影 → 远山 → 云）。
@@ -17,7 +17,8 @@
 | 山腰云带（cloudItems 新 ly=4 层）：apex 最大的 6 座近山各一朵横扁云卡在山腰坡面；长轴沿等高线对齐（rotY=−(a+π/2)±0.18）；材质 clone 关雾（3km 雾会把 SDF 扁云压成蓝紫胶囊，白云要比雾亮）；四季常驻、雨天更浓 | `main.js` 云段 / `CLOUD_PROFILE` / `CLOUD_WX` | ✅ 「积云横在山腰」读感成立；封面右上角一朵横云 |
 | 山腰云不参与 `pathGap` 航线过滤（keep 标记）：近山 3km 外不占航线 | `main.js` | ✅ |
 | 河岸草**整体移除**（用户裁决：河岸坡陡难降落，草没有落地玩法价值；14m/28m 两版都试过，飞行中距离读不出或读成碎屑）：`traceShoreline` 删河段追踪，岸带只剩湖岸 14m×5.5 撮/m²，草叶 161.5 万（湖+河）→ 95.5 万（湖岸-only）| `yardGrass.js` / `world.js` §7.5 | ✅ 封面 60.7fps 顶格；测试 10/10 |
-| 服务器端口冲突排查：8893 上遗留另一 worktree（capture-routes）的 python http.server（bind 127.0.0.1），本 worktree 的 serve.mjs（IPv6 wildcard）被抢流量——`127.0.0.1` 打旧分支、`localhost` 打新分支，「改了没生效」第二个坑；`shot.mjs` 默认 BASE 改 localhost | `tools/shot.mjs` | ✅ |
+| 服务器端口冲突排查：8893 上遗留另一 worktree（capture-routes）的 python http.server（bind 127.0.0.1），本 worktree 的 serve.mjs（IPv6 wildcard）被抢流量——`127.0.0.1` 打旧分支、`localhost` 打新分支，「改了没生效」第二个坑；`shot.mjs` 默认 BASE 改 localhost；`serve.mjs` 默认端口对齐 8900 并显式绑 127.0.0.1（`HOST=0.0.0.0` 可放开） | `tools/shot.mjs` / `tools/serve.mjs` | ✅ |
+| 合并前深度审查修复（build `20261121q`）：① beltMat 在 onBeforeCompile 赋值前 clone，three 的 `Material.copy` 不拷 onBeforeCompile → 山腰云无声丢 rim/天气色；补丁抽 `patchCloud` 双挂 ② `uHeroTrail` shader 声明但材质 uniforms 未绑定（GLSL 未绑定默认 0）→ 拨草拖尾恒 0；world.js 透传 + yardGrass uniforms 接通 ③ 机械清理：死参数 6 个、死常量 `WIND`、垫面重复 onBeforeRender 块、texel 从 mapSize 派生、yard 撒点容量兜底、过时注释 | `main.js` / `world.js` / `yardGrass.js` / `tools/serve.mjs` | ✅ 探针复验：belt 双补丁在、blade uniforms 含 uHeroTrail、无 console 错误 |
 
 ## 上轮（build `20261121g`）：院子草坪三轮打磨 + 湖岸带草
 

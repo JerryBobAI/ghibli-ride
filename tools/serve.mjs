@@ -5,12 +5,15 @@
 // bump 都做在 import 链上，入口 main.js 的 URL 不变，整条链就一起失效，
 // 「改了没生效」的缓存坑就是这么来的。预览场景永远拿最新文件才是对的。
 //
-// 用法: node tools/serve.mjs [端口]  （默认 8893，服务当前目录）
+// 用法: node tools/serve.mjs [端口]  （默认 8900，服务当前目录）
+// 默认绑定 127.0.0.1，只对本机可见；需要手机/平板同网预览时
+// HOST=0.0.0.0 node tools/serve.mjs 8900 显式放开。
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 
-const PORT = parseInt(process.argv[2] || '8893', 10);
+const PORT = parseInt(process.argv[2] || '8900', 10);
+const HOST = process.env.HOST || '127.0.0.1';
 const ROOT = process.cwd();
 
 const MIME = {
@@ -55,6 +58,6 @@ createServer(async (req, res) => {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('404');
   }
-}).listen(PORT, () => {
-  console.log(`[serve] http://127.0.0.1:${PORT}/  (no-cache)`);
+}).listen(PORT, HOST, () => {
+  console.log(`[serve] http://${HOST}:${PORT}/  (no-cache)`);
 });
