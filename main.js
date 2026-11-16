@@ -10,7 +10,7 @@ import {
   CAPTURE_ROUTES, CINE_PRE_SEC, CINE_DUR_SEC,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
   routeById, climateLabel,
-} from './src/lib/capture-routes.js?v=20261124b';
+} from './src/lib/capture-routes.js?v=20261124c';
 
 // 场景意图：吉卜力式卡通渲染。照片级那套（PBR + 间接光 + 浅景深）在这里全部关掉，
 // 换成另一套「假」：平涂色阶 + 背面外扩描边 + 有形的体积云 + 强逆光。
