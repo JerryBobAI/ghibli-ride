@@ -282,11 +282,11 @@ boot(
           const fg = g.createLinearGradient(0, y - hF * 0.62, 0, y + hF * 0.62);
           fg.addColorStop(0.0, 'rgba(255,255,255,0.11)');
           fg.addColorStop(0.55, 'rgba(255,255,255,0.0)');
-          fg.addColorStop(1.0, 'rgba(120,100,70,0.09)');
+          fg.addColorStop(1.0, 'rgba(84,100,120,0.09)');
           g.fillStyle = fg;
           g.fill();
           // 叠压阴影：只压下缘一道
-          g.strokeStyle = `rgba(150,128,92,${0.06 + h1(i + 7) * 0.05})`;
+          g.strokeStyle = `rgba(104,120,140,${0.06 + h1(i + 7) * 0.05})`;
           g.lineWidth = 1.5;
           g.stroke();
           // 羽轴：中间一道极细亮线
@@ -297,7 +297,7 @@ boot(
           g.lineWidth = 1;
           g.stroke();
           // 羽枝：上半段几道斜纹，只在近景可见
-          g.strokeStyle = 'rgba(150,128,92,0.045)';
+          g.strokeStyle = 'rgba(104,120,140,0.045)';
           g.lineWidth = 0.8;
           for (let b = 0; b < 3; b++) {
             const yy = y - hF * 0.34 + b * hF * 0.17;
@@ -1674,22 +1674,30 @@ boot(
 
     const MB = {
       // 头和身体用同一套羽鳞：球面 UV 上鳞片是横的，接缝处对得上。
-      body: toonC(0xf0ddba, { map: bodyFeatherTex }),
+      // 配色按参考图走「海雕」：脸颈近白、背和翼面灰蓝、飞羽尖米黄。
+      // 原来那套暖奶油 + 青绿翼尖是蜂鸟的路子，换毛色后翼面终于不是
+      // 「白板 + 一块青绿」两段拼色。
+      body: toonC(0xf4f2ea, { map: bodyFeatherTex }),
       // 脖子单独一套材质、**不挂**羽鳞贴图：TubeGeometry 的 u 是沿颈长、
       // v 是绕圆周，512px 里 18 列鳞片被压进 2.4 个单位长的管子上，
       // 整根脖子会变成一道一道的竖条纹（远看像罗纹袜，比光滑更假）。
-      neck: toonC(0xf0ddba),
-      wing: toonC(0xe0c48e),
-      tip: toonC(0x4b8d82),
-      // 身体顶点色渐变的两端（胸→背），同样按主角曝光压一档
-      bodyCol: new THREE.Color(charCol(0xf7e8ca)),
-      backCol: new THREE.Color(charCol(0x4e8f7c)),
+      neck: toonC(0xf4f2ea),
+      // 翼面顶点色只做「近白 → 微冷」的淡乘子，真正的灰蓝在贴图里：
+      // 顶点色是乘法，米黄羽尖必须在贴图上才能比翼面本体更亮。
+      wing: toonC(0xffffff),
+      tip: toonC(0xeef2f6),
+      // 身体顶点色渐变的两端（背→胸），同样按主角曝光压一档
+      bodyCol: new THREE.Color(charCol(0xf7f5ee)),
+      backCol: new THREE.Color(charCol(0x94a9c0)),
       // 喙挂顶点色（见下方喙的梯度），颜色留在材质上，顶点色只做明暗乘子
-      beak: toonC(0xe8a13f, { vertexColors: true }),
-      leg: toonC(0xd89a52),
-      eye: new THREE.MeshBasicMaterial({ color: 0x2a2233 }),
+      beak: toonC(0xecb13d, { vertexColors: true }),
+      leg: toonC(0xdca23a),
+      // 虹膜：参考图的金黄眼。黑瞳另加一颗小球，见眼睛那段。
+      eye: new THREE.MeshBasicMaterial({ color: 0xd8a63a }),
+      pupil: new THREE.MeshBasicMaterial({ color: 0x191720 }),
       white: new THREE.MeshBasicMaterial({ color: 0xfdfbf5 }),
-      crest: toonC(0xd8564a),
+      // 冠羽改银白：红色红翎和「海雕」毛色打架，也抢眼的注意力
+      crest: toonC(0xd2dce6),
     };
 
     {
@@ -1781,8 +1789,10 @@ boot(
           const t = (p.getY(i) - lo) / span; // 0 = 喙根，1 = 喙尖
           const x = p.getX(i), z = p.getZ(i);
           const rr = Math.hypot(x, z) || 1;
-          // 转过 -90° 后局部 +z 朝上：z/r 就是「上脊程度」
-          const k = (0.80 + 0.32 * t * t) * (0.94 + 0.12 * (z / rr));
+          // 转过 -90° 后局部 +z 朝上：z/r 就是「上脊程度」。
+          // 海雕喙：根部到中段渐亮，最末一小截压暗成钩尖。
+          const hook = 1 - 0.22 * THREE.MathUtils.smoothstep(t, 0.80, 1.0);
+          const k = (0.86 + 0.18 * t) * (0.93 + 0.13 * (z / rr)) * hook;
           c[i * 3] = k; c[i * 3 + 1] = k; c[i * 3 + 2] = k;
         }
         geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
@@ -1806,6 +1816,13 @@ boot(
         e.position.set(0.40 * s, 0.20, -0.70);
         e.scale.set(1, 1.12, 0.72);
         headPivot.add(e);
+        // 黑瞳：金虹膜外面留一圈，正面看是「金环黑瞳」，海雕脸的关键一眼。
+        // 半径 0.152：0.135 在成片距离上只有两三个像素，金瞳会读成一坨黄。
+        // 球心比虹膜往前 0.10、z 压到 0.60——前缘刚好和虹膜齐平，不戳出眼眶。
+        const p = new THREE.Mesh(new THREE.SphereGeometry(0.152, 12, 10), MB.pupil);
+        p.position.set(0.40 * s, 0.20, -0.80);
+        p.scale.set(1, 1.12, 0.60);
+        headPivot.add(p);
         const g = new THREE.Mesh(new THREE.SphereGeometry(0.082, 8, 8), MB.white);
         g.position.set(0.455 * s, 0.30, -0.82);
         headPivot.add(g);
@@ -1847,7 +1864,9 @@ boot(
         // 顶点色要在 rotateX 之前按「向后距离」取（此时就是 shape 的 y）
         const tp = tailGeo.attributes.position;
         const tc = new Float32Array(tp.count * 3);
-        const tA = MB.wing.color.clone(), tB = MB.tip.color.clone(), tC = new THREE.Color();
+        // 尾羽单独一套色：米白根 → 灰蓝尖（参考图的扇尾是浅色的，
+        // 跟着翼面顶点色走会整条尾和翼面一个颜色，尾就散了）
+        const tA = new THREE.Color(charCol(0xf2efe4)), tB = new THREE.Color(charCol(0xbfc9d6)), tC = new THREE.Color();
         for (let i = 0; i < tp.count; i++) {
           tC.copy(tA).lerp(tB, THREE.MathUtils.smoothstep(tp.getY(i), 0.55, 1.70));
           tc[i * 3] = tC.r; tc[i * 3 + 1] = tC.g; tc[i * 3 + 2] = tC.b;
@@ -1979,7 +1998,8 @@ boot(
       const cA = MB.wing.color.clone(), cB = MB.tip.color.clone();
       const cTmp = new THREE.Color();
       for (let i = 0; i < wp.count; i++) {
-        // 展向：翼根 tan → 翼尖青绿
+        // 展向只留一点微冷：灰蓝、米黄羽尖全在贴图里，顶点色再染一遍
+        // 会把米黄压回灰，飞羽尖端最亮的那一下就没了
         cTmp.copy(cA).lerp(cB, THREE.MathUtils.smoothstep(wp.getX(i), 4.4, 6.6));
         // 弦向暗部：单色平板在俯视角下整面同一个光照台阶，读成纸片。
         // 后缘压一档（z 越大越靠后），翼面才有「厚度」和羽毛层。
@@ -2005,7 +2025,8 @@ boot(
         const cv = document.createElement('canvas');
         cv.width = W; cv.height = H;
         const g2 = cv.getContext('2d');
-        g2.fillStyle = '#ffffff';
+        // 底色 = 翼面中间调：羽片之间留 ~25% 的缝，白底会从缝里透成一片白板
+        g2.fillStyle = '#7f96b3';
         g2.fillRect(0, 0, W, H);
         // 展向每单位 294px、弦向每单位 215px：两个方向比例不同，画的时候要各自换算，
         // 否则椭圆会变成横向拉长的「眼睛」。
@@ -2040,29 +2061,30 @@ boot(
           g2.save();
           g2.translate(4, 10);
           path();
-          g2.fillStyle = 'rgba(96,84,58,0.16)';
+          g2.fillStyle = 'rgba(58,74,94,0.16)';
           g2.fill();
           g2.restore();
           path();
           g2.fillStyle = fill;
           g2.fill();
-          // 羽片内的明暗：基部压暗、中段透白、羽尖再收一点——一片羽要读成
-          // 「圆柱形羽片」而不是「贴纸」，靠的就是这一道沿羽长的渐变。
+          // 羽片内的明暗：基部压暗、中段透白、羽尖提暖——海雕的飞羽尖
+          // 是米黄色的，整根羽由灰蓝过渡到暖调羽尖，这就是全身最亮的色块。
+          // （旧版羽尖只压了一道暗边，那是蜂鸟的青绿翼尖，配灰蓝会脏。）
           const grad = g2.createLinearGradient(0, 0, 0, L);
-          grad.addColorStop(0.00, 'rgba(118,100,70,0.16)');
-          grad.addColorStop(0.35, 'rgba(118,100,70,0.03)');
-          grad.addColorStop(0.62, 'rgba(255,255,255,0.10)');
-          grad.addColorStop(1.00, 'rgba(132,116,88,0.10)');
+          grad.addColorStop(0.00, 'rgba(62,80,100,0.18)');
+          grad.addColorStop(0.35, 'rgba(62,80,100,0.03)');
+          grad.addColorStop(0.72, 'rgba(255,255,255,0.10)');
+          grad.addColorStop(1.00, 'rgba(249,235,199,0.72)');
           g2.fillStyle = grad;
           g2.fill();
           // 片间色温抖动：暖/冷各一半，幅度压在 ±2 色阶内，远看是绒不是斑点
           const j = h1(seed * 7.13 + 3.37);
           g2.fillStyle = j > 0.5
-            ? `rgba(255,250,238,${(0.05 + (j - 0.5) * 0.14).toFixed(3)})`
+            ? `rgba(250,244,226,${(0.05 + (j - 0.5) * 0.14).toFixed(3)})`
             : `rgba(214,224,238,${(0.04 + (0.5 - j) * 0.10).toFixed(3)})`;
           g2.fill();
           // 羽枝：沿羽片中线两侧的细斜纹。只在近景可见，远看平均进羽片色。
-          g2.strokeStyle = 'rgba(120,106,78,0.07)';
+          g2.strokeStyle = 'rgba(66,84,104,0.08)';
           g2.lineWidth = 1.2;
           for (let s = 0.10; s < 0.92; s += 0.11) {
             const bx = 2 * (1 - s) * s * Wd * 0.62;
@@ -2099,7 +2121,7 @@ boot(
           const jr = (h1(i + 29) - 0.5) * 0.05;          // 羽向抖动
           feather(x, lead - ch * 0.02, ch * 0.82 * k,
             0.30 * (1 - 0.15 * t) + jw, 0.05 + t * 0.55 + jr,
-            i % 2 ? '#f7f4ea' : '#fbf8f0', '#c8c0ab', i + 1);
+            i % 2 ? '#7a90ad' : '#8299b6', '#6b83a0', i + 1);
         }
         // 中覆羽：长羽羽根上再压一层，翼面中段才有「层」而不是一张大扇子
         for (let i = 0; i < 9; i++) {
@@ -2108,7 +2130,7 @@ boot(
           const lead = at(LEAD, x), trail = at(TRAIL, x);
           const ch = lead - trail;
           feather(x, lead - ch * 0.04, ch * 0.40, 0.32 + (h1(i + 41) - 0.5) * 0.03,
-            0.05 + t * 0.30, '#fbf7ee', '#d2cab6', i + 30);
+            0.05 + t * 0.30, '#93a8c0', '#7d93ab', i + 30);
         }
         // 肩部小覆羽：只在翼根那一段加一层短的，压住长羽的羽根——
         // 整翼都铺短羽会回到「鳞片」的读法
@@ -2118,11 +2140,11 @@ boot(
           const lead = at(LEAD, x), trail = at(TRAIL, x);
           const ch = lead - trail;
           feather(x, lead - ch * 0.03, ch * 0.27, 0.34, 0.06 + t * 0.22,
-            '#fdfbf6', '#d7d1c0', i + 60);
+            '#aebfd0', '#93a6ba', i + 60);
         }
-        // 翼尖青绿走顶点色（见 wingGeo 的 color 属性）：试过画进贴图，
-        // 但挤出的侧壁 UV 不按世界 x 走，翼面上会多出一块硬边矩形色块，
-        // 比原来的三角台阶更扎眼，退回顶点色。
+        // 灰蓝和米黄羽尖都画在贴图里，顶点色只留一点点冷调（见 wingGeo 的
+        // color 属性）：试过用顶点色染整片翼，但顶点色是乘法，米黄羽尖比
+        // 翼面亮不了，飞羽尖的提亮就没了。
         const tex = new THREE.CanvasTexture(cv);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
@@ -2138,10 +2160,10 @@ boot(
       const wingMat = new THREE.MeshToonMaterial({
         color: 0xffffff, vertexColors: true, gradientMap: RAMP, map: featherTex,
       });
-      // 遮罩按顶点色的冷色程度给：翼根 tan（g−r 为负）只吃 30% 底量，
-      // 向翼尖过渡到青绿（g−r ≈ 0.2）满量。整面翼在掠射时都会偏光，
-      // 但羽根不会跟着泛紫。
-      addSheen(wingMat, 0.75, 'mix(0.30, 1.0, smoothstep(0.0, 0.12, vColor.g - vColor.r))');
+      // 遮罩改用展向位置：旧版按顶点色的「冷色程度」给（翼根暖、翼尖青绿），
+      // 现在顶点色接近白，g−r 恒为零，整面翼只剩 30% 底量。海雕的羽光只该
+      // 在翼尖那一段出现，smoothstep 直接按 x 切。
+      addSheen(wingMat, 0.35, 'smoothstep(3.2, 6.2, vShL.x)');
 
       // 初级飞羽：翼尖外伸的五根「手指」。
       // 这是整只鸟最省力也最有效的辨识线索——一片光滑的板永远像滑翔翼，
@@ -2188,9 +2210,9 @@ boot(
         g.computeVertexNormals();
         return g;
       })();
-      // 初级飞羽是整只鸟结构色最该出手的地方：细长、曲面，镜头一掠就整根
-      // 翻色，和蜂鸟「指尖闪一下」的读法一致。整根都染，不套遮罩。
-      const primMat = addSheen(toonC(0x7db4a1), 1.0, '1.0');
+      // 初级飞羽：灰蓝羽片，保留一点掠射羽光。强度从 1.0 收到 0.5——
+      // 海雕不是蜂鸟，整根翻色会变成塑料片，只在边缘闪一下才成立。
+      const primMat = addSheen(toonC(0x8fa5be), 0.5, '1.0');
 
 
       const makeWing = (side) => {
@@ -2213,24 +2235,28 @@ boot(
     // ── 骑手 ────────────────────────────────────────────────────
     // 尺寸故意不写实：卡通里「人」相对坐骑偏大，读起来才像在骑而不是被驮着。
     const MR = {
-      // 浅粉高领毛衣 + 蓝裙 + 红围巾。上下分开配色不是为了好看：
-      // 整身一个浅色，飞在同样浅的田地上就只剩一圈描边。
-      // 毛衣/裙子挂一层近白纹理：这两个面占了骑手的六成体积，纯色时
+      // 红色运动套装 + 白针织帽（参考图）。红色在暖光下最容易糊成一块橙，
+      // 所以上衣、袖子、裤子按明度分三档，远看还有体积；白内搭、白鞋底
+      // 是整身红里仅有的高光锚点，缺了它们整个人读成一个红剪影。
+      // 上衣/裤子挂一层近白纹理：这两个面占了骑手的六成体积，纯色时
       // 近景就是两根塑料管。纹理均值在 0.95 以上，远看等于没加。
-      sweater: toonC(0xf2d4cb, { map: knitTex }),
-      sweaterD: toonC(0xe4c6ba, { map: knitTex }),
-      skirt: toonC(0x4d74ad, { map: weaveTex }),
-      skirtD: toonC(0x3b5b8c, { map: weaveTex }),
+      jacket: toonC(0xc6392f, { map: knitTex }),
+      jacketD: toonC(0xa62c28, { map: knitTex }),   // 袖子和下摆
+      pants: toonC(0xb5322c, { map: weaveTex }),
+      shirt: toonC(0xf3f0e6),                        // 领口内搭 + 拉链带
+      beanie: toonC(0xf2efe6, { map: knitTex }),     // 白针织帽
+      pom: toonC(0xf8f5ee),                          // 帽顶绒球
+      sole: toonC(0xf4f1e8),                         // 白鞋底
+      shoe: toonC(0xc0362d),                         // 红球鞋
       skin: toonC(0xf8d6b6),
       hair: toonC(0x2b2422),            // 近黑，不是纯黑：纯黑吃掉描边
-      tie: toonC(0xc4553f),
-      bead: new THREE.MeshBasicMaterial({ color: 0x49b8b2 }),
       eye: new THREE.MeshBasicMaterial({ color: 0x2a2233 }),
       eyeHi: new THREE.MeshBasicMaterial({ color: 0xffffff }),
       mouth: toonC(0x93504a),
-      scarf: new THREE.MeshToonMaterial({ color: charCol(0xd4563f), gradientMap: RAMP, side: THREE.DoubleSide }),
-      boot: toonC(0x6b4a34),
-      bag: toonC(0x8a5c3a),
+      // 围巾改成米白：红围巾和红外套在暖光下会连成一片，读不出「在飘」
+      scarf: new THREE.MeshToonMaterial({ color: charCol(0xf1eee2), gradientMap: RAMP, side: THREE.DoubleSide }),
+      bag: toonC(0x7d5136),
+      bagFlap: toonC(0x5f3d27),
     };
 
     // 主角整体加逆光镶边。眼睛/白点这类 MeshBasic 不加：它们本就是纯色小块，
@@ -2239,8 +2265,8 @@ boot(
     // 所以这里不列它们——列了也只是给一个没挂到网格上的材质打补丁。
     for (const m of [
       MB.body, MB.beak, MB.leg, MB.crest,
-      MR.sweater, MR.sweaterD, MR.skirt, MR.skirtD, MR.skin, MR.hair,
-      MR.tie, MR.mouth, MR.scarf, MR.boot, MR.bag,
+      MR.jacket, MR.jacketD, MR.pants, MR.skin, MR.hair,
+      MR.beanie, MR.pom, MR.mouth, MR.scarf, MR.shoe, MR.bag,
     ]) addBackRim(m, 1.0);
 
     const rider = new THREE.Group();
@@ -2249,47 +2275,64 @@ boot(
     bird.add(rider);
 
     let updateScarf = () => {};
-    let updateSkirtHem = () => {};
+    let updateHem = () => {};
     let hairStrandsRef = null;
     {
-      const torso = part(new THREE.CylinderGeometry(0.62, 0.84, 1.6, 14), MR.sweater, 0.04);
+      const torso = part(new THREE.CylinderGeometry(0.62, 0.84, 1.6, 14), MR.jacket, 0.04);
       torso.position.y = 1.02;
       torso.rotation.x = 0.20;
       rider.add(torso);
 
-      // 披风下摆：一圈稍大的短筒，让轮廓不是一根光柱子
-      const skirtGeo = new THREE.CylinderGeometry(0.86, 1.02, 0.60, 14);
-      const skirt = part(skirtGeo, MR.skirt, 0.04);
-      skirt.position.y = 0.30;
-      skirt.rotation.x = 0.20;
-      rider.add(skirt);
+      // 白内搭：拉链式运动服不敞开，白色只从领口露出一块 V 形，
+      // 再加一道窄拉链带。两片都是贴着躯干同锥度的开口圆柱弧段，
+      // 半径比外套大 0.012——平贴会和外层面 z-fighting。
+      // 弧段以 -z 为中心（three 的 theta 从 +z 起算，所以中心是 π）。
+      const collar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.632, 0.701, 0.50, 6, 1, true, Math.PI - 0.275, 0.55),
+        MR.shirt,
+      );
+      collar.position.y = 0.55;
+      torso.add(collar);
+      const zipper = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.645, 0.865, 1.56, 2, 1, true, Math.PI - 0.05, 0.10),
+        MR.shirt,
+      );
+      torso.add(zipper);
+
+      // 外套下摆：一圈稍大的短筒，让轮廓不是一根光柱子。
+      // 参考图里是运动裤 + 松弛的外套下摆，这里保留「一圈布边」的剪影。
+      const hemGeo = new THREE.CylinderGeometry(0.86, 1.02, 0.60, 14);
+      const hem = part(hemGeo, MR.jacketD, 0.04);
+      hem.position.y = 0.30;
+      hem.rotation.x = 0.20;
+      rider.add(hem);
       // 下摆随风的抖动：直接掰圆筒最下面一圈顶点。
-      // 硬邦邦的一圈裙边在飞的时候是最假的地方——布是会抖的，
+      // 硬邦邦的一圈布边在飞的时候是最假的地方——布是会抖的，
       // 而「抖」只要 0.3 个单位的位移就能读出来。
-      // 描边和裙身共用同一份 geometry，所以一起动，不会裂开。
-      const skirtBase = Float32Array.from(skirtGeo.attributes.position.array);
-      const skirtPos = skirtGeo.attributes.position;
-      updateSkirtHem = (t) => {
-        for (let i = 0; i < skirtPos.count; i++) {
-          const y0 = skirtBase[i * 3 + 1];
+      // 描边和下摆共用同一份 geometry，所以一起动，不会裂开。
+      const hemBase = Float32Array.from(hemGeo.attributes.position.array);
+      const hemPos = hemGeo.attributes.position;
+      updateHem = (t) => {
+        for (let i = 0; i < hemPos.count; i++) {
+          const y0 = hemBase[i * 3 + 1];
           // 圆柱的 y 在 ±0.30；只动下半圈，权重按 y 线性给
           // y 从 +0.30（腰）到 -0.30（边）；越靠边权重越大
           const w = THREE.MathUtils.clamp((0.30 - y0) / 0.60, 0, 1);
           const k = w * w;
           if (k <= 0) continue;
-          const ang = Math.atan2(skirtBase[i * 3 + 2], skirtBase[i * 3]);
+          const ang = Math.atan2(hemBase[i * 3 + 2], hemBase[i * 3]);
           const flut = Math.sin(ang * 3.0 + t * 5.2) * 0.06
                      + Math.sin(ang * 5.0 - t * 7.3) * 0.025;
           const r = 1.0 + flut * k;
-          skirtPos.setXYZ(i,
-            skirtBase[i * 3] * r,
+          hemPos.setXYZ(i,
+            hemBase[i * 3] * r,
             y0 + flut * k * 0.28,
-            skirtBase[i * 3 + 2] * r);
+            hemBase[i * 3 + 2] * r);
         }
-        skirtPos.needsUpdate = true;
-        skirtGeo.computeVertexNormals();
+        hemPos.needsUpdate = true;
+        hemGeo.computeVertexNormals();
       };
-      updateSkirtHem(0);
+      updateHem(0);
 
       const HEAD_Y = 2.36, HEAD_Z = -0.30, HEAD_R = 0.68;
       const head = part(new THREE.SphereGeometry(HEAD_R, 22, 16), MR.skin, 0.04);
@@ -2316,44 +2359,76 @@ boot(
       crown.position.set(0, HEAD_Y, HEAD_Z);
       rider.add(crown);
 
-      // 齐刘海：一道压在眉毛上方的弧形发片，正好盖住开口的上沿
+      // 齐刘海：一道压在眉毛上方的弧形发片，正好盖住开口的上沿。
+      // 半径 0.744 比发壳大一点、比针织帽（0.782）小一圈，
+      // 上半段藏进帽子里，只从帽檐下面露出来。
       const bangs = part(
-        new THREE.SphereGeometry(0.752, 20, 8, Math.PI * 1.27, Math.PI * 0.46, Math.PI * 0.25, Math.PI * 0.21),
+        new THREE.SphereGeometry(0.744, 20, 8, Math.PI * 1.27, Math.PI * 0.46, Math.PI * 0.25, Math.PI * 0.21),
         MR.hair, 0.03,
       );
       bangs.position.set(0, HEAD_Y, HEAD_Z);
       rider.add(bangs);
 
-      // 双马尾：从耳后甩出来的两束，是这个角色唯一读得清的剪影特征
-      // （原来那顶宽檐帽就是干这个的，帽子一摘就得有东西顶上）
-      // 双马尾的方向用「把 +y 转到目标方向」显式求解，不用欧拉角试。
-      // 欧拉角三个分量互相耦合，试出来的方向常常和想象里正好相反
-      // （第一版两束都朝前甩到鸟脖子上），显式给方向向量一次就对。
-      const tails = [];
-      const TAIL_UP = new THREE.Vector3(0, 1, 0);
+      // 白针织帽：扣在发壳外面，帽顶挂绒球。
+      // 帽檐用一圈短圆筒当翻折的帽口，不用圆环：圆环横着伸出去太宽，
+      // 远看是一顶渔夫帽（第一版截图里就是「探险帽」的观感）。
+      const BEANIE_R = 0.775;
+      const BEANIE_PHI = Math.PI * 0.38;
+      const beanie = part(
+        new THREE.SphereGeometry(BEANIE_R, 24, 12, 0, Math.PI * 2, 0, BEANIE_PHI),
+        MR.beanie, 0.035,
+      );
+      beanie.position.set(0, HEAD_Y, HEAD_Z);
+      rider.add(beanie);
+      // 帽口下沿：y = R·cos(phi)，半径 = R·sin(phi)
+      const CUFF_Y = BEANIE_R * Math.cos(BEANIE_PHI);
+      const CUFF_R = BEANIE_R * Math.sin(BEANIE_PHI);
+      const cuff = part(
+        new THREE.CylinderGeometry(CUFF_R - 0.004, CUFF_R + 0.012, 0.16, 20, 1, true),
+        MR.beanie, 0.025,
+      );
+      cuff.position.set(0, HEAD_Y + CUFF_Y, HEAD_Z);
+      rider.add(cuff);
+      const pom = part(new THREE.SphereGeometry(0.178, 10, 8), MR.pom, 0.03);
+      pom.position.set(0, HEAD_Y + BEANIE_R + 0.11, HEAD_Z);
+      rider.add(pom);
+
+      // 长发：参考图是一头披到后背的直发。两束硬邦邦的马尾读不出「长发」，
+      // 所以主发束做成一片上宽下窄的壳垂在背后，再加两缕从耳前垂到胸口的
+      // 侧发——正面有头发压住外套，后面的发壳负责长发的剪影。
+      // 摆动挂在内层 Group：mount 定基准位置，内层只做正弦晃动。
+      const strands = [];
+
+      const backMount = new THREE.Group();
+      // z=0.46 是后脑勺的外缘：贴着躯干轴线放会整束埋进外套里（第一版就是这样，
+      // 背后一根头发都看不见——外套半径 0.84，发束半径只有 0.46）
+      backMount.position.set(0, 2.34, 0.46);
+      const backInner = new THREE.Group();
+      // 基底姿态：发梢向后飘。旋转 x 为负时 -y 才往 +z 走，正角度会甩到脸前
+      backInner.rotation.x = -0.24;
+      // 上宽下窄：一头粗一头细是「一束头发」和「一根管子」的区别
+      const backHair = part(new THREE.CylinderGeometry(0.46, 0.21, 1.78, 10), MR.hair, 0.035);
+      backHair.position.y = -0.89; // 顶端挂在 mount 原点
+      backInner.add(backHair);
+      backMount.add(backInner);
+      rider.add(backMount);
+      strands.push({ mesh: backInner, phase: 0.4, baseX: -0.24, baseZ: 0, amp: 0.05 });
+
+      // 侧发：z 要比外套前缘更靠前，否则整根埋进衣服里；
+      // 顶端从脸颊内侧起始，被头发壳挡住接缝。
       for (const sx of [-1, 1]) {
         const mount = new THREE.Group();
-        mount.position.set(0.70 * sx, 2.52, -0.08);
-        const dir = new THREE.Vector3(sx * 0.70, 0.20, 0.68).normalize(); // 外、略上、略后
-        mount.quaternion.setFromUnitVectors(TAIL_UP, dir);
-        // 摆动必须挂在内层：three 的 rotation 和 quaternion 是同一个量，
-        // 往 mount.rotation 写一个正弦，就把上面定好的朝向整个冲掉了
-        // （第一版两束马尾因此直挺挺冲天）。基线留在 quaternion 上，晃动走内层。
+        mount.position.set(0.52 * sx, 2.30, -0.72);
         const inner = new THREE.Group();
+        inner.rotation.z = 0.10 * sx; // 发梢略向外分（+z 旋转把 -y 甩向 +x）
+        const lock = part(new THREE.CylinderGeometry(0.19, 0.11, 1.16, 8), MR.hair, 0.03);
+        lock.position.y = -0.58;
+        inner.add(lock);
         mount.add(inner);
-        // 发圈要**套在**马尾上：圆柱塞在尾巴里只会露出一个红洞。
-        const tie = part(new THREE.TorusGeometry(0.255, 0.055, 6, 14), MR.tie, 0.025);
-        tie.position.y = 0.20;
-        tie.rotation.x = Math.PI / 2;
-        inner.add(tie);
-        // 一头粗一头细：CylinderGeometry 的「底」在 -y，所以粗端在 y=0。
-        const tail = part(new THREE.CylinderGeometry(0.075, 0.255, 1.15, 9), MR.hair, 0.035);
-        tail.position.y = 0.575;
-        inner.add(tail);
         rider.add(mount);
-        tails.push({ mesh: inner, phase: sx > 0 ? 0 : 1.7 });
+        strands.push({ mesh: inner, phase: sx > 0 ? 0 : 1.7, baseX: 0, baseZ: 0.10 * sx, amp: 0.09 });
       }
-      hairStrandsRef = tails;
+      hairStrandsRef = strands;
 
       // 脸：两眼 + 高光 + 嘴。直径 1.36 的头在画面上只有二三十像素，
       // 能读出来的只有「两个深色点」和「它们下面的深色点」——这就够了，
@@ -2372,32 +2447,30 @@ boot(
       mouth.scale.set(1.55, 0.72, 0.42);
       rider.add(mouth);
 
-      // 项链：参考图里那条细串珠，转成 6 段的圆环，远远地只是一道青色短线
-      const bead = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.032, 6, 20), MR.bead);
-      bead.position.set(0, 1.92, -0.30);
-      bead.rotation.x = Math.PI / 2 - 0.22;
-      bead.rotation.z = 0.10;
-      rider.add(bead);
-
-      // 手臂：往前下方抓住鸟背
+      // 手臂：往前下方抓住鸟背。袖子比外套暗一档，双臂才不会和躯干糊成一块
       for (const s of [-1, 1]) {
-        const arm = part(new THREE.CylinderGeometry(0.17, 0.17, 1.55, 8), MR.sweaterD, 0.04);
+        const arm = part(new THREE.CylinderGeometry(0.17, 0.17, 1.55, 8), MR.jacketD, 0.04);
         arm.position.set(0.58 * s, 1.34, -0.74);
         arm.rotation.x = -1.02;
         arm.rotation.z = 0.24 * s;
         rider.add(arm);
       }
 
-      // 腿：跨在鸟背两侧往下垂
+      // 腿：跨在鸟背两侧往下垂，红运动裤
       for (const s of [-1, 1]) {
-        const leg = part(new THREE.CylinderGeometry(0.21, 0.21, 1.5, 8), MR.skirtD, 0.04);
+        const leg = part(new THREE.CylinderGeometry(0.21, 0.21, 1.5, 8), MR.pants, 0.04);
         leg.position.set(0.66 * s, -0.08, 0.02);
         leg.rotation.x = 0.20;
         leg.rotation.z = 0.40 * s;
         rider.add(leg);
-        const boot = part(new THREE.SphereGeometry(0.27, 10, 8), MR.boot, 0.035);
-        boot.position.set(0.90 * s, -0.82, 0.04);
-        rider.add(boot);
+        // 红球鞋 + 白鞋底：压扁的白球垫在下面，侧面看是一道白边
+        const shoe = part(new THREE.SphereGeometry(0.27, 10, 8), MR.shoe, 0.035);
+        shoe.position.set(0.90 * s, -0.82, 0.04);
+        rider.add(shoe);
+        const sole = part(new THREE.SphereGeometry(0.275, 10, 8), MR.sole, 0.02);
+        sole.position.set(0.90 * s, -0.94, 0.02);
+        sole.scale.set(1.04, 0.44, 1.04);
+        rider.add(sole);
       }
 
       // 挎包：挂在腰侧，也是「这人有要去的地方」的最短暗示
@@ -2405,7 +2478,7 @@ boot(
       sat.position.set(-0.88, 0.74, 0.26);
       sat.rotation.z = 0.14;
       rider.add(sat);
-      const satFlap = part(new THREE.BoxGeometry(0.66, 0.22, 0.44), MR.boot, 0.035);
+      const satFlap = part(new THREE.BoxGeometry(0.66, 0.22, 0.44), MR.bagFlap, 0.035);
       satFlap.position.set(-0.88, 1.01, 0.26);
       satFlap.rotation.z = 0.14;
       rider.add(satFlap);
@@ -6326,14 +6399,13 @@ boot(
 
       // ── 骑手 ──
       updateScarf(t);
-      updateSkirtHem(t);
+      updateHem(t);
       if (hairStrandsRef) {
-        // 马尾是挂在耳后的两束，风一吹主要往两侧甩——只动 rotation.x
-        // 会变成两条前后点头的虫子。
+        // 长发在风里只做小幅摆动：一大把头发甩起来会像触手。
+        // 侧发比背后的主发束摆得大一点、相位错开，才读得出「几缕」。
         for (const h of hairStrandsRef) {
-          // 摆动加在 mount 的局部欧拉角上（默认 0），基线由四元数定死
-          h.mesh.rotation.z = Math.sin(t * 4.6 + h.phase) * 0.16;
-          h.mesh.rotation.x = -Math.sin(t * 3.7 + h.phase * 1.4) * 0.09;
+          h.mesh.rotation.z = h.baseZ + Math.sin(t * 4.6 + h.phase) * h.amp;
+          h.mesh.rotation.x = h.baseX - Math.sin(t * 3.7 + h.phase * 1.4) * h.amp * 0.6;
         }
       }
 
