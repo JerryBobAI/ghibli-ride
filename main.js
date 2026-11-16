@@ -157,6 +157,11 @@ boot(
     // 默认开），所以这是正确的"曝光"缩放，不是朴素地乘 sRGB 分量。
     const charCol = (hex) => _charC.setHex(hex).multiplyScalar(CHAR_ALBEDO).getHex();
     const toonC = (color, extra = {}) => toon(charCol(color), extra);
+    // 结构色羽光的运行时开关：?sheen=0 关掉做干净 A/B，?sheen=0.5 减半。
+    const SHEEN_K = (() => {
+      const v = parseFloat(new URLSearchParams(location.search).get('sheen'));
+      return Number.isFinite(v) && v >= 0 ? v : 1;
+    })();
 
     // 描边材质：背面渲染。
     // 曾经的做法是把同一份 geometry 按 lineScale 整体放大一圈当壳，厚度
@@ -500,6 +505,78 @@ boot(
       };
       return mat;
     }
+
+    // ── 结构色羽毛（薄膜干涉）──────────────────────────────────
+    // 蜂鸟的羽色不是颜料：羽小枝的薄膜随**视角**改变光程，同一个位置从正面
+    // 到掠射会整段扫过青绿 → 蓝紫 → 铜金。卡通鸟如果只靠固有色，飞过去是
+    // 「一块会动的板」；这层视角相关的偏光让翼面在镜头掠过时自己换色。
+    //
+    // 做法：在 toon 光照之后按掠射角 fres 取三段色带，**有上限的加色**叠回
+    // 反射光（试过按比例混色：三段色带比奶白的翼面暗得多，混出来是「脏」，
+    // 不是「偏光」）。amt 封顶 0.55，掠射再强也不会糊成白纸。羽片相位用
+    // 局部坐标错开，否则整个翼面同一时刻翻色，读起来像塑料膜而不是羽毛。
+    // 暗部不染：结构色要有光才有彩。
+    const sheen = {
+      uSheenK: { value: SHEEN_K },
+      uSheenA: { value: new THREE.Color(0x2f8f8a) }, // 青绿（正面）
+      uSheenB: { value: new THREE.Color(0x6a5bd6) }, // 蓝紫（半掠射）
+      uSheenC: { value: new THREE.Color(0xd98a4a) }, // 铜金（掠射收尾）
+    };
+    // tipMask 是 GLSL 表达式，用固有色把羽光限制在应该反光的部位
+    function addSheen(mat, strength, tipMask) {
+      const s = strength.toFixed(2);
+      mat.onBeforeCompile = (shader) => {
+        Object.assign(shader.uniforms, sheen);
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', `#include <common>
+            varying vec3 vShN;
+            varying vec3 vShP;
+            varying vec3 vShL;`)
+          .replace('#include <begin_vertex>', `#include <begin_vertex>
+            vShP = (modelMatrix * vec4(transformed, 1.0)).xyz;
+            vShN = normalize(mat3(modelMatrix) * normal);
+            vShL = transformed;`);
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', `#include <common>
+            uniform float uSheenK;
+            uniform vec3 uSheenA;
+            uniform vec3 uSheenB;
+            uniform vec3 uSheenC;
+            varying vec3 vShN;
+            varying vec3 vShP;
+            varying vec3 vShL;`)
+          .replace('#include <opaque_fragment>', `{
+              vec3 N = normalize(vShN);
+              vec3 V = normalize(cameraPosition - vShP);
+              // 掠射因子：正对 0 → 侧对 1（薄膜的实际光程在掠射方向最长）
+              float fres = 1.0 - clamp(abs(dot(N, V)), 0.0, 1.0);
+              // 羽片相位错开：局部坐标拉开一点，相邻羽片不同步翻色
+              float band = 0.5 + 0.5 * sin(vShL.x * 1.9 + vShL.z * 1.3 + 0.7);
+              // 扫得快一点：一片翼上同时看到青绿 → 蓝紫 → 铜金三段，才读作
+              // 干涉色；系数太小整片翼落在同一段里，就只是「染了一层绿」。
+              float t = fract(fres * 2.6 + band * 0.45);
+              vec3 irid = t < 0.55
+                ? mix(uSheenA, uSheenB, smoothstep(0.0, 0.55, t))
+                : mix(uSheenB, uSheenC, smoothstep(0.55, 1.0, t));
+              // 暗部（背光面 / 阴影）不染结构色
+              float lum0 = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
+              float lit = smoothstep(0.05, 0.60, lum0);
+              // 指数 0.9：追尾机位是俯视翼面的，真实掠射角只有 0.2~0.4，指数
+              // 压到 2.4 / 1.35 时整帧只有十几个像素显色（1600×1000 实测）。
+              // 卡通鸟不追求物理级薄膜，0.9 让常见机位就有一成到三成混色。
+              float amt = pow(fres, 0.9) * mix(0.40, 1.0, band) * ${s} * uSheenK * lit * (${tipMask});
+              amt = clamp(amt, 0.0, 0.55);
+              // 加色而不是混色：三段色带在线性空间里比翼面（奶白 ~0.6）暗得多，
+              // 按比例混是把翅膀往暗里拉，读成「脏」而不是「偏光」。结构色
+              // 本质是反射光的干涉，叠在反射光上才对；amt 有上限，不会糊白。
+              outgoingLight += irid * amt * (0.55 + 0.55 * lum0) * 1.6;
+            }
+            #include <opaque_fragment>`);
+      };
+      mat.customProgramCacheKey = () => `char-sheen-${s}-${tipMask}`;
+      return mat;
+    }
+
     // 阳光再暖一档（0xfff0d2 → 0xffe4ab）：吉卜力最标志性的不是某一种绿，
     // 而是**金色阳光打在暖白墙面上**。色温不够时，石墙会读成冷灰，
     // 整张图就只剩「卡通」没有「夏日午后」。
@@ -1919,6 +1996,10 @@ boot(
       const wingMat = new THREE.MeshToonMaterial({
         color: 0xffffff, vertexColors: true, gradientMap: RAMP, map: featherTex,
       });
+      // 遮罩按顶点色的冷色程度给：翼根 tan（g−r 为负）只吃 30% 底量，
+      // 向翼尖过渡到青绿（g−r ≈ 0.2）满量。整面翼在掠射时都会偏光，
+      // 但羽根不会跟着泛紫。
+      addSheen(wingMat, 0.75, 'mix(0.30, 1.0, smoothstep(0.0, 0.12, vColor.g - vColor.r))');
 
       // 初级飞羽：翼尖外伸的四根「手指」。
       // 这是整只鸟最省力也最有效的辨识线索——一片光滑的板永远像滑翔翼，
@@ -1955,7 +2036,9 @@ boot(
         g.computeVertexNormals();
         return g;
       })();
-      const primMat = toonC(0x7db4a1);
+      // 初级飞羽是整只鸟结构色最该出手的地方：细长、曲面，镜头一掠就整根
+      // 翻色，和蜂鸟「指尖闪一下」的读法一致。整根都染，不套遮罩。
+      const primMat = addSheen(toonC(0x7db4a1), 1.0, '1.0');
 
 
       const makeWing = (side) => {
