@@ -3365,7 +3365,11 @@ boot(
       _euler.setFromQuaternion(camera.quaternion, 'YXZ');
       freeYaw = _euler.y;
       freePitch = _euler.x;
-      toast('自由视野 · 拖拽环顾 · WASD 前后左右 · QE 升降 · I 回大鸟');
+      // 提示和「跟随镜头 · 大鸟视角」同颗粒度：触屏上没有 WASD/QE，
+      // 只留一句「能拖拽环顾」，桌面才带键盘那两个字母。
+      toast(matchMedia('(hover: none) and (pointer: coarse)').matches
+        ? '自由视野 · 拖拽环顾'
+        : '自由视野 · 拖拽环顾 · WASD 前后左右 · QE 升降 · I 回大鸟');
     };
     followBtn?.addEventListener('click', () => {
       if (followCam) {
@@ -3564,34 +3568,42 @@ boot(
       };
       touchPts.set(e.pointerId, pt);
       dom.setPointerCapture?.(e.pointerId);
-      // 第二根手指落下：进捏合候选，两根手指各自的拖拽先停掉。
-      // 不动就仍是「双手单击」；距离一变就进捏合变焦。
-      if (touchPts.size >= 2) {
+      // 同手双指 = 捏合变焦（该手的主控暂停）；两手各一指 = 各自独立。
+      // 左手转向和右手视角/长按加速必须能同时进行：第二根手指落下不能把
+      // 第一根手指的操舵/长按状态清掉，否则就是「右手一碰，左手就断」。
+      if (touchPts.size === 2) {
         const [a, b] = [...touchPts.values()];
-        const d = Math.hypot(a.x - b.x, a.y - b.y);
-        pinchState = { d0: d, dPrev: d, active: false };
-        endTouchPt(a); endTouchPt(b);
-        return;
+        if (a.hand === b.hand) {
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          pinchState = { d0: d, dPrev: d, active: false, ids: [a.id, b.id] };
+          endTouchPt(a); endTouchPt(b);
+          return;
+        }
       }
       if (restPhase !== 'air') {
         // 不飞的时候只剩「转视野」和「点鸟起飞」，左手不做任何事。
-        if (hand === 'R') {
+        if (hand === 'R' && lookPid === null) {
           dragging = true; lookPid = e.pointerId; pt.look = true;
           lastX = e.clientX; lastY = e.clientY;
         }
         return;
       }
       if (hand === 'L') {
+        // 这只手已有手指在操舵：第二根不抢主控，只参与同手捏合。
+        if (steerPid !== null) return;
         steerPid = e.pointerId; pt.steer = true;
         touchSteer = 0; touchLift = 0;
         return;
       }
       // 右手先当「可能是视角拖动 / 长按加速」：静止 350ms 就鼓翼。
+      // 已有右手手指在控视野时，第二根不抢。
+      if (lookPid !== null) return;
       dragging = true; lookPid = e.pointerId; pt.look = true;
       lastX = e.clientX; lastY = e.clientY;
       pt.lpTimer = setTimeout(() => {
         pt.lpTimer = 0;
-        if (!touchPts.has(pt.id) || pt.moved > 10 || pinchState) return;
+        // 只有真捏合才取消长按；两指共屏本身不算（异手双指不建 pinchState）。
+        if (!touchPts.has(pt.id) || pt.moved > 10 || pinchState?.active) return;
         pt.lp = true;
         boostHold = true;
         window.__ambience?.ui?.('tap');
@@ -3604,22 +3616,28 @@ boot(
       const px = pt.x, py = pt.y;
       pt.x = e.clientX; pt.y = e.clientY;
       pt.moved = Math.max(pt.moved, Math.hypot(e.clientX - pt.x0, e.clientY - pt.y0));
-      // 双指：捏合变焦。位移超过 10px 才启用，免得把两次单击误判成捏合。
-      if (pinchState && touchPts.size >= 2) {
-        const [a, b] = [...touchPts.values()];
-        const d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (!pinchState.active && Math.abs(d - pinchState.d0) > 10) {
-          pinchState.active = true;
-          // 这两根手指都参与过捏合：抬起时都不能再算单击。
-          a.wasPinch = true; b.wasPinch = true;
+      // 同手双指：捏合变焦。位移超过 10px 才启用，免得把两次单击误判成捏合。
+      // 只处理真正参与捏合的那两根手指——异手双指不建 pinchState，第三根
+      // 手指落下也不该被这里的 return 吞掉。
+      if (pinchState && pinchState.ids.includes(pt.id)) {
+        const a = touchPts.get(pinchState.ids[0]);
+        const b = touchPts.get(pinchState.ids[1]);
+        if (!a || !b) { pinchState = null; }
+        else {
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          if (!pinchState.active && Math.abs(d - pinchState.d0) > 10) {
+            pinchState.active = true;
+            // 这两根手指都参与过捏合：抬起时都不能再算单击。
+            a.wasPinch = true; b.wasPinch = true;
+          }
+          if (pinchState.active) {
+            // 和滚轮 / 触控板捏合同一个通道：按比例缩放，单帧钳制。
+            const k = THREE.MathUtils.clamp(d / Math.max(1, pinchState.dPrev), 0.9, 1.1);
+            fovTarget = THREE.MathUtils.clamp(fovTarget / k, TUNING.fovMin, TUNING.fovMax);
+            pinchState.dPrev = d;
+          }
+          return;
         }
-        if (pinchState.active) {
-          // 和滚轮 / 触控板捏合同一个通道：按比例缩放，单帧钳制。
-          const k = THREE.MathUtils.clamp(d / Math.max(1, pinchState.dPrev), 0.9, 1.1);
-          fovTarget = THREE.MathUtils.clamp(fovTarget / k, TUNING.fovMin, TUNING.fovMax);
-          pinchState.dPrev = d;
-        }
-        return;
       }
       if (pt.look && lookPid === pt.id && dragging) {
         const pg = panGain();

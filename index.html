@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>飞越吉卜力城堡 · three.js</title>
+<!-- 主屏 Web App：iOS 17.2+ 安装时只复制 Cookie，localStorage 不复制，且只有在
+     HTTPS 安全源下存储才被当持久数据。manifest + 这两条 meta 让主屏图标以
+     standalone 运行；持久化仍依赖 HTTPS（certs/ + tools/serve-https.mjs）。 -->
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="天空骑行">
+<link rel="apple-touch-icon" href="./assets/icon-180.png">
 <script>
   /* 截图 / 自动化模式直接跳过启动页：?shot 由 boot 走锁帧，?nosplash 给脚本用。
      写在 head 里是为了让 .splash 在第一帧之前就 display:none，别截进图里。 */
@@ -1186,6 +1195,6 @@ input, textarea, [contenteditable] {
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261121g"></script>
+<script type="module" src="./main.js?v=20261121h"></script>
 </body>
 </html>
