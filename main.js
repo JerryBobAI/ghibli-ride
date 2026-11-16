@@ -144,17 +144,23 @@ boot(
     const charCol = (hex) => _charC.setHex(hex).multiplyScalar(CHAR_ALBEDO).getHex();
     const toonC = (color, extra = {}) => toon(charCol(color), extra);
 
-    // 描边材质：背面渲染 + 几何整体放大一圈。
-    // 前提是每个几何体都以自身原点为中心建——所有部件都遵守这条，
-    // 所以描边直接复用同一份 geometry，只改子 mesh 的 scale。
+    // 描边材质：背面渲染。
+    // 曾经的做法是把同一份 geometry 按 lineScale 整体放大一圈当壳，厚度
+    // = (scale−1) × 到部件原点的距离，于是同一个角色身上出现 27 倍的差异：
+    // 身体 0.114、头 0.041、眼睛 0.003~0.036，翼面更是根部 0（完全没墨）、
+    // 翼尖 0.434。近景同一条轮廓上墨线在 2px 和 16px 之间跳。
     //
-    // 代价是**壳有厚度**（3.5% × 部件尺寸：150m 的院墙就是 5m 一层）。
-    // 相机一钻进壳里，整屏就只剩这层墨色——起飞段实测 y≈220 那一帧，
-    // 机位在城堡合并网格（338×187×338）的壳内部，六个方向全是 INK，
-    // 就是「起飞开始蓝屏、卡顿闪烁」。所以给描边加一道近裁：视距 12m
-    // 以内的描边像素直接丢掉。贴脸时该读到的是对象本身，不是它的墨边；
-    // 远看时这 12m 只是描边壳的一个零头，轮廓一点不变。
+    // 现在改成**沿法线外扩固定的世界宽度**：为每个部件烘一份外扩过的几何，
+    // 厚度不再和部件尺寸挂钩。硬边几何（Box / Extrude / Cone）的顶点是复制的，
+    // 各扩各的会在棱角处裂开，所以按「位置相同则法线取平均」先把法线抹平。
+    // 同一个 (几何, 宽度) 组合只烘一次。
+    //
+    // 近裁那道 12m 的 discard 保留：贴脸时该读到对象本身，不是它外面那层墨。
     const INK_NEAR = 12.0;
+    // 各部件写的 inkW 是「相对手感的比例」，整体粗细只调这一个系数。
+    // 1.6 是 16m 近景 + 19m 游戏机位两处对照定的：再低手臂会和躯干糊在一起。
+    const INK_SCALE = 1.6;
+    const INK_W = 0.05;
     const outlineMat = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
     outlineMat.onBeforeCompile = (sh) => {
       sh.uniforms.uInkNear = { value: INK_NEAR };
@@ -165,17 +171,117 @@ boot(
     // 同一份 shader 源，给个固定 key 免得和别的 MeshBasic 抢程序缓存
     outlineMat.customProgramCacheKey = () => 'ink-outline-nearclip';
 
-    function part(geo, mat, lineScale = 1.035, shadow = true) {
+    const _inkGeoCache = new WeakMap();
+    function inkGeometry(geo, w) {
+      let byW = _inkGeoCache.get(geo);
+      if (!byW) { byW = new Map(); _inkGeoCache.set(geo, byW); }
+      const key = w.toFixed(4);
+      const hit = byW.get(key);
+      if (hit) return hit;
+
+      const g = geo.clone();
+      const pos = g.attributes.position, nor = g.attributes.normal;
+      // 位置量化到 1e-4：重复顶点本来就完全重合，抹平法线够用
+      const pk = (i) => `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`;
+      const acc = new Map();
+      for (let i = 0; i < pos.count; i++) {
+        const k = pk(i);
+        let a = acc.get(k);
+        if (!a) { a = [0, 0, 0]; acc.set(k, a); }
+        a[0] += nor.getX(i); a[1] += nor.getY(i); a[2] += nor.getZ(i);
+      }
+      for (let i = 0; i < pos.count; i++) {
+        const a = acc.get(pk(i));
+        const l = Math.hypot(a[0], a[1], a[2]) || 1;
+        pos.setXYZ(i,
+          pos.getX(i) + (a[0] / l) * w,
+          pos.getY(i) + (a[1] / l) * w,
+          pos.getZ(i) + (a[2] / l) * w);
+      }
+      pos.needsUpdate = true;
+      g.computeBoundingSphere();
+      byW.set(key, g);
+      return g;
+    }
+
+    // inkW：墨线宽度（世界单位），0 = 不描边
+    function part(geo, mat, inkW = INK_W, shadow = true) {
       const m = new THREE.Mesh(geo, mat);
       m.castShadow = shadow;
       m.receiveShadow = shadow;
-      if (lineScale > 0) {
-        const o = new THREE.Mesh(geo, outlineMat);
-        o.scale.setScalar(lineScale);
-        m.add(o);
-      }
+      if (inkW > 0) m.add(new THREE.Mesh(inkGeometry(geo, inkW * INK_SCALE), outlineMat));
       return m;
     }
+
+    // 主角表面纹理：平涂的圆柱/球在近景下就是塑料件。世界的树、田、屋顶都
+    // 有高频噪声，主角是唯一一块纯色，贴纸感有一半来自这里。
+    // 做法和世界一致——Canvas 画进去；均值压在 0.95 以上，远看等于没加，
+    // 近看才有针脚和羽鳞。颜色空间走 sRGB，与 featherTex 相同。
+    const makeCharTex = (w, h, draw, repeatX = 1, repeatY = 1) => {
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      draw(cv.getContext('2d'), w, h);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatX, repeatY);
+      tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      return tex;
+    };
+
+    // 鸟身：一排排叠压的羽鳞。只画半圆的压边，不画整片——
+    // 整片填色会让身体变成「鱼鳞」，半圆只留一道很浅的弧线，远看是绒面。
+    const bodyFeatherTex = makeCharTex(512, 256, (g, W, H) => {
+      g.fillStyle = '#fefcf7';
+      g.fillRect(0, 0, W, H);
+      const rows = 9, cols = 18;
+      const cw = W / cols, chh = H / rows;
+      g.lineWidth = 2;
+      for (let r = 0; r < rows; r++) {
+        for (let c = -1; c <= cols; c++) {
+          const x = c * cw + (r % 2 ? cw * 0.5 : 0);
+          const y = (r + 0.55) * chh;
+          g.beginPath();
+          g.arc(x, y, cw * 0.62, Math.PI * 0.10, Math.PI * 0.90);
+          g.strokeStyle = 'rgba(150,128,92,0.125)';
+          g.stroke();
+          // 每片中间一点点提亮：羽片鼓起来才有绒的读法
+          g.beginPath();
+          g.arc(x, y - chh * 0.06, cw * 0.44, Math.PI * 0.16, Math.PI * 0.84);
+          g.strokeStyle = 'rgba(255,255,255,0.10)';
+          g.stroke();
+        }
+      }
+    }, 3, 2);
+
+    // 毛衣：竖向罗纹 + 横向针脚。
+    const knitTex = makeCharTex(128, 128, (g, W, H) => {
+      g.fillStyle = '#fffcfa';
+      g.fillRect(0, 0, W, H);
+      for (let i = 0; i < W; i += 8) {
+        g.fillStyle = 'rgba(118,92,80,0.055)';
+        g.fillRect(i, 0, 4, H);
+        g.fillStyle = 'rgba(255,255,255,0.07)';
+        g.fillRect(i + 4, 0, 2, H);
+      }
+      for (let y = 0; y < H; y += 6) {
+        g.fillStyle = 'rgba(118,92,80,0.030)';
+        g.fillRect(0, y, W, 1);
+      }
+    }, 6, 3);
+
+    // 裙子：细斜纹布。
+    const weaveTex = makeCharTex(128, 128, (g, W, H) => {
+      g.fillStyle = '#fdfcfa';
+      g.fillRect(0, 0, W, H);
+      g.lineWidth = 1.4;
+      for (let i = -H; i < W + H; i += 7) {
+        g.strokeStyle = 'rgba(58,72,110,0.06)';
+        g.beginPath(); g.moveTo(i, 0); g.lineTo(i + H, H); g.stroke();
+        g.strokeStyle = 'rgba(255,255,255,0.06)';
+        g.beginPath(); g.moveTo(i + 3.5, 0); g.lineTo(i + H + 3.5, H); g.stroke();
+      }
+    }, 5, 2);
 
     // ── 天空 ────────────────────────────────────────────────────
     // 不用 createSky：那是写实天空（雾霾/浑浊/星空）。这里要的是动画背景美术——
@@ -490,13 +596,13 @@ boot(
       // 台面：一条一条板铺出来，交替两个木色。整块大板在这个尺度下是一张塑料桌。
       for (let i = 0; i < 9; i++) {
         const w = (DECK * 2) / 9;
-        const p = part(new THREE.BoxGeometry(DECK * 2, 0.62, w * 0.95), i % 2 ? wood : woodD, 1.012);
+        const p = part(new THREE.BoxGeometry(DECK * 2, 0.62, w * 0.95), i % 2 ? wood : woodD, 0.06);
         p.position.set(0, 1.04, -DECK + w * (i + 0.5));
         g.add(p);
       }
       // 横梁：深色，压在台面下沿。没有它台面就是浮在草上的一张纸。
       for (const s of [-1, 1]) {
-        const b = part(new THREE.BoxGeometry(DECK * 2, 0.86, 1.5), woodW, 1.01);
+        const b = part(new THREE.BoxGeometry(DECK * 2, 0.86, 1.5), woodW, 0.05);
         b.position.set(0, 0.42, s * (DECK - 1.8));
         g.add(b);
       }
@@ -507,14 +613,14 @@ boot(
       g.add(ring);
       // 四角立柱
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-        const c = part(new THREE.CylinderGeometry(0.44, 0.54, 7.2, 8), woodW);
+        const c = part(new THREE.CylinderGeometry(0.44, 0.54, 7.2, 8), woodW, 0.05);
         c.position.set(sx * (DECK - 0.7), 3.9, sz * (DECK - 0.7));
         g.add(c);
       }
       // 一圈矮桩：给台面一圈竖向节奏，远看是个「场地」而不是一块板
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
-        const post = part(new THREE.CylinderGeometry(0.17, 0.21, 2.1, 6), woodW, 1.02);
+        const post = part(new THREE.CylinderGeometry(0.17, 0.21, 2.1, 6), woodW, 0.03);
         post.position.set(Math.cos(a) * 7.9, 2.36, Math.sin(a) * 7.9);
         g.add(post);
       }
@@ -528,7 +634,7 @@ boot(
       // 离镜头轴线 32°，落在画框左缘——是个坐标点，不是个障碍物。
       const POLE_OFF = new THREE.Vector2(4.9, 21.5);   // 相对台心的世界偏移
       const poleY = world.heightAt(px + POLE_OFF.x, pz + POLE_OFF.y) - py;
-      const pole = part(new THREE.CylinderGeometry(0.16, 0.21, 13.0, 6), woodW);
+      const pole = part(new THREE.CylinderGeometry(0.16, 0.21, 13.0, 6), woodW, 0.035);
       pole.position.set(POLE_OFF.x, poleY + 6.5, POLE_OFF.y);
       g.add(pole);
       // 旗面挂在杆顶的枢轴上（枢轴在杆上，不在旗心）：绕旗心转会变成原地打转
@@ -1347,7 +1453,12 @@ boot(
     const birdLegs = []; // 落地时要把腿从「收起」扳到「撑地」
 
     const MB = {
-      body: toonC(0xf0ddba),
+      // 头和身体用同一套羽鳞：球面 UV 上鳞片是横的，接缝处对得上。
+      body: toonC(0xf0ddba, { map: bodyFeatherTex }),
+      // 脖子单独一套材质、**不挂**羽鳞贴图：TubeGeometry 的 u 是沿颈长、
+      // v 是绕圆周，512px 里 18 列鳞片被压进 2.4 个单位长的管子上，
+      // 整根脖子会变成一道一道的竖条纹（远看像罗纹袜，比光滑更假）。
+      neck: toonC(0xf0ddba),
       wing: toonC(0xe0c48e),
       tip: toonC(0x4b8d82),
       // 身体顶点色渐变的两端（胸→背），同样按主角曝光压一档
@@ -1373,9 +1484,16 @@ boot(
         const back = Math.max(0, z); // 1 = 尾
         const w = 0.92 + front * 0.24 - back * 0.46;
         const h = 0.84 + front * 0.10 - back * 0.40;
-        bp.setXYZ(i, x * 1.48 * w, y * 1.30 * h, z * 2.55);
+        const px = x * 1.48 * w, py = y * 1.30 * h, pz = z * 2.55;
+        bp.setXYZ(i, px, py, pz);
         const t = THREE.MathUtils.smoothstep(y, 0.02, 0.62);
         tmpC.copy(MB.bodyCol).lerp(MB.backCol, t);
+        // 接触暗部：马鞍和骑手压住的那片背原本没有任何遮蔽，交界处只剩一圈墨线，
+        // 读起来是两张纸叠在一起。顶点色里沿曲面压一档，比贴片干净（无 z-fighting），
+        // 也比屏幕空间 AO 便宜。范围按「到鞍座中心的三维距离」取，压在 16% 以内。
+        const ao = 1 - 0.16 * (1 - THREE.MathUtils.smoothstep(
+          Math.hypot(px, (py - 0.95) * 0.9, pz + 0.45), 0.7, 2.0));
+        tmpC.multiplyScalar(ao);
         bc[i * 3] = tmpC.r;
         bc[i * 3 + 1] = tmpC.g;
         bc[i * 3 + 2] = tmpC.b;
@@ -1383,8 +1501,10 @@ boot(
       bp.needsUpdate = true;
       bodyGeo.computeVertexNormals();
       bodyGeo.setAttribute('color', new THREE.BufferAttribute(bc, 3));
-      const bodyMat = new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: RAMP });
-      bird.add(part(bodyGeo, bodyMat, 1.045));
+      const bodyMat = new THREE.MeshToonMaterial({
+        color: 0xffffff, vertexColors: true, gradientMap: RAMP, map: bodyFeatherTex,
+      });
+      bird.add(part(bodyGeo, bodyMat, 0.05));
 
       // 脖子：沿曲线扫出的管。直筒脖子会让整只鸟读成企鹅
       const neckCurve = new THREE.CatmullRomCurve3([
@@ -1392,7 +1512,9 @@ boot(
         new THREE.Vector3(0, 2.05, -3.22),
         new THREE.Vector3(0, 3.40, -3.88),
       ]);
-      const neckGeo = new THREE.TubeGeometry(neckCurve, 20, 0.50, 10, false);
+      // 径向 14：10 段时脖子的剪影是一圈直边，近景能数出来（曲面上正常反光
+      // 看不出问题，只有剪影露相）。多 4 段，几十个顶点，成本可忽略。
+      const neckGeo = new THREE.TubeGeometry(neckCurve, 20, 0.50, 14, false);
       {
         // 等粗的管读成一根杆，脑袋像插在杆子上。根部 1.3 倍、贴近头处 0.6 倍。
         const np = neckGeo.attributes.position;
@@ -1413,7 +1535,7 @@ boot(
         np.needsUpdate = true;
         neckGeo.computeVertexNormals();
       }
-      bird.add(part(neckGeo, MB.body, 1.07));
+      bird.add(part(neckGeo, MB.neck, 0.05));
 
       // 头整体挂在一个枢轴上，好做「转头」。
       // 主镜头在鸟的正后方，喙和眼全都朝前 = 完全看不见，头就只剩一个白球。
@@ -1422,15 +1544,15 @@ boot(
       headPivot.position.set(0, 3.70, -3.95);
       bird.add(headPivot);
 
-      const head = part(new THREE.SphereGeometry(0.92, 24, 18), MB.body, 1.045);
+      const head = part(new THREE.SphereGeometry(0.92, 24, 18), MB.body, 0.05);
       headPivot.add(head);
 
       // 喙：上下两瓣，中间留一道缝。锥尖朝 -z（前），锥体默认朝 +y，转 -90°
-      const beak = part(new THREE.ConeGeometry(0.40, 1.85, 8), MB.beak, 1.06);
+      const beak = part(new THREE.ConeGeometry(0.40, 1.85, 8), MB.beak, 0.045);
       beak.position.set(0, 0.10, -1.24);
       beak.rotation.x = -Math.PI / 2;
       headPivot.add(beak);
-      const jaw = part(new THREE.ConeGeometry(0.26, 1.12, 8), MB.beak, 1.06);
+      const jaw = part(new THREE.ConeGeometry(0.26, 1.12, 8), MB.beak, 0.04);
       jaw.position.set(0, -0.15, -0.92);
       jaw.rotation.x = -Math.PI / 2;
       jaw.scale.y = 0.66;
@@ -1451,7 +1573,7 @@ boot(
 
       // 冠羽：三根向后上方甩的红翎
       for (let i = 0; i < 3; i++) {
-        const c = part(new THREE.ConeGeometry(0.15, 1.6 - i * 0.28, 6), MB.crest, 1.08);
+        const c = part(new THREE.ConeGeometry(0.15, 1.6 - i * 0.28, 6), MB.crest, 0.03);
         c.position.set((i - 1) * 0.10, 0.56 - i * 0.08, 0.36 + i * 0.34);
         c.rotation.x = 1.34 + i * 0.14;
         c.rotation.z = (i - 1) * 0.30;
@@ -1488,7 +1610,7 @@ boot(
         tailGeo.rotateX(Math.PI / 2); // +y → +z（向后），挤出厚度 → -y
         tailGeo.translate(0, 0.11, 0);
         const tailMat = new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true, gradientMap: RAMP });
-        const tailMesh = part(tailGeo, tailMat, 1.035);
+        const tailMesh = part(tailGeo, tailMat, 0.045);
         tailMesh.name = 'tail';
         tailMesh.position.set(0, 0.52, 2.00);
         // 抬 25° 会让尾巴正对追尾相机，直接读成第三片翼；10° 才像尾羽
@@ -1499,7 +1621,7 @@ boot(
 
       // 腿：收在腹下
       for (const s of [-1, 1]) {
-        const leg = part(new THREE.CylinderGeometry(0.17, 0.17, 1.3, 7), MB.leg, 1.1);
+        const leg = part(new THREE.CylinderGeometry(0.17, 0.17, 1.3, 7), MB.leg, 0.045);
         leg.position.set(0.62 * s, -0.92, 0.75);
         leg.rotation.x = 1.05;
         bird.add(leg);
@@ -1510,13 +1632,44 @@ boot(
     // 鞍布：鸟背上一块暖色的布，把骑手和鸟「绑」在一起。
     // 少了它，人是浮在鸟背上的。
     {
-      const blanket = part(new THREE.BoxGeometry(2.05, 0.24, 2.15), M.saddle, 1.02);
+      const blanket = part(new THREE.BoxGeometry(2.05, 0.24, 2.15), M.saddle, 0.05);
       blanket.position.set(0, 0.98, -0.45);
       bird.add(blanket);
       // 前沿一道浅色滚边，让它读成「布」而不是「一块红砖」
-      const hem = part(new THREE.BoxGeometry(2.12, 0.20, 0.26), M.trim, 1.02);
+      const hem = part(new THREE.BoxGeometry(2.12, 0.20, 0.26), M.trim, 0.04);
       hem.position.set(0, 0.95, -1.48);
       bird.add(hem);
+
+      // 骑手压在马鞍上的接触暗环。人坐得住、布压得下去，全靠接触处那一条暗带；
+      // 没有它，人和鞍就是两张叠起来的纸。
+      //
+      // 形态是「环」不是「圆盘」：裙摆半径 0.87（1.02 × 0.85），圆盘被裙子一盖，
+      // 露出来的本来就只有外面一圈；按环来画，边缘才不会在马鞍面上留下一个
+      // 莫名其妙的圆。混合用普通 alpha——试过 MultiplyBlending，在这条 HDR
+      // 管线里它没按乘法走，整片直接把画面刷成了白块（探针图确认）。
+      const seatAOTex = makeCharTex(256, 256, (g, W, H) => {
+        g.clearRect(0, 0, W, H);
+        const rg = g.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W / 2);
+        rg.addColorStop(0.00, 'rgba(70,54,44,0)');
+        rg.addColorStop(0.72, 'rgba(70,54,44,0)');
+        rg.addColorStop(0.86, 'rgba(70,54,44,0.62)');
+        rg.addColorStop(1.00, 'rgba(70,54,44,0)');
+        g.fillStyle = rg;
+        g.fillRect(0, 0, W, H);
+      });
+      // ?noao 关掉，便于 A/B
+      if (!new URLSearchParams(location.search).has('noao')) {
+        const seatAO = new THREE.Mesh(
+          new THREE.PlaneGeometry(2.15, 2.25),
+          new THREE.MeshBasicMaterial({
+            map: seatAOTex, transparent: true, depthWrite: false,
+            polygonOffset: true, polygonOffsetFactor: -4,
+          }),
+        );
+        seatAO.rotation.x = -Math.PI / 2;
+        seatAO.position.set(0, 1.108, -0.52);
+        bird.add(seatAO);
+      }
     }
 
     // 翅膀：Shape 拉轮廓 + 挤出薄板。后缘做成锯齿，远看就是一圈羽毛尖；
@@ -1557,12 +1710,11 @@ boot(
 
       const wp = wingGeo.attributes.position;
       const wcol = new Float32Array(wp.count * 3);
-      const cA = MB.wing.color.clone();
-      const cB = MB.tip.color.clone();
+      const cA = MB.wing.color.clone(), cB = MB.tip.color.clone();
       const cTmp = new THREE.Color();
       for (let i = 0; i < wp.count; i++) {
-        const k = THREE.MathUtils.smoothstep(wp.getX(i), 4.4, 6.6);
-        cTmp.copy(cA).lerp(cB, k);
+        // 展向：翼根 tan → 翼尖青绿
+        cTmp.copy(cA).lerp(cB, THREE.MathUtils.smoothstep(wp.getX(i), 4.4, 6.6));
         // 弦向暗部：单色平板在俯视角下整面同一个光照台阶，读成纸片。
         // 后缘压一档（z 越大越靠后），翼面才有「厚度」和羽毛层。
         const zk = THREE.MathUtils.smoothstep(wp.getZ(i), 0.1, 2.4);
@@ -1647,6 +1799,9 @@ boot(
           feather(x, lead - ch * 0.03, ch * 0.27, 0.34, 0.06 + t * 0.22,
             '#fdfbf6', '#d7d1c0');
         }
+        // 翼尖青绿走顶点色（见 wingGeo 的 color 属性）：试过画进贴图，
+        // 但挤出的侧壁 UV 不按世界 x 走，翼面上会多出一块硬边矩形色块，
+        // 比原来的三角台阶更扎眼，退回顶点色。
         const tex = new THREE.CanvasTexture(cv);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
@@ -1709,8 +1864,8 @@ boot(
         g.position.set(1.15 * side, 0.22, 0.15);
         if (side < 0) g.scale.x = -1;
         // 翼面描边加粗：白翼压在白云上时，靠色差救不回来，只有墨线能保住剪影
-        g.add(part(wingGeo, wingMat, 1.055));
-        g.add(part(primGeo, primMat, 1.03));
+        g.add(part(wingGeo, wingMat, 0.05));
+        g.add(part(primGeo, primMat, 0.04));
         bird.add(g);
         return g;
       };
@@ -1723,10 +1878,12 @@ boot(
     const MR = {
       // 浅粉高领毛衣 + 蓝裙 + 红围巾。上下分开配色不是为了好看：
       // 整身一个浅色，飞在同样浅的田地上就只剩一圈描边。
-      sweater: toonC(0xf2d4cb),
-      sweaterD: toonC(0xe4c6ba),
-      skirt: toonC(0x4d74ad),
-      skirtD: toonC(0x3b5b8c),
+      // 毛衣/裙子挂一层近白纹理：这两个面占了骑手的六成体积，纯色时
+      // 近景就是两根塑料管。纹理均值在 0.95 以上，远看等于没加。
+      sweater: toonC(0xf2d4cb, { map: knitTex }),
+      sweaterD: toonC(0xe4c6ba, { map: knitTex }),
+      skirt: toonC(0x4d74ad, { map: weaveTex }),
+      skirtD: toonC(0x3b5b8c, { map: weaveTex }),
       skin: toonC(0xf8d6b6),
       hair: toonC(0x2b2422),            // 近黑，不是纯黑：纯黑吃掉描边
       tie: toonC(0xc4553f),
@@ -1758,14 +1915,14 @@ boot(
     let updateSkirtHem = () => {};
     let hairStrandsRef = null;
     {
-      const torso = part(new THREE.CylinderGeometry(0.62, 0.84, 1.6, 14), MR.sweater, 1.05);
+      const torso = part(new THREE.CylinderGeometry(0.62, 0.84, 1.6, 14), MR.sweater, 0.04);
       torso.position.y = 1.02;
       torso.rotation.x = 0.20;
       rider.add(torso);
 
       // 披风下摆：一圈稍大的短筒，让轮廓不是一根光柱子
       const skirtGeo = new THREE.CylinderGeometry(0.86, 1.02, 0.60, 14);
-      const skirt = part(skirtGeo, MR.skirt, 1.05);
+      const skirt = part(skirtGeo, MR.skirt, 0.04);
       skirt.position.y = 0.30;
       skirt.rotation.x = 0.20;
       rider.add(skirt);
@@ -1798,7 +1955,7 @@ boot(
       updateSkirtHem(0);
 
       const HEAD_Y = 2.36, HEAD_Z = -0.30, HEAD_R = 0.68;
-      const head = part(new THREE.SphereGeometry(HEAD_R, 22, 16), MR.skin, 1.05);
+      const head = part(new THREE.SphereGeometry(HEAD_R, 22, 16), MR.skin, 0.04);
       head.position.set(0, HEAD_Y, HEAD_Z);
       rider.add(head);
 
@@ -1807,7 +1964,7 @@ boot(
       // 一头盔直接扣上去会把脸吃掉；只挖口子不补刘海，又变成秃额头。
       const hair = part(
         new THREE.SphereGeometry(0.735, 26, 18, Math.PI * 1.71, Math.PI * 1.58, 0, Math.PI * 0.76),
-        MR.hair, 1.035,
+        MR.hair, 0.035,
       );
       hair.position.set(0, HEAD_Y, HEAD_Z);
       rider.add(hair);
@@ -1817,7 +1974,7 @@ boot(
       // （第一版渲染出来头顶一条肉色头皮，就是这道缝）。
       const crown = part(
         new THREE.SphereGeometry(0.738, 24, 10, 0, Math.PI * 2, 0, Math.PI * 0.34),
-        MR.hair, 1.035,
+        MR.hair, 0.035,
       );
       crown.position.set(0, HEAD_Y, HEAD_Z);
       rider.add(crown);
@@ -1825,7 +1982,7 @@ boot(
       // 齐刘海：一道压在眉毛上方的弧形发片，正好盖住开口的上沿
       const bangs = part(
         new THREE.SphereGeometry(0.752, 20, 8, Math.PI * 1.27, Math.PI * 0.46, Math.PI * 0.25, Math.PI * 0.21),
-        MR.hair, 1.03,
+        MR.hair, 0.03,
       );
       bangs.position.set(0, HEAD_Y, HEAD_Z);
       rider.add(bangs);
@@ -1848,12 +2005,12 @@ boot(
         const inner = new THREE.Group();
         mount.add(inner);
         // 发圈要**套在**马尾上：圆柱塞在尾巴里只会露出一个红洞。
-        const tie = part(new THREE.TorusGeometry(0.255, 0.055, 6, 14), MR.tie, 1.06);
+        const tie = part(new THREE.TorusGeometry(0.255, 0.055, 6, 14), MR.tie, 0.025);
         tie.position.y = 0.20;
         tie.rotation.x = Math.PI / 2;
         inner.add(tie);
         // 一头粗一头细：CylinderGeometry 的「底」在 -y，所以粗端在 y=0。
-        const tail = part(new THREE.CylinderGeometry(0.075, 0.255, 1.15, 9), MR.hair, 1.04);
+        const tail = part(new THREE.CylinderGeometry(0.075, 0.255, 1.15, 9), MR.hair, 0.035);
         tail.position.y = 0.575;
         inner.add(tail);
         rider.add(mount);
@@ -1887,7 +2044,7 @@ boot(
 
       // 手臂：往前下方抓住鸟背
       for (const s of [-1, 1]) {
-        const arm = part(new THREE.CylinderGeometry(0.17, 0.17, 1.55, 8), MR.sweaterD, 1.09);
+        const arm = part(new THREE.CylinderGeometry(0.17, 0.17, 1.55, 8), MR.sweaterD, 0.04);
         arm.position.set(0.58 * s, 1.34, -0.74);
         arm.rotation.x = -1.02;
         arm.rotation.z = 0.24 * s;
@@ -1896,22 +2053,22 @@ boot(
 
       // 腿：跨在鸟背两侧往下垂
       for (const s of [-1, 1]) {
-        const leg = part(new THREE.CylinderGeometry(0.21, 0.21, 1.5, 8), MR.skirtD, 1.09);
+        const leg = part(new THREE.CylinderGeometry(0.21, 0.21, 1.5, 8), MR.skirtD, 0.04);
         leg.position.set(0.66 * s, -0.08, 0.02);
         leg.rotation.x = 0.20;
         leg.rotation.z = 0.40 * s;
         rider.add(leg);
-        const boot = part(new THREE.SphereGeometry(0.27, 10, 8), MR.boot, 1.07);
+        const boot = part(new THREE.SphereGeometry(0.27, 10, 8), MR.boot, 0.035);
         boot.position.set(0.90 * s, -0.82, 0.04);
         rider.add(boot);
       }
 
       // 挎包：挂在腰侧，也是「这人有要去的地方」的最短暗示
-      const sat = part(new THREE.BoxGeometry(0.64, 0.60, 0.40), MR.bag, 1.05);
+      const sat = part(new THREE.BoxGeometry(0.64, 0.60, 0.40), MR.bag, 0.035);
       sat.position.set(-0.88, 0.74, 0.26);
       sat.rotation.z = 0.14;
       rider.add(sat);
-      const satFlap = part(new THREE.BoxGeometry(0.66, 0.22, 0.44), MR.boot, 1.05);
+      const satFlap = part(new THREE.BoxGeometry(0.66, 0.22, 0.44), MR.boot, 0.035);
       satFlap.position.set(-0.88, 1.01, 0.26);
       satFlap.rotation.z = 0.14;
       rider.add(satFlap);
