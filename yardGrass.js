@@ -544,7 +544,7 @@ function marchShore(heightAt, x0, z0, dx, dz, rMax, step) {
   return null;
 }
 
-function traceShoreline(heightAt, LAKE, RIVER) {
+function traceShoreline(heightAt, LAKE) {
   const shore = [];
   // 湖：2048 个方向从湖心向外扫。r=470 起点必在湖盆（噪声最大扭曲
   // 1.2×380=456 就全水深）；r=1400 必上岸（基础地形 ≥8m）
@@ -554,7 +554,7 @@ function traceShoreline(heightAt, LAKE, RIVER) {
     const dx = Math.cos(a), dz = Math.sin(a);
     const hit = marchShore(heightAt, LAKE.x, LAKE.z, dx, dz, 1400, 24);
     if (!hit) continue;
-    shore.push({ ...hit, lake: true });
+    shore.push({ ...hit });
   }
   // 切向 = 相邻岸点连线，法向 = 切向旋转 90° 后朝远离湖心的一侧。
   // along = 本点到下一点的段长（撒撮时在段内铺满）
@@ -573,40 +573,20 @@ function traceShoreline(heightAt, LAKE, RIVER) {
       ? Math.hypot(shore[0].x - p.x, shore[0].z - p.z)
       : L;
   }
-  // 河：沿折线每 ~3.5m 取样，两侧法向向上游走到岸线。湖盆内的段跳过
-  //（湖岸草已盖，重复撒会翻倍密度）
-  for (let s = 0; s < RIVER.length - 1; s++) {
-    const [ax, az] = RIVER[s], [bx, bz] = RIVER[s + 1];
-    const segL = Math.hypot(bx - ax, bz - az);
-    const n = Math.max(2, Math.round(segL / 3.5));
-    const tx = (bx - ax) / segL, tz = (bz - az) / segL;
-    for (let i = 0; i <= n; i++) {
-      const px = ax + (bx - ax) * (i / n), pz = az + (bz - az) * (i / n);
-      if (Math.hypot(px - LAKE.x, pz - LAKE.z) < 1200) continue;
-      for (const side of [1, -1]) {
-        const hit = marchShore(heightAt, px, pz, -tz * side, tx * side, 650, 7);
-        if (!hit) continue;
-        shore.push({
-          x: hit.x, z: hit.z,
-          tx, tz,
-          nx: -tz * side, nz: tx * side,
-          along: segL / n, lake: false,
-        });
-      }
-    }
-  }
+  // 河岸不撒草：岸坡陡、水线乱，玩家很难降落到河边——草没有落地玩法
+  // 价值，纯飞行背景又读不出（14m 窄条 / 28m 加宽都试过，中距离读成
+  // 碎屑）。预算省下来全给湖岸。
   return shore;
 }
 
-export function buildShoreGrass({ rng, uTime, uSnow, heightAt, sun, uHero, mat, lake, river }) {
-  const shore = traceShoreline(heightAt, lake, river);
+export function buildShoreGrass({ rng, uTime, uSnow, heightAt, sun, uHero, mat, lake }) {
+  const shore = traceShoreline(heightAt, lake);
 
-  // 预算：湖岸 ~5.5 撮/m² × 14m 带（gate 前 ≈ 32.5 万撮）、河岸 ~4.0 撮/m²
-  // × 28m 带（gate 前 ≈ 99 万撮——河是飞行视角，14m 窄条在 200m 外读不出，
-  // 带宽翻倍才有一条绿边）。疏密 gate 淘汰 ~57% 后合计 ~58 万撮 ≈ 320 万根，
-  // 仍在 CLUMPS×6 预算内。260m 外塌缩兜底，巡航帧率与院子同构
+  // 预算：湖岸 ~5.5 撮/m² × 14m 带（岸带 5.9 万 m²，gate 前 ≈ 32.5 万撮），
+  // 疏密 gate 淘汰后 ~100 万根。260m 外塌缩兜底，巡航帧率与院子同构
   const CLUMPS = 620000;
   const MAX_BLADES = CLUMPS * 6;
+  const BAND = 14;           // 草带宽度（岸线向外）
   const geo = makeBladeGeometry();
   const offsets = new Float32Array(MAX_BLADES * 3);
   const params = new Float32Array(MAX_BLADES * 4);
@@ -614,22 +594,18 @@ export function buildShoreGrass({ rng, uTime, uSnow, heightAt, sun, uHero, mat, 
 
   let n = 0;
   for (const p of shore) {
-    // 每岸点在自己段长 × 带宽的矩形里铺撮；sqrt 采样让撒点沿带面均匀。
-    // 湖岸窄带高密（贴脸玩法），河岸宽带中密（飞行绿边）
-    const band = p.lake ? 14 : 28;
-    const feStart = p.lake ? 6 : 12;         // 羽化起点随带宽走
-    const perPoint = Math.max(1, Math.round(
-      (p.lake ? 5.5 : 4.0) * p.along * band));
+    // 每岸点在自己段长 × 带宽的矩形里铺撮；sqrt 采样让撒点沿带面均匀
+    const perPoint = Math.max(1, Math.round(5.5 * p.along * BAND));
     for (let k = 0; k < perPoint; k++) {
       const at = rng.next() * p.along;
-      const d = 0.5 + Math.sqrt(rng.next()) * (band - 0.5);
+      const d = 0.5 + Math.sqrt(rng.next()) * (BAND - 0.5);
       const bx = p.x + p.tx * at + p.nx * d;
       const bz = p.z + p.tz * at + p.nz * d;
 
-      // 疏密噪声 + 外缘羽化（带外缘 feStart→band 密度降到 20%——草缘渐稀，
+      // 疏密噪声 + 外缘羽化（带外缘 6→14m 密度降到 20%——草缘渐稀，
       // 不是地毯边）+ 靠水 1.2m 内让岸沙露头（草从水线外一点长起）
       const dn = fbm(bx * 0.02 + 3.3, bz * 0.02 + 9.1, 3);
-      const gate = (0.42 + 0.58 * dn) * (1 - sstep(feStart, band, d) * 0.8);
+      const gate = (0.42 + 0.58 * dn) * (1 - sstep(6, BAND, d) * 0.8);
       if (rng.next() > gate) continue;
 
       const clumpH = (0.26 + rng.next() * 0.34) * (0.8 + 0.5 * dn);  // 岸边草矮一档
