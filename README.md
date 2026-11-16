@@ -40,8 +40,9 @@ python3 -m http.server 8893 --bind 0.0.0.0
 | `WASD` / `QE` | 自由视野里开镜头：前后左右 · 升降（`⇧` 加速；`⌥` + 拖拽同效） |
 | `M` | 配乐开关 |
 | `P` / `P P` | 截图 / 录屏开始·结束（PNG · MP4 带环境音与配乐，存到下载目录） |
+| 设置 · 录制 | 手动截图 / 录屏，或点一条精选路线：3 秒倒计时后瞬移到起点，自动录 10 秒并抓一张海报帧；录制期间驾驶与视角锁定，成片视频自动存盘，海报帧在结果卡里点按钮保存 |
 | 右上录屏条 | 录屏期间常驻「● 录屏中 0:12」+ 红色方块按钮，点它随时结束 |
-| `,` | 设置（声音 / 视角 / 手感 / 截图录屏四页：开关、音量、镜头模式与机位预设、全部手感参数、截图与录屏入口） |
+| `,` | 设置（声音 / 视角 / 手感 / 录制四页：开关、音量、镜头模式与机位预设、全部手感参数、截图录屏与精选路线） |
 
 ### 触屏手势
 
@@ -97,8 +98,9 @@ world.js        程序化世界（合批后十几次 draw call）
 climate.js      气候数据表 + 插值驱动（不依赖 three，可单测）
 weather-fx.js   雨雪粒子（闭式位置，截图可复现）
 src/            站点样式 + boot / 渲染管线 / 质量治理
+src/lib/capture-routes.js  精选路线数据（环 / 起点 / 机位 / 气候，可单测）
 vendor/three/   three.js 本体（r187，含 addons）
-tools/          CDP 截图、气候单测
+tools/          CDP 截图、气候与路线数据单测
 docs/           迭代规格、气候实现计划、技术教训
 PROJECT_BACKGROUND.md  决策记录（为什么这么定）
 PROJECT_STATUS.md      状态事实源（哪一版、验证过什么、还缺什么）
@@ -109,8 +111,9 @@ ART.md                 美术基线与待修清单（8 帧基线、问题、修�
 ## 测试与截图
 
 ```bash
-node --test tools/climate.test.mjs          # 气候数据层，10 项
+npm test                                     # 气候 + 精选路线数据层，17 项
 node tools/shot.mjs index.html out.png --t=4 --season=winter --weather=snow
+node tools/shot.mjs '?shot&route=castle-lift' out.png --t=5   # 路线 5 秒处构图
 ```
 
 ## 来历

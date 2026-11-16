@@ -6,6 +6,11 @@ import { boot, isCapture } from './src/lib/boot.js?v=20261122a';
 import { buildWorld } from './world.js?v=20261122a';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
+import {
+  CAPTURE_ROUTES, CINE_PRE_SEC, CINE_DUR_SEC,
+  SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
+  routeById, climateLabel,
+} from './src/lib/capture-routes.js?v=20261124c';
 
 // 场景意图：吉卜力式卡通渲染。照片级那套（PBR + 间接光 + 浅景深）在这里全部关掉，
 // 换成另一套「假」：平涂色阶 + 背面外扩描边 + 有形的体积云 + 强逆光。
@@ -586,7 +591,15 @@ boot(
     // 预设是「整帧的参数」，不是逐材质的开关：URL 决定初值，之后由驱动插值。
     // URL 传进来的组合不过 sanitize——表外组合（比如冬天雨天）是给美术试的。
     const qp = new URLSearchParams(location.search);
-    const climate = new ClimateDriver({
+    // ?route=<id>：QA 用精选路线当起点。气候、环、机位角整包跟着路线走，
+    // 单独传 ?season/?weather/?light/?ring 仍可逐项覆盖——构图验收要能拿
+    // 同一条航线换天气重拍，不能被路线的预设锁死。
+    const qpRoute = routeById(qp.get('route'));
+    const climate = new ClimateDriver(qpRoute ? {
+      season: qp.get('season') || qpRoute.climate.season,
+      weather: qp.get('weather') || qpRoute.climate.weather,
+      light: qp.get('light') || qpRoute.climate.light,
+    } : {
       season: qp.get('season') || 'summer',
       weather: qp.get('weather') || 'clear',
       light: qp.get('light') || 'afternoon',
@@ -2190,6 +2203,11 @@ boot(
     const PHASE = 0.136;
     // 航线相位（0~1）：所有采样都从这一个数取，避免几处各算一遍走偏。
     const phaseU = () => ((flightT / LAP + PHASE) % 1 + 1) % 1;
+    // 弧长比例 u 对应的 flightT：精选路线的瞬移与 ?route QA 共用这一条换算。
+    const flightTForU = (u) => ((((u - PHASE) % 1) + 1) % 1) * LAP;
+    // ?shot&t=N 的截图路径里 flightT 直接等于 t；带 ?route 时把 t 解释成
+    // 「路线开始后的第 N 秒」，所以加一个固定偏移。
+    const qaRouteOffset = qpRoute ? flightTForU(qpRoute.u) : 0;
 
     // ── 三条环之间随机游走的状态 ────────────────────────────────
     // routeRing 是**当前所在的环**（过渡中 = 出发环），routeTarget 是这段的
@@ -2197,8 +2215,15 @@ boot(
     // 1 = 全在 routeTarget）。过渡一收尾就把 routeRing 挪到 routeTarget、
     // routeW 归零，所以「在中间再换目标」这种没有合法起点的情况不会出现；
     // 过渡期间收到的选圈请求先存进 routePending，等落地再走。
-    // ?ring=1 给 QA 挑开场环（越界就夹回来，别让一个手写 URL 把演示打崩）
-    let routeRing = THREE.MathUtils.clamp(Math.round(Number(qp.get('ring')) || 0), 0, RING_SPECS.length - 1);
+    // ?ring=1 给 QA 挑开场环（越界就夹回来，别让一个手写 URL 把演示打崩）；
+    // 和 ?route= 同时出现时，显式传的 ring 优先。
+    const qpRing = qp.get('ring');
+    const ringArg = qpRing == null || qpRing === ''
+      ? null
+      : THREE.MathUtils.clamp(Math.round(Number(qpRing)) || 0, 0, RING_SPECS.length - 1);
+    let routeRing = qpRoute
+      ? (ringArg ?? qpRoute.ring)
+      : (ringArg ?? 0);
     let routeTarget = routeRing;
     let routeW = 0;
     let routeMorphT = 1;        // 过渡进度 0~1，1 = 已经落在目标环上
@@ -2367,6 +2392,8 @@ boot(
         viewYaw = wrapPi(saved.yaw);
       }
     } catch { /* 隐私模式 / localStorage 禁用：用默认正面 */ }
+    // ?route QA：机位角跟着路线走，但不写回 localStorage（截图不该改用户设置）。
+    if (qpRoute) viewYaw = wrapPi(qpRoute.yaw);
     const saveViewPreset = () => {
       try { localStorage.setItem(VIEW_KEY, JSON.stringify({ yaw: viewYaw })); } catch { }
     };
@@ -3315,8 +3342,27 @@ boot(
     let recorder = null;
     let recChunks = [];
     let lastCapture = null;
-    const saveBlob = (blob, ext) => {
-      const name = `${TAG}-${stamp()}.${ext}`;
+    let lastRouteCapture = null;   // 路线成片：视频 / 海报帧留在内存里，供分享与补存
+    let heroDataUrl = null;
+    let heroSettled = false;       // 抓过一次就收手，失败也不再逐帧重试
+    let heroAt = 0;                // 海报帧时间（毫秒；0 = 本次不抓）
+    let recBase = null;            // 路线录制的固定文件名前缀；手动录屏为 null
+    let recOpts = null;            // 本次录制的 { durationMs, heroAt, route, onDone }
+    let recAutoTimer = 0;
+    const dataUrlBlob = (url) => {
+      const s = String(url);
+      const comma = s.indexOf(',');
+      if (comma < 0) return null;
+      const mime = /^data:([^;]+)/.exec(s.slice(0, comma))?.[1] || 'image/png';
+      const bin = atob(s.slice(comma + 1));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: mime });
+    };
+    // suffix 用来避开「同名下载被浏览器去重丢弃」：自动保存用 base.ext，
+    // 结果卡里补存 / 分享兜底用 base-hero.ext、base-share.ext，落盘一定是新文件。
+    const saveBlob = (blob, ext, base, suffix = '') => {
+      const name = `${base || `${TAG}-${stamp()}`}${suffix}.${ext}`;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url; a.download = name;
@@ -3325,6 +3371,28 @@ boot(
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
       return name;
+    };
+    // 按钮主动保存走这一条：Chrome 桌面有 File System Access API 就弹保存框
+    // （有框 = 一定有结果，也不会被「同一站点多次自动下载」拦）；Safari / 局域网
+    // http 下没有就退回普通 a[download]。
+    const saveBlobSmart = async (blob, ext, base, suffix = '') => {
+      const name = `${base || `${TAG}-${stamp()}`}${suffix}.${ext}`;
+      if (window.isSecureContext && typeof window.showSaveFilePicker === 'function') {
+        try {
+          const handle = await window.showSaveFilePicker({
+            suggestedName: name,
+            types: [{ description: ext.toUpperCase(), accept: { [blob.type || 'application/octet-stream']: [`.${ext}`] } }],
+          });
+          const w = await handle.createWritable();
+          await w.write(blob);
+          await w.close();
+          return name;
+        } catch (err) {
+          if (err?.name === 'AbortError') return null;   // 用户自己在保存框里取消
+          console.warn('[save] picker', err);
+        }
+      }
+      return saveBlob(blob, ext, base, suffix);
     };
     const grabPng = () => {
       shotPending = false;
@@ -3343,21 +3411,54 @@ boot(
         toast('截图失败');
       }
     };
-    // 在 render 之后的同一个任务里抓：晚一帧 drawing buffer 就被清空了
-    afterRender = () => { if (shotPending) grabPng(); };
+    // 路线成片的海报帧：到 hero 秒后在 render 之后的同一个任务里抓。
+    // 和 P 截图同一条路径——晚一帧 drawing buffer 就被清空了。
+    const grabHero = () => {
+      if (heroSettled) return;
+      // 失败一次就收手：toDataURL 是一整帧同步回读（4K 下约 10MB），
+      // 每帧重试会把剩下的录制拖慢、刷满控制台。
+      heroSettled = true;
+      try { heroDataUrl = dom.toDataURL('image/png'); }
+      catch (err) { console.warn('[hero]', err); }
+    };
+    afterRender = () => {
+      if (shotPending) grabPng();
+      if (recorder && heroAt > 0 && !heroSettled
+          && performance.now() - recT0 >= heroAt) grabHero();
+    };
 
-    const startRec = () => {
-      if (recorder) return;
-      if (!dom.captureStream || !window.MediaRecorder) { toast('这台设备不支持录屏'); return; }
+    const startRec = (opts = {}) => {
+      if (recorder) return false;
+      if (!dom.captureStream || !window.MediaRecorder) { toast('这台设备不支持录屏'); return false; }
       let stream;
-      try { stream = dom.captureStream(60); } catch { toast('录屏不可用'); return; }
+      try { stream = dom.captureStream(60); } catch { toast('录屏不可用'); return false; }
+      recOpts = opts;
+      recBase = opts.base || null;
+      heroDataUrl = null;
+      heroSettled = false;
+      heroAt = Math.max(0, Number(opts.heroAt) || 0) * 1000;
+      lastRouteCapture = null;
       // 声音：画面轨只有 canvas 的像素。环境音走 __ambience 的 WebAudio 图，
       // BGM / 起降 cue 也接进那张图混成一条音轨（见 captureStream 的注释）。
       // 拿不到就静音录——不能因为声音失败把整个录屏挡下来。
       let hasAudio = false;
+      let recStream = stream;
       try {
         const aStream = window.__ambience?.captureStream?.();
-        for (const tr of aStream?.getAudioTracks?.() || []) { stream.addTrack(tr); hasAudio = true; }
+        const audioTracks = [...(aStream?.getAudioTracks?.() || [])];
+        if (audioTracks.length) {
+          hasAudio = true;
+          // 不往 canvas 捕获流里 addTrack，而是新建一条流把画面轨和音轨一起
+          // 喂给 MediaRecorder：Safari 对「捕获流事后补轨」不稳，常把后补的
+          // 音轨当外来物丢掉，录出来就是无声视频。
+          try {
+            recStream = new MediaStream([...stream.getVideoTracks(), ...audioTracks]);
+          } catch (err) {
+            console.warn('[rec] combine tracks', err);
+            for (const tr of audioTracks) stream.addTrack(tr);
+            recStream = stream;
+          }
+        }
       } catch (err) { console.warn('[rec] audio', err); }
       // 优先 MP4（H.264）：Chrome 126+ 的 MediaRecorder 已经能直接封装 MP4，
       // 移动端相册/剪辑软件都认。带音轨时优先 AAC——MP4 里的 Opus 在
@@ -3366,12 +3467,16 @@ boot(
       // 最佳分辨率 = canvas 的绘制缓冲原尺寸（captureStream 默认就是它，
       // 也就是 devicePixelRatio × 窗口）。码率按像素数给：0.12 bit/px/帧，
       // 1080p60 约 15Mbps，2× DPR 的 2560×1600 约 30Mbps；夹在 12~40Mbps。
+      // 带声音时的顺序很关键：先试声明了音频编码的组合，再试**不带 codecs 的
+      // `video/mp4`**——Safari 只认这一条，并且会自己封成 H.264 + AAC；如果按
+      // 旧的顺序先落到「只有视频编码」的那几条，MediaRecorder 建出来就是纯
+      // 视频，音轨被静默丢掉（手机录出来没有 BGM 的直接原因之一）。
       const mimes = hasAudio ? [
         'video/mp4;codecs=avc1.640028,mp4a.40.2',
         'video/mp4;codecs=avc1,mp4a.40.2',
+        'video/mp4',
         'video/mp4;codecs=avc1.640028',
         'video/mp4;codecs=avc1',
-        'video/mp4',
         'video/webm;codecs=vp9,opus',
         'video/webm;codecs=vp8,opus',
         'video/webm',
@@ -3389,32 +3494,80 @@ boot(
       for (const m of mimes) {
         if (!window.MediaRecorder.isTypeSupported?.(m)) continue;
         try {
-          recorder = new MediaRecorder(stream, { mimeType: m, videoBitsPerSecond: bps });
+          recorder = new MediaRecorder(recStream, {
+            mimeType: m, videoBitsPerSecond: bps, audioBitsPerSecond: 128000,
+          });
           mime = m;
           break;
         } catch { /* 声明支持但真构造失败：换下一条 */ }
       }
       if (!mime) {
         // 一条都不声明也要录：让浏览器自己挑默认容器
-        try { recorder = new MediaRecorder(stream); } catch { toast('录屏不可用'); return; }
+        try { recorder = new MediaRecorder(recStream); } catch {
+          recOpts = null; recBase = null; heroAt = 0;
+          toast('录屏不可用'); return false;
+        }
       }
       const isMp4 = (mime || recorder.mimeType || '').startsWith('video/mp4');
       recChunks = [];
       recorder.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
       recorder.onstop = () => {
-        const blob = new Blob(recChunks, { type: isMp4 ? 'video/mp4' : 'video/webm' });
-        // **只停画轨**：画轨是这次 captureStream(60) 现开的，停了不伤人；音轨
-        // 是 __ambience 那张图里那条常驻的 MediaStreamAudioDestinationNode
-        // 轨道——所有录制共用一个对象，第一段录完 stop() 就把它 ended 了，
-        // 第二段再塞进 MediaRecorder 就是一条死轨：文件里没有声音。
-        stream.getTracks().forEach((t) => { if (t.kind === 'video') t.stop(); });
-        recorder = null; recChunks = [];
-        if (blob.size > 0) {
-          const name = saveBlob(blob, isMp4 ? 'mp4' : 'webm');
-          lastCapture = { kind: isMp4 ? 'mp4' : 'webm', name, bytes: blob.size, w, h, at: Date.now() };
-          toast(`录屏已保存 · ${name}`);
-        } else toast('录屏为空');
-        recSync();
+        const optsNow = recOpts;
+        const baseNow = recBase;
+        const heroNow = heroDataUrl;
+        // try/finally 是解锁的保险：endRouteCapture 是唯一清 cineLock /
+        // is-cine 的地方，保存路径里任何一次抛出都不能把它跳过——否则整页
+        // 键盘被吞、路线卡全灰，只能刷新。
+        try {
+          const blob = new Blob(recChunks, { type: isMp4 ? 'video/mp4' : 'video/webm' });
+          if (optsNow?.discard) return;   // 切后台作废：不落盘、不出结果卡
+          if (blob.size > 0) {
+            const name = saveBlob(blob, isMp4 ? 'mp4' : 'webm', baseNow);
+            lastCapture = {
+              kind: isMp4 ? 'mp4' : 'webm', name, bytes: blob.size, w, h,
+              at: Date.now(), hero: null,
+            };
+            if (baseNow) {
+              lastRouteCapture = {
+                videoBlob: blob, videoName: name,
+                heroBlob: null, heroName: null,
+                base: baseNow, route: optsNow?.route || null,
+              };
+            }
+            if (heroNow) {
+              const png = dataUrlBlob(heroNow);
+              if (png) {
+                const heroName = `${baseNow || `${TAG}-${stamp()}`}.png`;
+                lastCapture.hero = { kind: 'png', name: heroName, bytes: png.size, at: Date.now() };
+                if (lastRouteCapture) {
+                  lastRouteCapture.heroBlob = png;
+                  lastRouteCapture.heroName = heroName;
+                }
+                // 海报帧**不自动下载**：一次录屏连开两个下载会被 Chrome 的
+                // 「多次自动下载」保护判定成异动，第二个静默丢弃（桌面实测：
+                // 视频落了盘、PNG 没有）。改成结果卡里的「保存海报帧」按钮，
+                // 有用户手势，下载一定能过。
+              }
+            }
+            toast(optsNow?.route
+              ? `${optsNow.route.name} · 成片已保存`
+              : `录屏已保存 · ${name}`);
+          } else toast('录屏为空');
+        } catch (err) {
+          console.warn('[rec] onstop', err);
+          toast('录屏保存失败');
+        } finally {
+          // **只停画轨**：画轨是这次 captureStream(60) 现开的，停了不伤人；音轨
+          // 是 __ambience 那张图里那条常驻的 MediaStreamAudioDestinationNode
+          // 轨道——所有录制共用一个对象，第一段录完 stop() 就把它 ended 了，
+          // 第二段再塞进 MediaRecorder 就是一条死轨：文件里没有声音。
+          stream.getTracks().forEach((t) => { if (t.kind === 'video') t.stop(); });
+          recorder = null; recChunks = [];
+          clearTimeout(recAutoTimer); recAutoTimer = 0;
+          recOpts = null; recBase = null; heroAt = 0; heroDataUrl = null;
+          recSync();
+          if (!optsNow?.discard) optsNow?.onDone?.(lastCapture, lastRouteCapture);
+        }
       };
       recorder.start(1000);
       recT0 = performance.now();
@@ -3422,10 +3575,20 @@ boot(
       clearInterval(recTimer);
       recTimer = setInterval(recTick, 500);
       recSync();
+      if (opts.durationMs > 0) {
+        clearTimeout(recAutoTimer);
+        recAutoTimer = setTimeout(() => stopRec(), opts.durationMs);
+      }
       const res = `${w}×${h}`;
-      toast(`录屏开始 ${res} · ${isMp4 ? 'MP4' : 'WebM'}${hasAudio ? ' · 含声音' : ''} · 点右上红方块结束`);
+      toast(opts.route
+        ? `${opts.route.name} · 录制中 ${res} · ${CINE_DUR_SEC} 秒后自动结束`
+        : `录屏开始 ${res} · ${isMp4 ? 'MP4' : 'WebM'}${hasAudio ? ' · 含声音' : ''} · 点右上红方块结束`);
+      return true;
     };
-    const stopRec = () => { if (recorder && recorder.state !== 'inactive') recorder.stop(); };
+    const stopRec = () => {
+      clearTimeout(recAutoTimer); recAutoTimer = 0;
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+    };
 
     // 录屏常驻条：录到第几秒 + 一颗红方块。键盘 P P 和按钮走同一个 stopRec，
     // 状态只有一个来源（recorder），条只是在旁边照出一个影子。
@@ -3443,13 +3606,364 @@ boot(
       recClock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     };
     document.getElementById('rec-stop')?.addEventListener('click', () => stopRec());
+
+    // ── 精选路线成片 ────────────────────────────────────────────
+    // 点击路线 = 瞬移到「起点前 3 秒」→ 倒计时 → 对准起点开录 10 秒。
+    // 倒计时与录制期间 cineLock 关闭所有驾驶 / 视角输入，保证成片可复现。
+    let cineLock = false;
+    let cine = null;   // { route, phase: 'countdown'|'recording', t0, saved, timer }
+
+    const cineOverlay = document.getElementById('cine-overlay');
+    const cineCount = document.getElementById('cine-count');
+    const cineName = document.getElementById('cine-name');
+    const cineBlurb = document.getElementById('cine-blurb');
+    const capResult = document.getElementById('cap-result');
+    const capResultTitle = document.getElementById('cap-result-title');
+    const capResultMeta = document.getElementById('cap-result-meta');
+    const capResultNote = document.getElementById('cap-result-note');
+    const capShareBtn = document.getElementById('cap-share');
+    const capSaveHeroBtn = document.getElementById('cap-save-hero');
+    const capResultClose = document.getElementById('cap-result-close');
+
+    // 瞬移到任意环的任意弧长位置。所有会影响「下一帧鸟在哪」的驾驶状态都清零；
+    // 起降 / 盘旋 / 换圈过渡一并终止，避免录制中突然被旧状态接管。
+    const enterAirAt = (u, ring) => {
+      if (orbit) endOrbit();
+      if (restPhase !== 'air') setRest('air', 1);
+      restW = 0; foldW = 0; legW = 0; restK = 1; restBoost = 0;
+      groundFree = false; groundBaseY = PAD_STAND;
+      groundAnchor.copy(PAD_POS);
+      _landQ.copy(_padQ);
+      _groundFwd.copy(PERCH.fwd);
+      _gFwd.copy(PERCH.fwd);
+      routeRing = ring; routeTarget = ring; routeW = 0;
+      routeMorphing = false; routeMorphT = 1; routePending = -1;
+      routePickArmed = false;
+      flightT = flightTForU(u);
+      // 录制期间禁止自动换圈：把「本段结束」推到一千万圈之后。
+      routeLegEnd = flightT / LAP + 1e6;
+      driveOff.set(0, 0, 0);
+      driveYaw = 0; driveLift = 0; liftV = 0; liftRate = 0; liftPrevFrame = 0;
+      liftBounce = 0; liftBounceV = 0; liftAtLim = false;
+      bankNow = 0; boost = 0; boostHold = false;
+      steer = 0; steerV = 0; turnAge = 9; turnDir = 0;
+      wheelSteer = 0; touchSteer = 0; touchLift = 0;
+      holdLift = 0; holdThr = 0; thrWheel = 0; autoLandT = 0;
+      // 油门也要归位：driveThr 同时缩放航线时钟（dtw）和视野，带着上一段的
+      // 2 倍油门录，10 秒会多飞出一大截，hero 帧和构图全都对不上。
+      driveThr = 1; thrTopShown = false;
+      glideGear = 0; glideK = 1; diveAge = 99; diveK = 0;
+      terrLift = 0; terrLiftV = 0;
+      speedMps = lapSpeed();
+      keys.clear();
+    };
+
+    const applyRouteLook = (route) => {
+      setFollow(true);
+      // 机位预设只写内存，不落盘：截图不该悄悄改掉用户的「视角」设置。
+      viewYaw = wrapPi(route.yaw);
+      viewYawOff = 0;
+      viewPitch = 0;
+      lastLookMs = -1e9;
+      fovTarget = TUNING.fovBase;
+      fovNow = TUNING.fovBase;
+      if (route.climate) {
+        for (const dim of ['season', 'weather', 'light']) {
+          try {
+            window.__climate?.set?.(dim, route.climate[dim], { instant: true, silent: true });
+          } catch (err) { console.warn('[route] climate', err); }
+        }
+      }
+    };
+
+    const showCineOverlay = (route) => {
+      if (!cineOverlay) return;
+      cineName.textContent = route.name;
+      cineBlurb.textContent = route.blurb;
+      cineCount.textContent = String(CINE_PRE_SEC);
+      cineOverlay.hidden = false;
+    };
+    const hideCineOverlay = () => { if (cineOverlay) cineOverlay.hidden = true; };
+
+    const showCaptureResult = () => {
+      const cap = lastCapture;
+      const rc = lastRouteCapture;
+      if (!capResult || !cap || !rc) return;
+      capResult.hidden = false;
+      capResultTitle.textContent = rc.route ? `${rc.route.name} · 成片已保存` : '录屏已保存';
+      const parts = [`${cap.w}×${cap.h}`, `${(cap.bytes / 1048576).toFixed(1)} MB`];
+      if (cap.hero) parts.push('含海报帧');
+      capResultMeta.textContent = parts.join(' · ');
+      capResultNote.textContent = rc.heroBlob
+        ? `视频已存到下载目录：${rc.videoName} · 海报帧点「保存海报帧」另存`
+        : `视频已存到下载目录：${rc.videoName} · 未拍到海报帧（提前结束）`;
+      if (capShareBtn) {
+        // 桌面浏览器没有文件分享面板（canShare({files}) 为 false），
+        // 留着按钮只会是「点了没反应」，干脆不显示。
+        capShareBtn.hidden = !rc.videoBlob || !canShareFiles();
+      }
+      if (capSaveHeroBtn) capSaveHeroBtn.hidden = !rc.heroBlob;
+    };
+
+    // 桌面 Chrome / Firefox 没有文件分享面板：navigator.share 存在，但只要
+    // 带 files 就抛 NotSupportedError，canShare({files}) 直接 false。
+    // 探一次能力，决定结果卡上的按钮叫「分享」还是「重新下载成片」。
+    const canShareFiles = () => {
+      if (typeof navigator?.share !== 'function') return false;
+      if (typeof navigator.canShare !== 'function') return false;
+      try {
+        const probe = new File([new Blob(['x'], { type: 'image/png' })], 'probe.png', { type: 'image/png' });
+        return navigator.canShare({ files: [probe] });
+      } catch { return false; }
+    };
+
+    // 补存 / 分享兜底会重复点，后缀带序号：第二次是 -share2 / -hero2，
+    // 否则同名下载又被浏览器去重丢掉，还是「点了没反应」。
+    let shareSaveSeq = 0;
+    let heroSaveSeq = 0;
+    const seqSuffix = (tag, n) => `-${tag}${n > 1 ? n : ''}`;
+
+    // 不能分享时至少让点下去有结果：换个后缀重新落盘，浏览器不会当成重复下载。
+    const saveRouteFallback = (rc) => {
+      if (!rc?.videoBlob) return;
+      const ext = (rc.videoBlob.type || '').includes('mp4') ? 'mp4' : 'webm';
+      let name = '';
+      try { name = saveBlob(rc.videoBlob, ext, rc.base, seqSuffix('share', ++shareSaveSeq)); }
+      catch (err) { console.warn('[share] save', err); }
+      toast(name
+        ? `这个浏览器没有文件分享面板，成片已另存为 ${name}`
+        : '成片已在下载目录');
+    };
+
+    const shareRouteCapture = async () => {
+      const rc = lastRouteCapture;
+      if (!rc?.videoBlob) { toast('还没有可分享的成片'); return; }
+      if (!canShareFiles()) { saveRouteFallback(rc); return; }
+      let files = [];
+      try {
+        files.push(new File([rc.videoBlob], rc.videoName,
+          { type: rc.videoBlob.type || 'video/mp4' }));
+        if (rc.heroBlob) {
+          files.push(new File([rc.heroBlob], rc.heroName, { type: 'image/png' }));
+        }
+      } catch (err) {
+        console.warn('[share] files', err);
+        files = [];
+      }
+      const title = rc.route?.name || TAG;
+      const text = rc.route ? `${rc.route.name} · ${rc.route.blurb}` : title;
+      try {
+        if (files.length) {
+          const data = { files, title, text };
+          // 双文件不被支持时退成只分享视频
+          if (!navigator.canShare || navigator.canShare(data)) {
+            await navigator.share(data);
+          } else {
+            await navigator.share({ files: [files[0]], title, text });
+          }
+          return;
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') return;   // 用户自己取消了分享面板
+        console.warn('[share]', err);
+      }
+      saveRouteFallback(rc);
+    };
+
+    const restoreRouteLook = (saved) => {
+      if (!saved) return;
+      viewYaw = saved.yaw;
+      viewYawOff = 0;
+      viewPitch = 0;
+      // 录制强制回到跟随视角；如果用户进来时是自由视野，把机位、朝向和
+      // 变焦一起还回去，否则「录一段」等于悄悄没收了他摆好的相机。
+      if (saved.follow === false) {
+        setFollow(false);
+        freePos.copy(saved.freePos);
+        freeYaw = saved.freeYaw;
+        freePitch = saved.freePitch;
+        fovTarget = saved.fovTarget;
+        fovNow = saved.fovNow;
+      }
+      for (const dim of ['season', 'weather', 'light']) {
+        try {
+          window.__climate?.set?.(dim, saved.climate[dim], { instant: true, silent: true });
+        } catch (err) { console.warn('[route] restore climate', err); }
+      }
+    };
+
+    // 录制期间 routeLegEnd 被推到 1e6 圈之后（禁止自动换圈）。解锁时按正常
+    // 换圈节奏重新武装，否则这条会话剩下的时间里鸟永远只绕同一条环。
+    const rearmRouteLeg = () => { routeLegEnd = flightT / LAP + nextRouteSpan(); };
+
+    // 解锁之后必须再广播一次：recorder.onstop 里的 recSync() 发生在 cineLock
+    // 还是 true 的时候，设置页据此把路线卡全部禁用；不补这一下，录完一次
+    // 再进设置，八张卡永远是灰的。
+    const endRouteCapture = () => {
+      hideCineOverlay();
+      document.body.classList.remove('is-cine');
+      cineLock = false;
+      if (cine) restoreRouteLook(cine.saved);
+      cine = null;
+      rearmRouteLeg();
+      showCaptureResult();
+      recSync();
+    };
+
+    const cancelRouteCapture = (silent = false) => {
+      if (!cine) return;
+      clearInterval(cine.timer);
+      hideCineOverlay();
+      document.body.classList.remove('is-cine');
+      cineLock = false;
+      restoreRouteLook(cine.saved);
+      const wasRecording = cine.phase === 'recording';
+      cine = null;
+      rearmRouteLeg();
+      if (wasRecording && recorder) {
+        // silent 来自「切后台自动取消」：录到一半的帧要作废，别在下载目录里
+        // 留下一个和 toast 说法矛盾的文件（onstop 里按 discard 直接丢）。
+        if (silent && recOpts) recOpts.discard = true;
+        stopRec();
+      } else if (!silent) toast('已取消路线录制');
+      recSync();
+    };
+
+    const cineCountdown = () => {
+      if (!cine || cine.phase !== 'countdown') return;
+      const left = CINE_PRE_SEC - (performance.now() - cine.t0) / 1000;
+      if (left <= 0) { beginRouteRecording(); return; }
+      if (cineCount) cineCount.textContent = String(Math.max(1, Math.ceil(left)));
+    };
+
+    const beginRouteRecording = () => {
+      if (!cine || cine.phase !== 'countdown') return;
+      clearInterval(cine.timer);
+      const route = cine.route;
+      // 精确对齐：倒计时期间掉帧会让 flightT 落后一小截，录制第一帧必须是 u0。
+      flightT = flightTForU(route.u);
+      routeLegEnd = flightT / LAP + 1e6;
+      driveOff.set(0, 0, 0);
+      driveYaw = 0; driveLift = 0; bankNow = 0; boost = 0;
+      cine.phase = 'recording';
+      hideCineOverlay();
+      const base = `${TAG}-${stamp()}-${route.id}`;
+      const ok = startRec({
+        base,
+        durationMs: Math.round(CINE_DUR_SEC * 1000),
+        heroAt: route.hero,
+        route,
+        onDone: endRouteCapture,
+      });
+      if (!ok) cancelRouteCapture(true);
+    };
+
+    const startRouteCapture = (id) => {
+      const route = routeById(id);
+      if (!route) return false;
+      if (recorder || cine) { toast('正在录制，先等这一段结束'); return false; }
+      if (!dom.captureStream || !window.MediaRecorder) {
+        toast('这台设备不支持录屏，无法录制路线');
+        return false;
+      }
+      if (document.visibilityState !== 'visible') {
+        toast('页面不在前台，先切回来再录');
+        return false;
+      }
+      // 收起设置与气候面板：倒计时开始就不该有面板挡在画面前。
+      window.__settings?.toggle?.(false);
+      const cp = document.getElementById('climate-panel');
+      if (cp) cp.hidden = true;
+      document.getElementById('climate-btn')?.setAttribute('aria-expanded', 'false');
+
+      const saved = {
+        yaw: viewYaw,
+        climate: { ...climate.combo },
+        follow: followCam,
+        freePos: freePos.clone(),
+        freeYaw,
+        freePitch,
+        fovTarget,
+        fovNow,
+      };
+      // 先清掉待发的 P 截图：280ms 的单击判定可能正好在倒计时里落地，
+      // 那张 PNG 会顶掉成片的 lastCapture（结果卡上尺寸变成 undefined）。
+      if (pTapTimer) { clearTimeout(pTapTimer); pTapTimer = 0; }
+      shotPending = false;
+      const uPre = ((((route.u - CINE_PRE_SEC / LAP) % 1) + 1) % 1);
+      enterAirAt(uPre, route.ring);
+      applyRouteLook(route);
+      cine = {
+        route,
+        phase: 'countdown',
+        t0: performance.now(),
+        saved,
+        timer: 0,
+      };
+      cineLock = true;
+      document.body.classList.add('is-cine');
+      showCineOverlay(route);
+      cine.timer = setInterval(cineCountdown, 80);
+      cineCountdown();
+      return true;
+    };
+
+    document.getElementById('cine-cancel')?.addEventListener('click', () => {
+      if (cine?.phase === 'countdown') cancelRouteCapture();
+      else if (recorder) stopRec();
+    });
+    document.getElementById('cap-result-close')?.addEventListener('click', () => {
+      if (capResult) capResult.hidden = true;
+    });
+    document.getElementById('cap-save-hero')?.addEventListener('click', async () => {
+      const rc = lastRouteCapture;
+      if (!rc?.heroBlob) { toast('这一段没有海报帧（提前结束了）'); return; }
+      try {
+        const name = await saveBlobSmart(rc.heroBlob, 'png', rc.base, seqSuffix('hero', ++heroSaveSeq));
+        if (name) toast(`海报帧已保存 · ${name}`);
+      } catch (err) {
+        console.warn('[hero] save', err);
+        toast('海报帧保存失败');
+      }
+    });
+    document.getElementById('cap-share')?.addEventListener('click', () => {
+      shareRouteCapture();
+    });
+
+    // 切后台就取消：rAF 停摆会录出黑帧或半截航线，不如直接作废。
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'hidden' || !cine) return;
+      cancelRouteCapture(true);
+      toast('页面切到后台，路线录制已取消');
+    });
+
+    // 电影锁：录制/倒计时期间吞掉所有游戏键。浏览器组合键放行，免得连
+    // Cmd+R 都被吃掉；Esc 是唯一的出口（取消倒计时 / 提前结束录制）。
+    addEventListener('keydown', (e) => {
+      if (!cineLock) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        if (cine?.phase === 'recording') stopRec();
+        else cancelRouteCapture();
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
+
     // QA 把手：headless 里读最后一笔产物和录制状态，不必翻下载目录
     window.__capture = {
       shot: () => { shotPending = true; },
-      start: startRec,
+      start: () => startRec(),
       stop: stopRec,
+      route: startRouteCapture,
+      cancel: () => cancelRouteCapture(),
       get recording() { return !!recorder; },
+      get locked() { return cineLock; },
+      get routeState() { return cine ? { id: cine.route.id, phase: cine.phase } : null; },
       get last() { return lastCapture; },
+      get lastRoute() { return lastRouteCapture; },
     };
 
     addEventListener('keydown', (e) => {
@@ -3461,7 +3975,10 @@ boot(
           pTapTimer = 0;
           if (recorder) stopRec(); else startRec();
         } else {
-          pTapTimer = setTimeout(() => { pTapTimer = 0; shotPending = true; }, 280);
+          pTapTimer = setTimeout(() => {
+            pTapTimer = 0;
+            if (!cineLock) shotPending = true;   // 落进倒计时/录制里就作废
+          }, 280);
         }
         return;
       }
@@ -3710,9 +4227,8 @@ boot(
     };
 
     // ── 气候面板 ────────────────────────────────────────────────
-    const SEASON_LABEL = { spring: '春', summer: '夏', autumn: '秋', winter: '冬' };
-    const WEATHER_LABEL = { clear: '晴', overcast: '阴', rain: '雨', snow: '雪' };
-    const LIGHT_LABEL = { afternoon: '午后', golden: '黄金时刻' };
+    // SEASON_LABEL / WEATHER_LABEL / LIGHT_LABEL 从 capture-routes.js 共用：
+    // 气候胶囊、toast 和路线卡角标必须是同一份文案，改一处不能漏另一处。
     const WEATHER_ICON = { clear: '☀', overcast: '☁', rain: '☂', snow: '❄' };
 
     const cliBtn = document.getElementById('climate-btn');
@@ -3734,14 +4250,15 @@ boot(
       }
     }
 
-    function setClimate(dim, value) {
+    function setClimate(dim, value, { instant = false, silent = false } = {}) {
       const before = { ...climate.combo };
-      // ?shot 下必须瞬时：截图是 t 的纯函数，2.5s 过渡会让每张图停在半路
-      climate.set(dim, value, { instant: isCapture });
+      // ?shot 下必须瞬时：截图是 t 的纯函数，2.5s 过渡会让每张图停在半路。
+      // 精选路线预滚同理——倒计时只有 3 秒，不能把气候过渡录进成片。
+      climate.set(dim, value, { instant: isCapture || instant });
       refreshClimateUI();
       const after = climate.combo;
-      if (before.season !== after.season || before.weather !== after.weather
-          || before.light !== after.light) {
+      if (!silent && (before.season !== after.season || before.weather !== after.weather
+          || before.light !== after.light)) {
         toast(`${SEASON_LABEL[after.season]} · ${WEATHER_LABEL[after.weather]} · ${LIGHT_LABEL[after.light]}`);
       }
     }
@@ -4864,7 +5381,9 @@ boot(
         steerV = (steer - prevSteer) / dt;
       } else {
         elapsed = t;
-        flightT = t;    // 截图路径：两个时钟对齐，状态仍是 t 的纯函数
+        // 截图路径：两个时钟对齐，状态仍是 t 的纯函数。带 ?route 时 t 从
+        // 路线起点算起，加固定偏移落到该路线的弧段上。
+        flightT = t + qaRouteOffset;
       }
 
       // 云影与水面涟漪共用同一个时钟。必须是 t 而不是 performance.now()，
@@ -6075,10 +6594,16 @@ boot(
   // ride:capture 事件改——不自己存一份「开没开」。
   const capShot = document.getElementById('cap-shot');
   const capRec = document.getElementById('cap-rec');
+  const capRoutes = document.getElementById('cap-routes');
   const syncCap = () => {
     const on = !!window.__capture?.recording;
     capRec?.classList.toggle('is-on', on);
     if (capRec) capRec.textContent = on ? '停止录屏' : '开始录屏';
+    // 录屏 / 路线录制期间路线卡不可点：入口只有「停止」与 Esc。
+    const busy = on || !!window.__capture?.locked;
+    if (capRoutes) {
+      for (const el of capRoutes.children) el.disabled = busy;
+    }
   };
   // 落盘提示由截图那一侧自己弹（`截图已保存 · 文件名`），这里不重复弹
   capShot?.addEventListener('click', () => { window.__capture?.shot(); });
@@ -6088,6 +6613,32 @@ boot(
     if (cap.recording) cap.stop(); else cap.start();
     syncCap();
   });
+  // 路线卡：数据来自 capture-routes.js，这里只负责长成按钮。点击后由
+  // __capture.route 接管瞬移 / 倒计时 / 录制，面板会自己收起。
+  if (capRoutes) {
+    for (const r of CAPTURE_ROUTES) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'cap-route';
+      b.dataset.route = r.id;
+      b.setAttribute('aria-label', `录制路线：${r.name}。${r.blurb}`);
+      const name = document.createElement('span');
+      name.className = 'cap-route-name';
+      name.textContent = r.name;
+      const badge = document.createElement('span');
+      badge.className = 'cap-route-badge';
+      badge.textContent = `${CINE_DUR_SEC}s`;
+      const blurb = document.createElement('span');
+      blurb.className = 'cap-route-blurb';
+      blurb.textContent = r.blurb;
+      const cli = document.createElement('span');
+      cli.className = 'cap-route-cli';
+      cli.textContent = climateLabel(r);
+      b.append(name, badge, blurb, cli);
+      b.addEventListener('click', () => { window.__capture?.route?.(r.id); });
+      capRoutes.append(b);
+    }
+  }
   addEventListener('ride:capture', syncCap);
   syncCap();
 
@@ -6265,6 +6816,9 @@ boot(
     if (open) {
       paint();
       if (curTab === 'view') syncView();
+      // 录完一次再打开设置时，路线卡的可点状态要按当前 recorder / 锁重新算，
+      // 否则上一次录制期间禁用过的按钮会一直灰着。
+      if (curTab === 'cap') syncCap();
       // 同一角上只开一张：气候面板在下面 48px，先收起来
       const cp = document.getElementById('climate-panel');
       if (cp) {
@@ -6585,6 +7139,25 @@ boot(
       }
     });
 
+    // 手机上的 MediaRecorder 起停会打断音频会话：录完 BGM 元素常被系统按了
+    // 暂停，界面却还显示「开」，得手动关一下再开才有声音。两道兜底：
+    // 停止后立刻补播一次（可能被自动播放策略拒掉），不行就等下一次触摸。
+    const resumeIfInterrupted = () => {
+      if (!want) return;
+      const ctxNow = window.__ambience?.ctx;
+      if (ctxNow && ctxNow.state !== 'running') ctxNow.resume?.()?.catch?.(() => {});
+      if (!el.paused) return;
+      // 元素被系统按了暂停：状态还写着「开」就直接续播（音量停在原档），
+      // 状态已经被改成关（从没起播过）就走 startNow 从头淡入。
+      if (live) el.play().then(() => { running = true; }).catch(() => {});
+      else startNow(600);
+    };
+    window.addEventListener('ride:capture', (e) => {
+      if (e.detail?.recording) return;
+      setTimeout(resumeIfInterrupted, 260);
+    });
+    window.addEventListener('pointerdown', resumeIfInterrupted, { passive: true, capture: true });
+
     // 切后台就停，回来按用户最后的意图恢复（cue 是一次性的，不补播）
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
@@ -6594,9 +7167,10 @@ boot(
           running = false;
         }
       } else if (want && live) {
-        // 回前台补播也可能被拒（长时间切走、浏览器重置了激活）：
-        // 真拒了就把按钮退回「点开配乐」，别留一个写着「开」的静音开关。
-        el.play().then(() => { running = true; }).catch(() => setLive(false));
+        // 回前台补播也可能被拒（锁屏、长时间切走、浏览器重置了激活）。
+        // **不要把 live 改掉**：意图还是「开」，改掉之后触摸兜底也失效，
+        // 用户只能手动关开一次；保持 live，交给 pointerdown 再试。
+        el.play().then(() => { running = true; }).catch(() => {});
       }
     });
 
@@ -6908,23 +7482,52 @@ boot(
   // 混好，MediaRecorder 才只带一条音轨。
   let capDest = null;
   const capGains = new Map();
+  // iOS Safari 没有 HTMLMediaElement.captureStream（<audio> 元素捕获）。
+  // 那边改走 createMediaElementSource：把元素接进 WebAudio，听见的和录进去的
+  // 是同一路信号。总线独立于 master——master 是环境音的开关旋钮，BGM 不该被
+  // 「关掉环境音」牵连。
+  let mediaBus = null;
+  const mediaSources = new Map();
+  const bus = () => {
+    if (!mediaBus) {
+      mediaBus = ctx.createGain();
+      mediaBus.gain.value = 1;
+      mediaBus.connect(ctx.destination);
+      if (capDest) mediaBus.connect(capDest);
+    }
+    return mediaBus;
+  };
   const captureStream = () => {
     if (!build()) return null;
     if (!capDest) {
       capDest = ctx.createMediaStreamDestination();
       master.connect(capDest);
+      if (mediaBus) mediaBus.connect(capDest);
     }
     for (const el of document.querySelectorAll('audio')) {
-      if (capGains.has(el) || typeof el.captureStream !== 'function') continue;
+      if (capGains.has(el)) continue;
+      if (typeof el.captureStream === 'function') {
+        try {
+          // 元素捕获在 Chrome 里拿的是**音量之前**的信号：实测把 volume 拧到 0
+          // 仍录到满电平。所以每个元素过一道自己的增益，跟播放音量同步
+          // （见下面 10Hz 的循环）——静音/调小音量时录出来的也跟着变。
+          const g = ctx.createGain();
+          g.gain.value = el.muted ? 0 : el.volume;
+          ctx.createMediaStreamSource(el.captureStream()).connect(g).connect(capDest);
+          capGains.set(el, g);
+        } catch { /* 老浏览器没有元素捕获：至少还有环境音 */ }
+        continue;
+      }
       try {
-        // 元素捕获在 Chrome 里拿的是**音量之前**的信号：实测把 volume 拧到 0
-        // 仍录到满电平。所以每个元素过一道自己的增益，跟播放音量同步
-        // （见下面 10Hz 的循环）——静音/调小音量时录出来的也跟着变。
-        const g = ctx.createGain();
-        g.gain.value = el.muted ? 0 : el.volume;
-        ctx.createMediaStreamSource(el.captureStream()).connect(g).connect(capDest);
-        capGains.set(el, g);
-      } catch { /* 老浏览器没有元素捕获：至少还有环境音 */ }
+        // 元素一旦被 WebAudio 接管就不再直连扬声器，必须经 bus 出去。
+        // 只会成功一次，第二次 createMediaElementSource 会抛。
+        let src = mediaSources.get(el);
+        if (!src) {
+          src = ctx.createMediaElementSource(el);
+          mediaSources.set(el, src);
+        }
+        src.connect(bus());
+      } catch (err) { console.warn('[rec] element audio', err); }
     }
     return capDest.stream;
   };
