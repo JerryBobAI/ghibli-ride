@@ -3006,9 +3006,9 @@ boot(
       eye: new THREE.MeshBasicMaterial({ color: 0x2a2233 }),
       eyeHi: new THREE.MeshBasicMaterial({ color: 0xffffff }),
       mouth: toonC(0x93504a),
+      blush: toonC(0xeda28c),
       scarf: new THREE.MeshToonMaterial({ color: charCol(0xd4563f), gradientMap: RAMP, side: THREE.DoubleSide }),
       boot: toonC(0x6b4a34),
-      bag: toonC(0x8a5c3a),
     };
 
     // 主角整体加逆光镶边。眼睛/白点这类 MeshBasic 不加：它们本就是纯色小块，
@@ -3018,7 +3018,7 @@ boot(
     for (const m of [
       MB.body, MB.beak, MB.leg, MB.crest,
       MR.sweater, MR.sweaterD, MR.skirt, MR.skirtD, MR.skin, MR.hair,
-      MR.tie, MR.mouth, MR.scarf, MR.boot, MR.bag,
+      MR.tie, MR.mouth, MR.scarf, MR.boot,
     ]) addBackRim(m, 1.0);
 
     const rider = new THREE.Group();
@@ -3030,13 +3030,33 @@ boot(
     let updateSkirtHem = () => {};
     let hairStrandsRef = null;
     {
-      const torso = part(new THREE.CylinderGeometry(0.62, 0.84, 1.6, 14), MR.sweater, 0.04);
+      const torso = part(new THREE.CylinderGeometry(0.62, 0.84, 1.6, 20), MR.sweater, 0.04);
       torso.position.y = 1.02;
       torso.rotation.x = 0.20;
       rider.add(torso);
 
-      // 披风下摆：一圈稍大的短筒，让轮廓不是一根光柱子
-      const skirtGeo = new THREE.CylinderGeometry(0.86, 1.02, 0.60, 14);
+      // 毛衣下摆的罗纹边：深一档的短筒，把上身和裙子的交界收住。
+      // 没有它，毛衣和裙子就是一整块布直接换了颜色。
+      const hem = part(new THREE.CylinderGeometry(0.785, 0.805, 0.16, 28), MR.sweaterD, 0.03);
+      hem.position.set(0, 0.80, 0.0);
+      hem.rotation.x = 0.20;
+      rider.add(hem);
+
+      // 披风下摆：一圈稍大的短筒，让轮廓不是一根光柱子。
+      // 36 段 + 按角度捏出的 9 道竖褶：近景里平筒就是一段塑料管，
+      // 布料的体积感九成来自这些折痕，下摆也顺着褶子起伏。
+      const skirtGeo = new THREE.CylinderGeometry(0.86, 1.02, 0.60, 36);
+      {
+        const sp = skirtGeo.attributes.position;
+        for (let i = 0; i < sp.count; i++) {
+          const x = sp.getX(i), y = sp.getY(i), z = sp.getZ(i);
+          const ang = Math.atan2(z, x);
+          const k = 0.5 - 0.5 * Math.cos(ang * 9);
+          const r = 1 + k * 0.030;
+          sp.setXYZ(i, x * r, y + k * 0.012, z * r);
+        }
+        skirtGeo.computeVertexNormals();
+      }
       const skirt = part(skirtGeo, MR.skirt, 0.04);
       skirt.position.y = 0.30;
       skirt.rotation.x = 0.20;
@@ -3070,7 +3090,7 @@ boot(
       updateSkirtHem(0);
 
       const HEAD_Y = 2.36, HEAD_Z = -0.30, HEAD_R = 0.68;
-      const head = part(new THREE.SphereGeometry(HEAD_R, 22, 16), MR.skin, 0.04);
+      const head = part(new THREE.SphereGeometry(HEAD_R, 26, 18), MR.skin, 0.04);
       head.position.set(0, HEAD_Y, HEAD_Z);
       rider.add(head);
 
@@ -3078,7 +3098,7 @@ boot(
       // 其余整圈包住——这是「发际线」最省事的做法。
       // 一头盔直接扣上去会把脸吃掉；只挖口子不补刘海，又变成秃额头。
       const hair = part(
-        new THREE.SphereGeometry(0.735, 26, 18, Math.PI * 1.71, Math.PI * 1.58, 0, Math.PI * 0.76),
+        new THREE.SphereGeometry(0.735, 32, 22, Math.PI * 1.71, Math.PI * 1.58, 0, Math.PI * 0.76),
         MR.hair, 0.035,
       );
       hair.position.set(0, HEAD_Y, HEAD_Z);
@@ -3088,7 +3108,7 @@ boot(
       // 脸前面那道口子的上半段会一直开到头顶——不补的话，天灵盖是秃的
       // （第一版渲染出来头顶一条肉色头皮，就是这道缝）。
       const crown = part(
-        new THREE.SphereGeometry(0.738, 24, 10, 0, Math.PI * 2, 0, Math.PI * 0.34),
+        new THREE.SphereGeometry(0.738, 28, 12, 0, Math.PI * 2, 0, Math.PI * 0.34),
         MR.hair, 0.035,
       );
       crown.position.set(0, HEAD_Y, HEAD_Z);
@@ -3125,7 +3145,23 @@ boot(
         tie.rotation.x = Math.PI / 2;
         inner.add(tie);
         // 一头粗一头细：CylinderGeometry 的「底」在 -y，所以粗端在 y=0。
-        const tail = part(new THREE.CylinderGeometry(0.075, 0.255, 1.15, 9), MR.hair, 0.035);
+        // 24 段 + 圆周上 5 道纵向沟：9 段的光锥在近景就是一根黑色犄角，
+        // 有了沟才读成「一束头发」。粗端（y=0）沟最深，发尖收拢。
+        const tailGeo = new THREE.CylinderGeometry(0.075, 0.255, 1.15, 24, 1);
+        {
+          const tp = tailGeo.attributes.position;
+          for (let i = 0; i < tp.count; i++) {
+            const x = tp.getX(i), y = tp.getY(i), z = tp.getZ(i);
+            const rr = Math.hypot(x, z);
+            if (rr < 1e-4) continue;
+            const ang = Math.atan2(z, x);
+            const wide = THREE.MathUtils.clamp((0.575 - y) / 1.15 + 0.5, 0, 1);
+            const k = 1 + 0.085 * wide * Math.cos(ang * 5 + 0.4);
+            tp.setXYZ(i, x * k, y, z * k);
+          }
+          tailGeo.computeVertexNormals();
+        }
+        const tail = part(tailGeo, MR.hair, 0.035);
         tail.position.y = 0.575;
         inner.add(tail);
         rider.add(mount);
@@ -3150,6 +3186,15 @@ boot(
       mouth.scale.set(1.55, 0.72, 0.42);
       rider.add(mouth);
 
+      // 腮红：两片压扁的浅粉贴在颧骨上。近景里肤色再白，没有这两块
+      // 脸就是一颗光球——高光能画亮，脸色画不出来。
+      for (const sx of [-1, 1]) {
+        const blush = new THREE.Mesh(new THREE.SphereGeometry(0.10, 12, 8), MR.blush);
+        blush.position.set(0.375 * sx, 2.10, -0.845);
+        blush.scale.set(1.30, 0.55, 0.30);
+        rider.add(blush);
+      }
+
       // 项链：参考图里那条细串珠，转成 6 段的圆环，远远地只是一道青色短线
       const bead = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.032, 6, 20), MR.bead);
       bead.position.set(0, 1.92, -0.30);
@@ -3157,36 +3202,40 @@ boot(
       bead.rotation.z = 0.10;
       rider.add(bead);
 
-      // 手臂：往前下方抓住鸟背
+      // 手臂：往前下方抓住鸟背。
+      // 8 段圆柱在近景就是两根没封口的六棱柱，末端一个生硬的截面。
+      // 换成胶囊（两端封口带弧）+ 袖口罗纹 + 一只抓住鸟背的手。
       for (const s of [-1, 1]) {
-        const arm = part(new THREE.CylinderGeometry(0.17, 0.17, 1.55, 8), MR.sweaterD, 0.04);
-        arm.position.set(0.58 * s, 1.34, -0.74);
-        arm.rotation.x = -1.02;
-        arm.rotation.z = 0.24 * s;
-        rider.add(arm);
+        const armG = new THREE.Group();
+        armG.position.set(0.58 * s, 1.34, -0.74);
+        armG.rotation.x = -1.02;
+        armG.rotation.z = 0.24 * s;
+        const arm = part(new THREE.CapsuleGeometry(0.17, 1.21, 6, 14), MR.sweaterD, 0.04);
+        armG.add(arm);
+        const cuff = part(new THREE.CylinderGeometry(0.185, 0.165, 0.16, 16), MR.sweater, 0.03);
+        cuff.position.y = 0.62;
+        armG.add(cuff);
+        // 手在 +y 那头：也就是伸到鸟背上的那一端。
+        // 球太大就读成拳击手套——压扁、比袖口略小，像一只按在羽毛上的巴掌。
+        const hand = part(new THREE.SphereGeometry(0.175, 14, 12), MR.skin, 0.03);
+        hand.position.y = 0.82;
+        hand.scale.set(1.08, 0.66, 1.20);
+        armG.add(hand);
+        rider.add(armG);
       }
 
-      // 腿：跨在鸟背两侧往下垂
+      // 腿：跨在鸟背两侧往下垂。同样换成胶囊，露出裙摆的那一截才有弧度
       for (const s of [-1, 1]) {
-        const leg = part(new THREE.CylinderGeometry(0.21, 0.21, 1.5, 8), MR.skirtD, 0.04);
+        const leg = part(new THREE.CapsuleGeometry(0.21, 1.08, 6, 14), MR.skirtD, 0.04);
         leg.position.set(0.66 * s, -0.08, 0.02);
         leg.rotation.x = 0.20;
         leg.rotation.z = 0.40 * s;
         rider.add(leg);
-        const boot = part(new THREE.SphereGeometry(0.27, 10, 8), MR.boot, 0.035);
+        const boot = part(new THREE.SphereGeometry(0.27, 12, 10), MR.boot, 0.035);
         boot.position.set(0.90 * s, -0.82, 0.04);
+        boot.scale.set(1.0, 0.86, 1.18);
         rider.add(boot);
       }
-
-      // 挎包：挂在腰侧，也是「这人有要去的地方」的最短暗示
-      const sat = part(new THREE.BoxGeometry(0.64, 0.60, 0.40), MR.bag, 0.035);
-      sat.position.set(-0.88, 0.74, 0.26);
-      sat.rotation.z = 0.14;
-      rider.add(sat);
-      const satFlap = part(new THREE.BoxGeometry(0.66, 0.22, 0.44), MR.boot, 0.035);
-      satFlap.position.set(-0.88, 1.01, 0.26);
-      satFlap.rotation.z = 0.14;
-      rider.add(satFlap);
 
       // 围巾：每帧重建顶点的飘带（15×2 个顶点，CPU 开销可忽略）
       const SEG = 15;
