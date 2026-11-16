@@ -110,7 +110,7 @@ function makeBladeGeometry() {
 // 冬季随 uSnow 淡出，露出地形的雪色顶点——草塌雪埋时垫面一起退场。
 // 垫面自带同尺度的明暗斑块：草是按撮撒的，撮间会露垫面，一块恒定色
 // 的「绿纸」会从草缝里读出来——斑块让它读作「土皮」。
-function buildPadMesh({ uSnow, heightAt, sun }) {
+function buildPadMesh({ sunDir, uTime, uSnow, heightAt, sun, uHero }) {
   const shape = new THREE.Shape();
   shape.absarc(0, 0, R_OUT + 2, 0, TAU, false);
   const inner = new THREE.Path();
@@ -119,7 +119,36 @@ function buildPadMesh({ uSnow, heightAt, sun }) {
   const g = new THREE.ShapeGeometry(shape, 128);   // 外圆周长 ~900m，128 段弦弓高 <10cm，草盖得住
   g.rotateX(-Math.PI / 2);
   g.translate(0, heightAt(0, 0) - 0.03, 0);
-  const mat = new THREE.ShaderMaterial({
+  const mat = makeGrassMaterial({ sunDir, uTime, uSnow, sun, uHero });
+
+  const pad = new THREE.Mesh(g, mat);
+  // 同草叶：shadow.map 首帧才建，渲染前抓 texture
+  if (sun) {
+    pad.onBeforeRender = () => {
+      const tex = sun.shadow.map && sun.shadow.map.texture;
+      if (tex && mat.uniforms.uShadowMap.value !== tex) {
+        mat.uniforms.uShadowMap.value = tex;
+      }
+    };
+  }
+  return pad;
+}
+
+// shadow.map 首帧才由 WebGLShadowMap 创建——渲染草前抓 texture，
+// 抓到即撤（后续帧 uniform 已指向同一张图，不再比较）
+function feedShadowMap(mesh, mat, sun) {
+  if (!sun) return;
+  mesh.onBeforeRender = () => {
+    const tex = sun.shadow.map && sun.shadow.map.texture;
+    if (tex && mat.uniforms.uShadowMap.value !== tex) {
+      mat.uniforms.uShadowMap.value = tex;
+    }
+  };
+}
+
+// ── 草叶材质（院子/岸带两套 mesh 共用一个实例：uniform 相同，省一次编译）──
+function makeGrassMaterial({ sunDir, uTime, uSnow, sun, uHero }) {
+  return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     uniforms: {
@@ -186,17 +215,6 @@ function buildPadMesh({ uSnow, heightAt, sun }) {
       }
     `,
   });
-  const pad = new THREE.Mesh(g, mat);
-  // 同草叶：shadow.map 首帧才建，渲染前抓 texture
-  if (sun) {
-    pad.onBeforeRender = () => {
-      const tex = sun.shadow.map && sun.shadow.map.texture;
-      if (tex && mat.uniforms.uShadowMap.value !== tex) {
-        mat.uniforms.uShadowMap.value = tex;
-      }
-    };
-  }
-  return pad;
 }
 
 export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun, uHero }) {
@@ -496,18 +514,156 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;   // 环带绕城堡一整圈，包围球比视锥大，裁剪没有意义
   mesh.renderOrder = 0;
-  // shadow.map 首帧才由 WebGLShadowMap 创建——渲染草前抓 texture，
-  // 抓到即撤（后续帧 uniform 已指向同一张图，不再比较）
-  if (sun) {
-    mesh.onBeforeRender = () => {
-      const tex = sun.shadow.map && sun.shadow.map.texture;
-      if (tex && mat.uniforms.uShadowMap.value !== tex) {
-        mat.uniforms.uShadowMap.value = tex;
-      }
-    };
-  }
+  feedShadowMap(mesh, mat, sun);
   const group = new THREE.Group();
-  group.add(buildPadMesh({ uSnow, heightAt, sun }));
+  group.add(buildPadMesh({ sunDir, uTime, uSnow, heightAt, sun, uHero }));
+  group.add(mesh);
+  return { group, mat };
+}
+
+// ── 岸带草：湖岸 + 河谷两岸的贴水草坡 ─────────────────────────────
+// 不做垫面（地形本身就是草色）；草长在岸线向外 0.5~14m 的窄带上，
+// 靠水最近处让岸沙先露头。撒点不用全球 rejection（岸带只占全球面积
+// 0.1%，命中率高不了）——直接沿等高线追踪：湖按湖心射线、河按折线
+// 法向，二分找 heightAt 上穿点，得到岸线后在切向铺撮。
+
+// 从 (x0,z0) 沿 (dx,dz) 步进，找 heightAt 首个 ≥ SHORE_Y 的位置。
+// 起点必须已在水下。粗扫 + 二分收敛，返回岸点或 null。
+function marchShore(heightAt, x0, z0, dx, dz, rMax, step) {
+  for (let r = step; r <= rMax; r += step) {
+    if (heightAt(x0 + dx * r, z0 + dz * r) >= 0.45) {
+      let lo = r - step, hi = r;
+      for (let k = 0; k < 10; k++) {
+        const mid = (lo + hi) / 2;
+        if (heightAt(x0 + dx * mid, z0 + dz * mid) < 0.45) lo = mid; else hi = mid;
+      }
+      const rHit = (lo + hi) / 2;
+      return { x: x0 + dx * rHit, z: z0 + dz * rHit };
+    }
+  }
+  return null;
+}
+
+function traceShoreline(heightAt, LAKE, RIVER) {
+  const shore = [];
+  // 湖：2048 个方向从湖心向外扫。r=470 起点必在湖盆（噪声最大扭曲
+  // 1.2×380=456 就全水深）；r=1400 必上岸（基础地形 ≥8m）
+  const N_DIR = 2048;
+  for (let i = 0; i < N_DIR; i++) {
+    const a = (i / N_DIR) * TAU;
+    const dx = Math.cos(a), dz = Math.sin(a);
+    const hit = marchShore(heightAt, LAKE.x, LAKE.z, dx, dz, 1400, 24);
+    if (!hit) continue;
+    shore.push({ ...hit, lake: true });
+  }
+  // 切向 = 相邻岸点连线，法向 = 切向旋转 90° 后朝远离湖心的一侧。
+  // along = 本点到下一点的段长（撒撮时在段内铺满）
+  for (let i = 0; i < shore.length; i++) {
+    const p = shore[i], q = shore[(i + 1) % shore.length];
+    let tx = q.x - p.x, tz = q.z - p.z;
+    const L = Math.hypot(tx, tz) || 1;
+    tx /= L; tz /= L;
+    const nx = p.x - LAKE.x, nz = p.z - LAKE.z;
+    const nl = Math.hypot(nx, nz) || 1;
+    let n1 = tz, n2 = -tx;                       // 切向的两个垂直候选
+    if (n1 * (nx / nl) + n2 * (nz / nl) < 0) { n1 = -n1; n2 = -n2; }
+    p.tx = tx; p.tz = tz;
+    p.nx = n1; p.nz = n2;
+    p.along = (i === shore.length - 1)
+      ? Math.hypot(shore[0].x - p.x, shore[0].z - p.z)
+      : L;
+  }
+  // 河：沿折线每 ~3.5m 取样，两侧法向向上游走到岸线。湖盆内的段跳过
+  //（湖岸草已盖，重复撒会翻倍密度）
+  for (let s = 0; s < RIVER.length - 1; s++) {
+    const [ax, az] = RIVER[s], [bx, bz] = RIVER[s + 1];
+    const segL = Math.hypot(bx - ax, bz - az);
+    const n = Math.max(2, Math.round(segL / 3.5));
+    const tx = (bx - ax) / segL, tz = (bz - az) / segL;
+    for (let i = 0; i <= n; i++) {
+      const px = ax + (bx - ax) * (i / n), pz = az + (bz - az) * (i / n);
+      if (Math.hypot(px - LAKE.x, pz - LAKE.z) < 1200) continue;
+      for (const side of [1, -1]) {
+        const hit = marchShore(heightAt, px, pz, -tz * side, tx * side, 650, 7);
+        if (!hit) continue;
+        shore.push({
+          x: hit.x, z: hit.z,
+          tx, tz,
+          nx: -tz * side, nz: tx * side,
+          along: segL / n, lake: false,
+        });
+      }
+    }
+  }
+  return shore;
+}
+
+export function buildShoreGrass({ rng, uTime, uSnow, heightAt, sun, uHero, mat, lake, river }) {
+  const shore = traceShoreline(heightAt, lake, river);
+
+  // 预算：湖岸 ~5.5 撮/m²（岸带 5.9 万 m² ≈ 33 万撮）、河岸 ~2.2 撮/m²
+  //（12.4 万 m² ≈ 27 万撮），疏密 gate 淘汰后实际 ~45 万撮 ≈ 250 万根，
+  // 和院子一个量级。260m 外塌缩兜底，巡航帧率与院子同构
+  const CLUMPS = 620000;
+  const MAX_BLADES = CLUMPS * 6;
+  const BAND = 14;           // 草带宽度（岸线向外）
+  const geo = makeBladeGeometry();
+  const offsets = new Float32Array(MAX_BLADES * 3);
+  const params = new Float32Array(MAX_BLADES * 4);
+  const tintHue = new Float32Array(MAX_BLADES * 2);
+
+  let n = 0;
+  for (const p of shore) {
+    // 每岸点在自己段长 × 带宽的矩形里铺撮；sqrt 采样让撒点沿带面均匀
+    const perPoint = Math.max(1, Math.round(
+      (p.lake ? 5.5 : 2.2) * p.along * BAND));
+    for (let k = 0; k < perPoint; k++) {
+      const at = rng.next() * p.along;
+      const d = 0.5 + Math.sqrt(rng.next()) * (BAND - 0.5);
+      const bx = p.x + p.tx * at + p.nx * d;
+      const bz = p.z + p.tz * at + p.nz * d;
+
+      // 疏密噪声 + 外缘羽化（带外缘 6→14m 密度降到 20%——草缘渐稀，
+      // 不是地毯边）+ 靠水 1.2m 内让岸沙露头（草从水线外一点长起）
+      const dn = fbm(bx * 0.02 + 3.3, bz * 0.02 + 9.1, 3);
+      const gate = (0.42 + 0.58 * dn) * (1 - sstep(6, BAND, d) * 0.8);
+      if (rng.next() > gate) continue;
+
+      const clumpH = (0.26 + rng.next() * 0.34) * (0.8 + 0.5 * dn);  // 岸边草矮一档
+      const clumpTint = 0.9 + 0.24 * dn;
+      const clumpHue = (fbm(bx * 0.02 + 7.7, bz * 0.02 + 3.1, 2) - 0.5) * 2.2;
+      const blades = 4 + Math.floor(rng.next() * 4);
+      if (n + blades > MAX_BLADES) break;
+
+      for (let b = 0; b < blades; b++) {
+        const br = Math.sqrt(rng.next()) * 0.26, ba = rng.range(0, TAU);
+        const rx = bx + Math.cos(ba) * br, rz = bz + Math.sin(ba) * br;
+        offsets[n * 3] = rx;
+        offsets[n * 3 + 1] = heightAt(rx, rz);
+        offsets[n * 3 + 2] = rz;
+        params[n * 4] = clumpH * (0.75 + rng.next() * 0.5);
+        params[n * 4 + 1] = rng.range(0, TAU);
+        params[n * 4 + 2] = rng.range(-0.8, 0.8);
+        params[n * 4 + 3] = 0.04 + rng.next() * 0.05;
+        tintHue[n * 2] = clumpTint + rng.range(-0.05, 0.05);
+        tintHue[n * 2 + 1] = clumpHue + rng.range(-0.1, 0.1);
+        n++;
+      }
+    }
+  }
+  if (n === 0) return new THREE.Group();
+
+  const inst = geo;
+  inst.setAttribute('aOffset', new THREE.InstancedBufferAttribute(offsets.subarray(0, n * 3), 3));
+  inst.setAttribute('aParams', new THREE.InstancedBufferAttribute(params.subarray(0, n * 4), 4));
+  inst.setAttribute('aTintHue', new THREE.InstancedBufferAttribute(tintHue.subarray(0, n * 2), 2));
+
+  const mesh = new THREE.Mesh(inst, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 0;
+  feedShadowMap(mesh, mat, sun);
+
+  const group = new THREE.Group();
   group.add(mesh);
   return group;
 }
