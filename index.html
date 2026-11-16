@@ -386,9 +386,11 @@ input, textarea, [contenteditable] {
    缓存读到的还是旧模块）；标题里不再外露 build 号 */
 /* 标题搬去左上：底部留给说明文字，顶部左边原来只挂着一个返回键，
    现在返回键进了右上动作行，左上就空出来了。 */
+/* 贴边基准压到 10px：安全区变量本身已经让开了刘海/圆角，再叠 22~24px
+   就是二次留白——横屏四角的可用面积被吃掉一大块（用户原话「空隙太大」）。 */
 .hud-title {
-  top: calc(22px + var(--sat));
-  left: calc(24px + var(--sal));
+  top: calc(12px + var(--sat));
+  left: calc(10px + var(--sal));
   bottom: auto;
 }
 /* 左上角压着的是一片**亮天**，不是深色地面：站点的 cream 色文字在那上面
@@ -403,8 +405,8 @@ input, textarea, [contenteditable] {
   text-shadow: 0 1px 2px rgba(14,16,22,0.55), 0 2px 20px rgba(14,16,22,0.38);
 }
 .hud-actions {
-  top: calc(22px + var(--sat));
-  right: calc(24px + var(--sar));
+  top: calc(12px + var(--sat));
+  right: calc(10px + var(--sar));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -545,8 +547,8 @@ input, textarea, [contenteditable] {
 /* 右下角常驻条：起降 + 说明，两颗一排。底部对齐，说明在右——手指/鼠标
    最后落的位置就是这两个高频道具。 */
 .hud-helpbar {
-  right: calc(20px + var(--sar));
-  bottom: calc(18px + var(--sab));
+  right: calc(10px + var(--sar));
+  bottom: calc(10px + var(--sab));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -555,8 +557,8 @@ input, textarea, [contenteditable] {
 /* 左下角气候条：只装一颗胶囊，底部和右下角常驻条同高（18px）；
    面板从它上方展开，朝上长。 */
 .hud-climatebar {
-  left: calc(20px + var(--sal));
-  bottom: calc(18px + var(--sab));
+  left: calc(10px + var(--sal));
+  bottom: calc(10px + var(--sab));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -566,8 +568,8 @@ input, textarea, [contenteditable] {
 /* 说明卡片：多行、分组、左键右意的两列。贴着常驻条上方 10px，
    最大高度扣掉上下常驻元素，内部滚动——手机上不会顶到天气胶囊。 */
 .help-panel {
-  right: calc(20px + var(--sar));
-  bottom: calc(68px + var(--sab));
+  right: calc(10px + var(--sar));
+  bottom: calc(58px + var(--sab));
   width: 292px;
   max-height: min(66vh, calc(100vh - 140px));
   display: flex;
@@ -618,7 +620,7 @@ input, textarea, [contenteditable] {
 /* 机位切换提示：只闪两秒。常驻文字会把画面读成说明书 */
 .hud-mode {
   left: 50%;
-  bottom: calc(76px + var(--sab));
+  bottom: calc(64px + var(--sab));
   transform: translate(-50%, 6px);
   padding: 8px 16px;
   border: 1px solid rgba(255,255,255,0.14);
@@ -638,10 +640,10 @@ input, textarea, [contenteditable] {
 /* 设置面板（声音 / 视角 / 手感三页，手感页再分三个二级页）：
    高度跟视口走，超出时只滚当前那个 .tune-body，标题、tab 和重置页脚常驻。 */
 .sound-panel {
-  top: calc(70px + var(--sat));
-  right: calc(24px + var(--sar));
+  top: calc(60px + var(--sat));
+  right: calc(10px + var(--sar));
   width: 288px;
-  max-height: calc(100vh - 94px - var(--sat) - var(--sab));
+  max-height: calc(100vh - 80px - var(--sat) - var(--sab));
   display: flex;
   flex-direction: column;
   padding: 12px 12px 10px;
@@ -915,22 +917,24 @@ input, textarea, [contenteditable] {
 }
 @media (max-width: 720px) {
   /* 动作行只剩两颗图标按钮，标题可以贴回顶部；右边给按钮行留出 180px */
-  .hud-title { top: calc(14px + var(--sat)); left: calc(16px + var(--sal)); max-width: calc(100vw - 180px); }
+  .hud-title { top: calc(6px + var(--sat)); left: calc(10px + var(--sal)); max-width: calc(100vw - 170px); }
   .hud-title h1 { font-size: 20px; }
   /* 英文标题在 62vw 里会折成两行（宽度只够 20 来个字母）：窄屏收字距，
      保证它仍是一行——折行就成了「三行标题」，那是要避免的。 */
   .hud-title .idx { font-size: 9px; letter-spacing: 0.08em; }
   .sound-panel {
-    width: calc(100vw - 40px - var(--sal) - var(--sar));
-    right: calc(20px + var(--sar));
-    top: calc(64px + var(--sat));
-    max-height: calc(100vh - 88px - var(--sat) - var(--sab));
+    width: calc(100vw - 20px - var(--sal) - var(--sar));
+    right: calc(10px + var(--sar));
+    top: calc(54px + var(--sat));
+    max-height: calc(100vh - 74px - var(--sat) - var(--sab));
   }
   /* 窄屏动作行只剩视角切换 + 设置两颗：字号和横向内边距收一点，仍然保持「一行」 */
-  .hud-actions { gap: 5px; right: calc(16px + var(--sar)); top: calc(18px + var(--sat)); }
+  .hud-actions { gap: 5px; right: calc(10px + var(--sar)); top: calc(6px + var(--sat)); }
   .hud-btn { padding: 8px 9px; font-size: 11px; gap: 4px; }
-  /* 左下角气候条跟着底部对齐：和右下角起降/说明同一档边距 */
-  .hud-climatebar { left: calc(16px + var(--sal)); bottom: calc(14px + var(--sab)); }
+  /* 左下角气候条跟着底部对齐：和右下角起降/说明同一档边距。
+     底边不再叠 --sab（34px 是给居中的 Home 指示条留的，四角碰不到），
+     和横屏一样贴 18px。 */
+  .hud-climatebar { left: calc(10px + var(--sal)); bottom: 18px; }
   .hud-climate { padding: 8px 10px; font-size: 11px; letter-spacing: 0.02em; }
   /* 录屏条跟着动作行一起缩：窄屏右让 16、上边距 62 正好在按钮底下 */
   .rec-bar { font-size: 10.5px; gap: 5px; padding: 5px 6px 5px 9px; }
@@ -948,19 +952,19 @@ input, textarea, [contenteditable] {
   .help-touch { display: grid; }
 }
 @media (max-width: 720px) {
-  .hud-helpbar { right: calc(16px + var(--sar)); bottom: calc(14px + var(--sab)); gap: 6px; }
+  .hud-helpbar { right: calc(10px + var(--sar)); bottom: 18px; gap: 6px; }
   .help-panel {
-    right: calc(16px + var(--sar));
-    bottom: calc(62px + var(--sab));
-    width: calc(100vw - 32px);
+    right: calc(10px + var(--sar));
+    bottom: 62px;
+    width: calc(100vw - 20px);
     max-width: 330px;
     max-height: 62vh;
   }
   .sound-panel {
-    width: calc(100vw - 40px - var(--sal) - var(--sar));
-    right: calc(20px + var(--sar));
-    top: calc(64px + var(--sat));
-    max-height: calc(100vh - 88px - var(--sat) - var(--sab));
+    width: calc(100vw - 20px - var(--sal) - var(--sar));
+    right: calc(10px + var(--sar));
+    top: calc(54px + var(--sat));
+    max-height: calc(100vh - 74px - var(--sat) - var(--sab));
   }
 }
 /* 气候：胶囊单独挂在左下角（见 .hud-climatebar），面板从胶囊上方展开。
@@ -995,8 +999,8 @@ input, textarea, [contenteditable] {
   border-color: rgba(241,226,193,1);
 }
 .climate-panel {
-  left: calc(20px + var(--sal));
-  bottom: calc(64px + var(--sab));
+  left: calc(10px + var(--sal));
+  bottom: calc(54px + var(--sab));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1030,10 +1034,31 @@ input, textarea, [contenteditable] {
    后写的 left/right 整个盖掉（宽屏值 20px 曾把窄屏 16px 吃掉）。 */
 @media (max-width: 720px) {
   .climate-panel {
-    left: calc(16px + var(--sal));
-    bottom: calc(60px + var(--sab));
-    max-width: calc(100vw - 32px);
+    left: calc(10px + var(--sal));
+    bottom: 60px;
+    max-width: calc(100vw - 20px);
   }
+}
+/* 横屏手机：安全区 inset 的左右两值是给「刘海 / 挖孔」的——它长在屏幕左右边
+   的中段（纵向上离顶还有六十多像素），四角的常驻按钮永远够不到那里。继续把
+   整条 inset 加到贴边基准上，只会让右上、右下、左下三颗离屏幕边三四十像素
+   （刘海在左时左下要多让 59px）。横屏时三角不再叠 inset，改固定 18px：
+   屏幕四角的圆角半径约 55pt，圆角弧线吃掉的贴边量 ≈ 16pt——10px 会正卡在
+   弧线上看着像长在圆角里，18px 刚好让圆角完整露出来。
+   左下胶囊的左边仍跟标题同一条竖线（10 + --sal），三条左对齐才不歪。 */
+@media (orientation: landscape) and (max-height: 560px) and (pointer: coarse) {
+  .hud-actions { top: 12px; right: 18px; }
+  .hud-helpbar { right: 18px; bottom: 18px; }
+  .hud-climatebar { left: calc(10px + var(--sal)); bottom: 18px; }
+  .help-panel { right: 18px; bottom: 60px; }
+  .climate-panel { left: calc(10px + var(--sal)); bottom: 56px; max-width: calc(100vw - 28px - var(--sal)); }
+  .sound-panel {
+    right: 18px;
+    top: 56px;
+    width: min(300px, calc(100vw - 28px - var(--sal)));
+    max-height: calc(100vh - 74px - var(--sat) - var(--sab));
+  }
+  .hud-mode { bottom: 58px; }
 }
 </style>
 <script>
@@ -1265,6 +1290,6 @@ input, textarea, [contenteditable] {
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261121p"></script>
+<script type="module" src="./main.js?v=20261121x"></script>
 </body>
 </html>
