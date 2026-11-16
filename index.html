@@ -211,6 +211,18 @@
   </div>
 </div>
 <style>
+/* 触屏长按会弹出「文字放大器」和选中框（iOS 的 callout）——这是一整页游戏，
+   没有任何文字需要被选中。输入控件单独放开，不然连滑杆的读数都没法复制。 */
+html, body {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+input, textarea, [contenteditable] {
+  -webkit-user-select: text;
+  user-select: text;
+}
 /* 只属于这一页：站点级样式表不因为一个番外新增规则 */
 /* 构建号只在 <script src="main.js?v=…"> 上（改 JS 必须递增，否则页面吃
    缓存读到的还是旧模块）；标题里不再外露 build 号 */
@@ -569,25 +581,60 @@
 .tune-row { display: grid; grid-template-columns: 72px 1fr 58px; align-items: center; gap: 6px; padding: 2px 0; }
 .tune-k { font-size: 10.5px; letter-spacing: 0.02em; opacity: 0.86; white-space: nowrap; }
 .tune-v { font-size: 10px; text-align: right; opacity: 0.62; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 滑杆：可见的线只有 3px，但**热区**是整块 24px 高——触屏上原来是 2px，
+   手指基本点不中。轨道用 runnable-track 画，input 自己的背景透明。 */
 .tune-row input[type="range"],
 .sound-row input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 2px;
-  border-radius: 2px;
-  background: rgba(255,255,255,0.2);
+  height: 24px;
+  margin: 0;
+  background: transparent;
   outline: none;
   cursor: pointer;
+  touch-action: none;
+}
+.tune-row input[type="range"]::-webkit-slider-runnable-track,
+.sound-row input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255,255,255,0.2);
 }
 .tune-row input[type="range"]::-webkit-slider-thumb,
 .sound-row input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 11px;
-  height: 11px;
+  width: 16px;
+  height: 16px;
+  margin-top: -6.5px;
   border-radius: 50%;
   background: rgba(216,201,166,0.95);
   border: none;
+  box-shadow: 0 0 0 0 rgba(216,201,166,0);
+  transition: box-shadow 0.16s, transform 0.16s;
+}
+/* 正在拖 / 键盘聚焦：拇指带一圈同色光晕，整行也浮起来一点，
+   一眼看得出「现在调的是这一根」。 */
+.tune-row input[type="range"]:active::-webkit-slider-thumb,
+.tune-row input[type="range"]:focus-visible::-webkit-slider-thumb,
+.sound-row input[type="range"]:active::-webkit-slider-thumb,
+.sound-row input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 6px rgba(216,201,166,0.22), 0 0 16px rgba(216,201,166,0.55);
+}
+.tune-row:has(input:active),
+.tune-row:has(input:focus-visible) {
+  background: rgba(216,201,166,0.08);
+  border-radius: 7px;
+  box-shadow: 0 0 12px rgba(216,201,166,0.10) inset;
+}
+.tune-row { padding: 2px 4px; margin: 0 -4px; }
+/* Firefox 的等价写法（safari/chrome 走上面的 -webkit 伪元素） */
+.tune-row input[type="range"]::-moz-range-track,
+.sound-row input[type="range"]::-moz-range-track { height: 3px; border-radius: 2px; background: rgba(255,255,255,0.2); }
+.tune-row input[type="range"]::-moz-range-thumb,
+.sound-row input[type="range"]::-moz-range-thumb {
+  width: 16px; height: 16px; border-radius: 50%; border: none;
+  background: rgba(216,201,166,0.95);
 }
 /* 说明行：固定两行高，避免「拖到某根滑杆时面板整体跳一下」 */
 .tune-note {
@@ -657,13 +704,20 @@
   border-color: rgba(226,207,166,0.9);
 }
 .sw[aria-checked="true"]::after { transform: translateX(14px); background: #211b13; }
+/* 触屏的按钮默认只露图标：顶部一行两颗「跟随 / 设置」在小屏上不该整行写字。
+   只有当这颗按钮自己把面板展开（aria-expanded=true）时，才把文字带回来——
+   用户要知道「现在打开的是哪张卡」。鼠标端不受影响。 */
+@media (hover: none) and (pointer: coarse) {
+  .hud-btn .lbl { display: none; }
+  .hud-btn[aria-expanded="true"] .lbl { display: inline; }
+}
 @media (max-width: 720px) {
-  /* 动作行在窄屏会顶到标题：标题下沉到动作行下面，仍然贴左 */
-  .hud-title { top: 70px; left: 16px; max-width: 62vw; }
+  /* 动作行只剩两颗图标按钮，标题可以贴回顶部；右边给按钮行留出 180px */
+  .hud-title { top: 14px; left: 16px; max-width: calc(100vw - 180px); }
   .hud-title h1 { font-size: 20px; }
   /* 英文标题在 62vw 里会折成两行（宽度只够 20 来个字母）：窄屏收字距，
      保证它仍是一行——折行就成了「三行标题」，那是要避免的。 */
-  .hud-title .idx { font-size: 10px; letter-spacing: 0.14em; }
+  .hud-title .idx { font-size: 9px; letter-spacing: 0.08em; }
   .sound-panel { width: calc(100vw - 40px); right: 20px; top: 64px; max-height: calc(100vh - 88px); }
   /* 窄屏动作行只剩视角切换 + 设置两颗：字号和横向内边距收一点，仍然保持「一行」 */
   .hud-actions { gap: 5px; right: 16px; top: 18px; }
@@ -760,6 +814,6 @@
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261121c"></script>
+<script type="module" src="./main.js?v=20261121d"></script>
 </body>
 </html>

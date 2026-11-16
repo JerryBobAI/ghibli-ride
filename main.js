@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261121c';
+import { buildWorld } from './world.js?v=20261121d';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -2051,17 +2051,17 @@ boot(
     // 不把常量散在原地，是因为「上限能不能再大点」这类反馈每次都要改代码——
     // 一个 localStorage 记住的面板顶得上十轮改代码。
     const TUNE_SPEC = [
-      { k: 'liftUp', label: '飞升上限', min: 60, max: 2000, step: 10, unit: 'm', g: '高度',
+      { k: 'liftUp', label: '飞升上限', min: 80, max: 2000, step: 50, unit: 'm', g: '高度',
         d: '相对航线还能往上爬多少（E / ⌘+双指上滑）。航线本身在 330~450m，往上 700m 就越过云顶（520m）；想真的钻到云海上面可以一直拉到 2000' },
       { k: 'liftClear', label: '离地净空', min: 20, max: 220, step: 5, unit: 'm', g: '高度',
         d: '下降时至少离地多高；调小就能贴着谷底飞' },
-      { k: 'castleCap', label: '城堡上空', min: 80, max: 700, step: 10, unit: 'm', g: '高度',
+      { k: 'castleCap', label: '城堡上空', min: 80, max: 700, step: 20, unit: 'm', g: '高度',
         d: '飞到城堡正上方时，额外允许多爬多少（不让鸟撞进塔尖）' },
-      { k: 'throttleMax', label: '油门上限', min: 1.2, max: 6, step: 0.1, unit: '×', g: '速度',
+      { k: 'throttleMax', label: '油门上限', min: 1.2, max: 6, step: 0.2, unit: '×', g: '速度',
         d: '按住 ↑ / W 能到几倍速；巡航速度记为 1×' },
       { k: 'throttleHold', label: '到顶用时', min: 0.5, max: 4, step: 0.1, unit: 's', g: '速度',
         d: '油门从 1× 涨满到上限要按多久' },
-      { k: 'throttleDrop', label: '松油回落', min: 0.15, max: 3, step: 0.1, unit: 's', g: '速度',
+      { k: 'throttleDrop', label: '松油回落', min: 0.5, max: 3, step: 0.5, unit: 's', g: '速度',
         d: '松开油门后掉速的快慢。读数＝超出巡航的那部分速度减半要几秒：调大 = 滑翔更久（缓缓减速），调小 = 一松手就回到巡航' },
       { k: 'boostMul', label: '点鸟加速', min: 0, max: 4, step: 0.1, unit: '×', g: '速度',
         d: '点一下 / 按住鸟身那阵子的临时加速幅度' },
@@ -2069,7 +2069,7 @@ boot(
         d: '满舵时鸟身侧倾多少；倾得越多，转弯越像滑翔' },
       { k: 'yawRate', label: '转向速率', min: 0.3, max: 2.5, step: 0.05, unit: 'rad/s', g: '转向',
         d: '满舵时每秒转多少。1.15 ≈ 5.5 秒转一整圈' },
-      { k: 'hold', label: '松手保持', min: 0, max: 6, step: 0.1, unit: 's', g: '转向',
+      { k: 'hold', label: '松手保持', min: 0, max: 6, step: 0.5, unit: 's', g: '转向',
         d: '松手后航向原样保持多久；0 = 立刻开始回正（会有磁吸感）' },
       { k: 'recover', label: '回正强度', min: 0.05, max: 1.5, step: 0.05, unit: '', g: '转向',
         // 读数换算成秒：滑杆存的是回正速率 λ 的加成（代码里 lam = 0.06 + recover·far），
@@ -2079,13 +2079,13 @@ boot(
         d: '点一下翅膀那一次侧移的幅度；26m 以下巡航上就读不出来了' },
       { k: 'diveAngle', label: '俯冲角度', min: 4, max: 55, step: 1, unit: '°', g: '俯冲',
         d: '机头压下去多少度，航迹就按这个角往下扎（两者是同一个数，不再各说各的）。掉高不单独设——它由角度和时长算出来' },
-      { k: 'diveDur', label: '俯冲时长', min: 0.6, max: 8, step: 0.2, unit: 's', g: '俯冲',
+      { k: 'diveDur', label: '俯冲时长', min: 0.7, max: 8, step: 0.5, unit: 's', g: '俯冲',
         d: '一次俯冲的真实秒数：前一半扎下去、后一半拉回来。角度不变，拉得越长掉得越深、冲得越远' },
       { k: 'diveBoost', label: '俯冲提速', min: 0, max: 3, step: 0.1, unit: '×', g: '俯冲',
         d: '俯冲最深那一刻最多再快几倍。它同时管「视野张开」和「前冲距离」，是速度感的读数' },
       { k: 'walkSpeed', label: '走路速度', min: 1.5, max: 20, step: 0.5, unit: ' m/s', g: '走路',
         d: '落地后按方向键走多快（⇧ 快走 ×2）；起飞后不起作用。5 以下像散步，10 以上是快步跑' },
-      { k: 'walkRange', label: '草地可走', min: 10, max: 600, step: 10, unit: ' m', g: '走路',
+      { k: 'walkRange', label: '草地可走', min: 10, max: 600, step: 25, unit: ' m', g: '走路',
         d: '就地落脚后，以落点为圆心能走多远；走路速度调高时把它一起放大才跑得开。落在台面上走的是城堡院子里的环形空地（不受这一项管）' },
       { k: 'landSpeed', label: '降落速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
         d: '进场航线按这个速度折算时长：调小 = 慢慢绕过去（镜头更长），调大 = 一头扎下来' },
@@ -2099,14 +2099,14 @@ boot(
         d: '满油门 / 点鸟加速时视野在基准上再张开多少，这是速度感的主要来源；0 = 不张开' },
       // 光圈按摄影的 f 值给：数字越小、孔越大、虚化越强。内部统一换算成
       // 1/N 的强度系数（薄透镜的弥散圆 ∝ 1/N），默认 f/2.8 就是之前那档 1×。
-      { k: 'aperture', label: '虚化光圈', min: 1, max: 22, step: 0.1, unit: '', g: '镜头',
+      { k: 'aperture', label: '虚化光圈', min: 1, max: 22, step: 0.6, unit: '', g: '镜头',
         fmt: (v) => `f/${(+v).toFixed(1)}`,
         d: '跟随大鸟时背景虚化的强度，按光圈读数走：f/1 最虚（只剩鸟是实的），f/22 基本全清晰；默认 f/2.8。自由视野不受影响' },
       { k: 'lookBack', label: '环顾归位', min: 0, max: 6, step: 0.5, unit: 's', g: '镜头',
         d: '拖动 / 双指环顾后停手多久，镜头开始自动转回设置页选的那个机位；0 = 不自动归位，只按 R 回正' },
-      { k: 'lookBackDur', label: '归位时长', min: 0.4, max: 8, step: 0.2, unit: 's', g: '镜头',
+      { k: 'lookBackDur', label: '归位时长', min: 0.5, max: 8, step: 0.5, unit: 's', g: '镜头',
         d: '自动归位这段转场要花多久（按走到 95% 算）：调长像自然回眸，调短像松手弹回去。归位开关在上面那行' },
-      { k: 'radius', label: '飞行边界', min: 600, max: 3800, step: 50, unit: 'm', g: '范围',
+      { k: 'radius', label: '飞行边界', min: 600, max: 3800, step: 100, unit: 'm', g: '范围',
         d: '离世界中心最远能飞多远。2800 左右到山脚，再往上就得爬坡——飞得进山体时鸟会被山托高，不会穿石头' },
       { k: 'ridgeClear', label: '山体净空', min: 5, max: 130, step: 5, unit: 'm', g: '范围',
         d: '贴近近山时，鸟至少比山面高出多少米；调小能贴山脊飞，调大则更早被托起来' },
@@ -2114,7 +2114,7 @@ boot(
         d: '飞过城堡（主堡/角塔/城墙）时至少留多高；压到 4m 就是贴着塔尖掠过（鸟不会穿模，只是贴得近）' },
       { k: 'freeMaxY', label: '机位最高', min: 200, max: 10000, step: 100, unit: 'm', g: '范围',
         d: '切到自由视野后，自由相机能升到多高。高空看云海时可以拉到几千；太大不会自动用，得自己推' },
-      { k: 'freeMaxR', label: '机位最远', min: 500, max: 3800, step: 50, unit: 'm', g: '范围',
+      { k: 'freeMaxR', label: '机位最远', min: 500, max: 3800, step: 100, unit: 'm', g: '范围',
         d: '切到自由视野后，自由相机能离世界中心多远' },
     ];
     // 手感页分三个子页，按「多久会去改一次」排：空中操控（最常用）在前，
@@ -2326,6 +2326,10 @@ boot(
         input.addEventListener('input', () => {
           applyTune(spec.k, +input.value);
           showNote();
+          // 声音跟着取值在滑杆上的位置走音阶，拖一条线像弹五声音阶
+          window.__ambience?.tick?.({
+            k: Math.round(((input.value - spec.min) / (spec.max - spec.min)) * 4),
+          });
         });
         body.appendChild(row);
       }
@@ -3252,7 +3256,7 @@ boot(
       const open = cliPanel.hidden;
       cliPanel.hidden = !open;
       cliBtn.setAttribute('aria-expanded', String(open));
-      // 两张面板都挂在右上角（设置 70px、气候 118px），同时开会互盖
+      // 设置面板和气候面板同时开会互盖（一上一下，但窄屏会碰到）
       if (open) {
         document.getElementById('sound-panel')?.setAttribute('hidden', '');
         const sb = document.getElementById('settings-btn');
@@ -3260,6 +3264,24 @@ boot(
         sb?.classList.remove('is-active');
       }
     });
+    // 点面板外面收起：触屏没有「移开就关」，不收就永远挡着画面。
+    // 落在画布上的那一下吞掉，别顺手加速/转弯（同设置面板的做法）。
+    let cliSwallow = false;
+    document.addEventListener('pointerdown', (e) => {
+      if (cliPanel.hidden) return;
+      if (cliBtn?.contains(e.target) || cliPanel.contains(e.target)) return;
+      cliPanel.hidden = true;
+      cliBtn?.setAttribute('aria-expanded', 'false');
+      if (e.target instanceof HTMLCanvasElement) {
+        cliSwallow = true;
+        e.stopPropagation();
+      }
+    }, true);
+    document.addEventListener('pointerup', (e) => {
+      if (!cliSwallow) return;
+      cliSwallow = false;
+      e.stopPropagation();
+    }, true);
     cliPanel?.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-dim]');
       if (b) setClimate(b.dataset.dim, b.dataset.value);
@@ -5042,10 +5064,14 @@ boot(
   sws.master?.addEventListener('click', () => window.__sound.set('master', !S.master));
   sws.bgm?.addEventListener('click', () => window.__sound.set('bgm', !S.bgm));
   sws.amb?.addEventListener('click', () => window.__sound.set('amb', !S.amb));
-  volBgm?.addEventListener('input', () => window.__sound.set('bgmVol', +volBgm.value));
+  volBgm?.addEventListener('input', () => {
+    window.__sound.set('bgmVol', +volBgm.value);
+    window.__ambience?.tick?.({ k: Math.round(+volBgm.value * 4) });
+  });
   volAmb?.addEventListener('input', () => {
     window.__tuning?.set('ambience', +volAmb.value);
     paint();
+    window.__ambience?.tick?.({ k: Math.round(+volAmb.value * 4) });
   });
 
   addEventListener('keydown', (e) => {
@@ -5624,6 +5650,51 @@ boot(
     return capDest.stream;
   };
 
+  // 设置滑杆的「嗒」：木琴式的短音（三角波基音 + 正弦泛音），音高按滑杆
+  // 位置落在五声音阶上，拖起来是悦耳的滴答而不是电子哔声。走独立的
+  // uiGain 直连 destination：它是界面反馈，不该被「环境音」开关静音；
+  // 总声音开关仍然一票否决。35ms 的最小间隔防拖拽时糊成噪音。
+  let uiGain = null;
+  let tickCount = 0;
+  let lastTickAt = -1;
+  const tick = ({ k = 0 } = {}) => {
+    if (!built || hidden || !ctx) return;
+    if (window.__sound?.master === false) return;
+    if (ctx.state !== 'running') { ctx.resume?.(); return; }
+    const t0 = ctx.currentTime;
+    if (t0 - lastTickAt < 0.05) return;
+    lastTickAt = t0;
+    tickCount++;
+    if (!uiGain) {
+      uiGain = ctx.createGain();
+      uiGain.gain.value = 1;
+      uiGain.connect(ctx.destination);
+    }
+    // A5 B5 D6 E6 G6：五声音阶，相邻取值的音高差听得出但不刺耳
+    const scale = [880, 987.77, 1174.66, 1318.51, 1567.98];
+    const f = scale[Math.abs(Math.round(k)) % scale.length];
+    const g = ctx.createGain();
+    g.connect(uiGain);
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(0.055, t0 + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.075);
+    const o = ctx.createOscillator();
+    o.type = 'triangle';
+    o.frequency.value = f;
+    o.connect(g);
+    o.start(t0); o.stop(t0 + 0.08);
+    const o2 = ctx.createOscillator();
+    o2.type = 'sine';
+    o2.frequency.value = f * 2;
+    const g2 = ctx.createGain();
+    g2.connect(uiGain);
+    g2.gain.setValueAtTime(0, t0);
+    g2.gain.linearRampToValueAtTime(0.018, t0 + 0.003);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.045);
+    o2.connect(g2);
+    o2.start(t0); o2.stop(t0 + 0.05);
+  };
+
   // QA 把手：headless 里没有真手势，靠它手动建图并读实际增益。
   window.__ambience = {
     get ctx() { return ctx; },
@@ -5631,7 +5702,9 @@ boot(
     build,
     captureStream,
     step,
+    tick,
     get steps() { return stepCount; },
+    get ticks() { return tickCount; },
     levels: () => ({
       master: master?.gain.value ?? 0,
       windMid: windMid?.gain.value ?? 0,
@@ -5648,16 +5721,19 @@ boot(
 }
 
 // ── 操作说明面板 ──────────────────────────────────────────────
-// 悬停即开、点击固定。留 220ms 的关闭延时：指针从 i 图标移到卡片要穿过
-// 10px 空隙，立即关的话永远走不到卡片里。
+// 鼠标：悬停即开、点击固定；留 220ms 关闭延时（指针从 i 移到卡片要穿过
+// 10px 空隙）。触屏：没有「悬停」，只认点击——否则手指抬起时补发的
+// pointerleave 会在点击之后把卡片关掉（用户实测「点一下就闪没了」）。
 {
   const btn = document.getElementById('help-btn');
   const panel = document.getElementById('help-panel');
   const bar = btn?.closest('.hud-helpbar');
   if (btn && panel && bar) {
+    const hoverable = matchMedia('(hover: hover) and (pointer: fine)').matches;
     let pinned = false;
     let timer = 0;
     const show = (v) => {
+      if (!v) clearTimeout(timer);
       panel.hidden = !v;
       btn.setAttribute('aria-expanded', String(v));
     };
@@ -5665,13 +5741,16 @@ boot(
     const leave = () => {
       if (pinned) return;
       clearTimeout(timer);
-      timer = setTimeout(() => show(false), 220);
+      timer = setTimeout(() => { if (!pinned) show(false); }, 220);
     };
-    btn.addEventListener('pointerenter', enter);
-    btn.addEventListener('pointerleave', leave);
-    panel.addEventListener('pointerenter', () => clearTimeout(timer));
-    panel.addEventListener('pointerleave', leave);
+    if (hoverable) {
+      btn.addEventListener('pointerenter', enter);
+      btn.addEventListener('pointerleave', leave);
+      panel.addEventListener('pointerenter', () => clearTimeout(timer));
+      panel.addEventListener('pointerleave', leave);
+    }
     btn.addEventListener('click', () => {
+      clearTimeout(timer);
       if (pinned) { pinned = false; show(false); }
       else { pinned = true; show(true); }
     });
@@ -5680,12 +5759,23 @@ boot(
       pinned = false;
       show(false);
     });
-    // 点面板外面 = 收：固定住的卡片不该一直挡着画面
+    // 点面板外面 = 收：固定住的卡片不该一直挡着画面。落在画布上的那一下
+    // 吞掉，别顺手点到鸟身就加速（同设置 / 气候面板的做法）。
+    let swallow = false;
     document.addEventListener('pointerdown', (e) => {
       if (!pinned) return;
       if (bar.contains(e.target) || panel.contains(e.target)) return;
       pinned = false;
       show(false);
+      if (e.target instanceof HTMLCanvasElement) {
+        swallow = true;
+        e.stopPropagation();
+      }
+    }, true);
+    document.addEventListener('pointerup', (e) => {
+      if (!swallow) return;
+      swallow = false;
+      e.stopPropagation();
     }, true);
   }
 }
