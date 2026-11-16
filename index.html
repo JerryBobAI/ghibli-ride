@@ -134,7 +134,7 @@
   <button class="hud-btn hud-follow" id="follow-btn" type="button" aria-pressed="true" aria-label="视角：跟随大鸟（点按切到自由视野）">
     <span class="ico ico-follow" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.4"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6"/></svg></span><span class="ico ico-free" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><path d="M9.4 5.6 12 3l2.6 2.6M9.4 18.4 12 21l2.6-2.6M5.6 9.4 3 12l2.6 2.6M18.4 9.4 21 12l-2.6 2.6"/></svg></span><span class="lbl" id="follow-lbl">跟随</span>
   </button>
-  <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音 · 视角 · 手感 · 截图录屏">
+  <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音 · 视角 · 手感 · 录制">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.41 3.45L13.59 3.45L13.55 6.2L15 6.8L16.93 4.83L19.17 7.07L17.2 9L17.8 10.45L20.55 10.41L20.55 13.59L17.8 13.55L17.2 15L19.17 16.93L16.93 19.17L15 17.2L13.55 17.8L13.59 20.55L10.41 20.55L10.45 17.8L9 17.2L7.07 19.17L4.83 16.93L6.8 15L6.2 13.55L3.45 13.59L3.45 10.41L6.2 10.45L6.8 9L4.83 7.07L7.07 4.83L9 6.8L10.45 6.2Z"/><circle cx="12" cy="12" r="3.05"/></svg></span><span class="lbl">设置</span>
   </button>
 </div>
@@ -214,14 +214,15 @@
     </div>
     <div class="help-grp">
       <div class="help-grp-k">面板</div>
-      <div class="help-row"><span class="help-key">,</span><span class="help-dsc">设置 · 声音 / 视角 / 手感 / 截图录屏</span></div>
+      <div class="help-row"><span class="help-key">,</span><span class="help-dsc">设置 · 声音 / 视角 / 手感 / 录制</span></div>
       <div class="help-row"><span class="help-key">M</span><span class="help-dsc">配乐开关</span></div>
     </div>
     <div class="help-grp">
-      <div class="help-grp-k">截图</div>
+      <div class="help-grp-k">截图 / 录制</div>
       <div class="help-row"><span class="help-key">P</span><span class="help-dsc">截图 · 存到下载目录</span></div>
       <div class="help-row"><span class="help-key">P P</span><span class="help-dsc">录屏开始 / 结束 · MP4</span></div>
       <div class="help-row"><span class="help-key">右上红方块</span><span class="help-dsc">录屏中随时结束</span></div>
+      <div class="help-row"><span class="help-key">设置 · 录制</span><span class="help-dsc">精选路线 · 10 秒成片</span></div>
     </div>
   </div>
 </div>
@@ -261,7 +262,7 @@
     <button class="set-tab is-on" id="set-tab-sound" type="button" role="tab" aria-selected="true" aria-controls="set-pane-sound">声音</button>
     <button class="set-tab" id="set-tab-view" type="button" role="tab" aria-selected="false" aria-controls="set-pane-view">视角</button>
     <button class="set-tab" id="set-tab-tune" type="button" role="tab" aria-selected="false" aria-controls="set-pane-tune">手感</button>
-    <button class="set-tab" id="set-tab-cap" type="button" role="tab" aria-selected="false" aria-controls="set-pane-cap">截图</button>
+    <button class="set-tab" id="set-tab-cap" type="button" role="tab" aria-selected="false" aria-controls="set-pane-cap">录制</button>
     <button class="set-tab" id="set-tab-cfg" type="button" role="tab" aria-selected="false" aria-controls="set-pane-cfg">配置</button>
   </div>
   <div class="set-pane" id="set-pane-sound" role="tabpanel" aria-labelledby="set-tab-sound">
@@ -323,15 +324,18 @@
     </div>
     <div class="sound-note">机位跟着这个预设走，刷新后仍记得。拖动 / 双指只是临时环顾（不改预设），R 回到预设。自由视野里驾驶键改开镜头：WASD 前后左右、QE 升降、Shift 加速（⌥ + 拖拽同效）；鸟交给自动驾驶接着飞。</div>
   </div>
-  <!-- 截图 / 录屏：手机上没有 P 键，这两颗就是触屏入口。按钮文字由
-       main.js 按录屏状态改（开始录屏 / 停止录屏）。 -->
+  <!-- 录制：手机上没有 P 键，前两颗是手动入口，下面一列是精选路线成片。
+       按钮文字由 main.js 按录屏状态改（开始录屏 / 停止录屏），路线卡也由
+       main.js 按 capture-routes.js 的数据建。 -->
   <div class="set-pane set-pane-cap" id="set-pane-cap" role="tabpanel" aria-labelledby="set-tab-cap" hidden>
-    <div class="view-k">画面产物</div>
+    <div class="view-k">手动</div>
     <div class="view-opts">
       <button class="view-opt" id="cap-shot" type="button">截一张图</button>
       <button class="view-opt" id="cap-rec" type="button">开始录屏</button>
     </div>
-    <div class="sound-note">截库存 PNG、录屏存 MP4（设备不支持时退回 WebM），都落到「下载」目录。录屏期间右上常驻一条提示，点那颗红方块随时结束；键盘上仍是 P / P P。</div>
+    <div class="view-k">精选路线 · 10 秒成片</div>
+    <div class="cap-routes" id="cap-routes"></div>
+    <div class="sound-note">点一条路线：3 秒倒计时后瞬移到起点，自动录 10 秒，并在预设高光时刻抓一张海报帧。录制期间驾驶与视角锁定，Esc 或右上红方块可提前结束。截库存 PNG、录屏存 MP4（设备不支持时退回 WebM），都落到「下载」目录。</div>
   </div>
   <!-- 配置页：把四组 localStorage 设置整包导出 / 导入。存在理由：换设备、
        换端口、重装主屏图标（删图标会清空这个 Web App 的本地数据）之后，
@@ -348,6 +352,32 @@
     <input class="cfg-file" type="file" id="cfg-file" accept=".json,application/json" aria-label="选择配置文件">
     <div class="cfg-status" id="cfg-status">还没有导出或导入</div>
     <div class="sound-note">导出的文件里是四组设置：声音（开关与音量）、视角（镜头模式与机位预设）、手感（全部滑杆）、手感页上次停在哪一栏。文件很小，AirDrop / iCloud 传到手机再导入即可。导入会覆盖本机同名设置并自动刷新一次。</div>
+  </div>
+</div>
+
+<!-- 精选路线倒计时：点路线后盖在画面上，不属于 WebGL 画布，所以不会被
+     录进成片。倒计时结束自动消失，录制期间只剩右上录屏条与 Esc。 -->
+<div class="cine-overlay" id="cine-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="cine-name">
+  <div class="cine-card">
+    <div class="cine-k">10 秒成片 · 准备中</div>
+    <div class="cine-count" id="cine-count">3</div>
+    <div class="cine-name" id="cine-name">路线名</div>
+    <div class="cine-blurb" id="cine-blurb">亮点说明</div>
+    <button class="cine-cancel" id="cine-cancel" type="button">取消</button>
+  </div>
+</div>
+
+<!-- 成片结果卡：录完才出现，分享 / 补存海报帧 / 关闭 -->
+<div class="cap-result" id="cap-result" hidden role="dialog" aria-labelledby="cap-result-title">
+  <div class="cap-result-card">
+    <div class="cap-result-title" id="cap-result-title">成片已保存</div>
+    <div class="cap-result-meta" id="cap-result-meta"></div>
+    <div class="cap-result-note" id="cap-result-note"></div>
+    <div class="cap-result-acts">
+      <button class="view-opt" id="cap-share" type="button">分享</button>
+      <button class="view-opt" id="cap-save-hero" type="button">保存海报帧</button>
+      <button class="view-opt" id="cap-result-close" type="button">关闭</button>
+    </div>
   </div>
 </div>
 <style>
@@ -870,6 +900,137 @@ input, textarea, [contenteditable] {
   line-height: 1.45;
   color: rgba(226,207,166,0.8);
 }
+/* 精选路线卡：名称 + 10s 角标一行，亮点说明与气候标签各占一整行。
+   角标放右上，和「这是一段固定 10 秒的产物」这件事绑定。 */
+.cap-routes { display: flex; flex-direction: column; gap: 6px; padding-bottom: 2px; }
+.cap-route {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  padding: 8px 9px;
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 9px;
+  background: rgba(255,255,255,0.04);
+  color: rgba(233,230,223,0.9);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+.cap-route:hover { background: rgba(255,255,255,0.1); border-color: rgba(226,207,166,0.5); }
+.cap-route:disabled { opacity: 0.45; cursor: default; }
+.cap-route-name { font-size: 11px; letter-spacing: 0.02em; }
+.cap-route-badge {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(226,207,166,0.16);
+  color: rgba(226,207,166,0.95);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+}
+.cap-route-blurb {
+  grid-column: 1 / -1;
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: rgba(233,230,223,0.55);
+}
+.cap-route-cli {
+  grid-column: 1 / -1;
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
+  color: rgba(233,230,223,0.4);
+}
+/* 倒计时与结果卡都是 DOM 覆盖层，不在 WebGL 画布上，不会被录进成片 */
+.cine-overlay,
+.cap-result {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(6,7,10,0.42);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+.cine-overlay[hidden],
+.cap-result[hidden] { display: none; }
+.cine-card {
+  min-width: 220px;
+  padding: 20px 22px 16px;
+  border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 18px;
+  background: rgba(10,11,14,0.78);
+  color: var(--text);
+  font-family: var(--mono);
+  text-align: center;
+  pointer-events: auto;
+}
+.cine-k { font-size: 9.5px; letter-spacing: 0.12em; color: rgba(233,230,223,0.5); }
+.cine-count {
+  margin: 6px 0 2px;
+  font-size: 42px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: rgba(240,232,214,0.96);
+}
+.cine-name { font-size: 13px; letter-spacing: 0.04em; }
+.cine-blurb { margin-top: 4px; font-size: 9.5px; line-height: 1.45; color: rgba(233,230,223,0.55); }
+.cine-cancel {
+  margin-top: 14px;
+  padding: 6px 16px;
+  border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 999px;
+  background: rgba(255,255,255,0.06);
+  color: rgba(233,230,223,0.8);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.cine-cancel:hover { background: rgba(255,255,255,0.12); }
+.cap-result-card {
+  width: min(320px, 100%);
+  padding: 16px 16px 14px;
+  border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 16px;
+  background: rgba(10,11,14,0.86);
+  color: var(--text);
+  font-family: var(--mono);
+  pointer-events: auto;
+}
+.cap-result-title { font-size: 12px; letter-spacing: 0.04em; }
+.cap-result-meta { margin-top: 4px; font-size: 9.5px; color: rgba(226,207,166,0.9); }
+.cap-result-note {
+  margin-top: 6px;
+  font-size: 9px;
+  line-height: 1.45;
+  color: rgba(233,230,223,0.5);
+  word-break: break-all;
+}
+.cap-result-acts { display: flex; gap: 6px; margin-top: 12px; }
+.cap-result-acts .view-opt[hidden] { display: none; }
+/* 电影模式：倒计时与录制期间收起会挡画面的 HUD，保留右上录屏条
+   （红方块是提前结束的触屏出口）。画布本身也不收指针事件。 */
+body.is-cine .hud-title,
+body.is-cine .hud-helpbar,
+body.is-cine .hud-climatebar,
+body.is-cine .hud-mode,
+body.is-cine .help-panel,
+body.is-cine .climate-panel,
+body.is-cine .sound-panel,
+body.is-cine #follow-btn,
+body.is-cine #settings-btn { opacity: 0; pointer-events: none; }
+/* .hud-helpbar .hud-btn / .hud-climate 自己声明了 pointer-events: auto，
+   容器上的 none 挡不住它们——透明后的降落、说明、气候按钮仍然可点。
+   必须把子元素本身也按住，否则倒计时里点一下就开始降落，成片全歪。 */
+body.is-cine .hud-btn,
+body.is-cine .hud-climate { pointer-events: none; }
+body.is-cine #scene { pointer-events: none; }
+
 /* 总开关关掉：下面两组压暗但仍可点（先关总开关再调音量是常见顺序） */
 .sound-panel.is-muted .sound-body > *:not(:first-child) { opacity: 0.4; }
 /* 开关：一个 34×19 的胶囊，滑钮走位。状态只认 aria-checked——读屏、
@@ -1290,6 +1451,6 @@ input, textarea, [contenteditable] {
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261121x"></script>
+<script type="module" src="./main.js?v=20261124b"></script>
 </body>
 </html>
