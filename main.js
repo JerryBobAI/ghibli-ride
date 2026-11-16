@@ -7,10 +7,10 @@ import { buildWorld } from './world.js?v=20261124j';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
-  CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt,
+  CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt, viewFor,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
   routeById, climateLabel,
-} from './src/lib/capture-routes.js?v=20261124l';
+} from './src/lib/capture-routes.js?v=20261125g';
 
 // 场景意图：吉卜力式卡通渲染。照片级那套（PBR + 间接光 + 浅景深）在这里全部关掉，
 // 换成另一套「假」：平涂色阶 + 背面外扩描边 + 有形的体积云 + 强逆光。
@@ -2460,7 +2460,13 @@ boot(
       }
     } catch { /* 隐私模式 / localStorage 禁用：用默认正面 */ }
     // ?route QA：机位角跟着路线走，但不写回 localStorage（截图不该改用户设置）。
-    if (qpRoute) viewYaw = wrapPi(qpRoute.yaw);
+    // 竖屏（宽高比 < 1）自动换成该路线那套竖屏机位；?vy / ?vp 只给 QA 微调
+    // 机位用（度数），不落盘、也不参与录制。
+    if (qpRoute) {
+      const v = viewFor(qpRoute, innerWidth / Math.max(1, innerHeight));
+      viewYaw = wrapPi(v.yaw + (Number(qp.get('vy')) || 0) * Math.PI / 180);
+      viewPitch = v.pitch + (Number(qp.get('vp')) || 0) * Math.PI / 180;
+    }
     const saveViewPreset = () => {
       try { localStorage.setItem(VIEW_KEY, JSON.stringify({ yaw: viewYaw })); } catch { }
     };
@@ -3754,15 +3760,19 @@ boot(
       keys.clear();
     };
 
+    // 当前画幅：录制 / 截图都按它挑横屏还是竖屏那套机位。
+    const currentAspect = () => camera.aspect || (innerWidth / Math.max(1, innerHeight));
+
     const applyRouteLook = (route) => {
       setFollow(true);
       // 机位预设只写内存，不落盘：截图不该悄悄改掉用户的「视角」设置。
-      viewYaw = wrapPi(route.yaw);
+      const view = viewFor(route, currentAspect());
+      viewYaw = wrapPi(view.yaw);
       viewYawOff = 0;
-      viewPitch = 0;
+      viewPitch = view.pitch;
       lastLookMs = -1e9;
-      fovTarget = TUNING.fovBase;
-      fovNow = TUNING.fovBase;
+      fovTarget = view.fov || TUNING.fovBase;
+      fovNow = fovTarget;
       if (route.climate) {
         for (const dim of ['season', 'weather', 'light']) {
           try {
@@ -3964,7 +3974,7 @@ boot(
       clearInterval(cine.timer);
       const route = cine.route;
       // 精确对齐：倒计时期间掉帧会让 flightT 落后一小截，录制第一帧必须是 u0。
-      flightT = flightTForU(route.u);
+      flightT = flightTForU(Number.isFinite(cine.u0) ? cine.u0 : route.u);
       routeLegEnd = flightT / lapSec + 1e6;
       driveOff.set(0, 0, 0);
       driveYaw = 0; driveLift = 0; bankNow = 0; boost = 0;
@@ -4014,12 +4024,17 @@ boot(
       if (pTapTimer) { clearTimeout(pTapTimer); pTapTimer = 0; }
       shotPending = false;
       pinLapForCine();
-      const uPre = ((((route.u - CINE_PRE_SEC / lapSec) % 1) + 1) % 1);
+      const view = viewFor(route, currentAspect());
+      const u0 = view.u;
+      const uPre = ((((u0 - CINE_PRE_SEC / lapSec) % 1) + 1) % 1);
       enterAirAt(uPre, route.ring);
       applyRouteLook(route);
       cine = {
         route,
         phase: 'countdown',
+        // 起手环位在点击时就定下：倒计时里转屏幕也不会换一套 u，否则
+        // 预滚已经按旧 u 飞过，开录再瞬移一次。
+        u0,
         t0: performance.now(),
         saved,
         timer: 0,

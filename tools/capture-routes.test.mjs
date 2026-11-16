@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sanitize } from '../climate.js';
 import {
-  CAPTURE_ROUTES, CINE_PRE_SEC, CINE_DUR_SEC,
+  CAPTURE_ROUTES, CINE_PRE_SEC, CINE_DUR_SEC, viewFor,
   routeById, climateLabel, routeDur, speedAt, shapeAt, shapeMean, flightSecAt,
 } from '../src/lib/capture-routes.js';
 
@@ -73,7 +73,33 @@ test('路线数据是只读的，防止 UI / QA 顺手改坏', () => {
   for (const r of CAPTURE_ROUTES) {
     assert.ok(Object.isFrozen(r), `${r.id} 未冻结`);
     assert.ok(Object.isFrozen(r.climate), `${r.id} 的 climate 未冻结`);
+    if (r.portrait) assert.ok(Object.isFrozen(r.portrait), `${r.id} 的 portrait 未冻结`);
   }
+});
+
+test('viewFor：横屏用原机位，竖屏用覆盖并逐字段回落', () => {
+  for (const r of CAPTURE_ROUTES) {
+    const wide = viewFor(r, 1.78);
+    assert.equal(wide.yaw, r.yaw, `${r.id} 横屏 yaw 不该被改`);
+    assert.equal(wide.pitch, 0);
+    assert.equal(wide.fov, 0);
+    assert.equal(wide.u, r.u);
+    const tall = viewFor(r, 390 / 844);
+    assert.ok(Number.isFinite(tall.yaw), `${r.id} 竖屏 yaw 非法`);
+    assert.equal(tall.u, r.u, `${r.id} 竖屏默认不改起点`);
+    if (r.portrait) {
+      if (Number.isFinite(r.portrait.yaw)) assert.equal(tall.yaw, r.portrait.yaw);
+      assert.ok(Number.isFinite(tall.pitch) && Number.isFinite(tall.fov));
+    } else {
+      assert.equal(tall.yaw, r.yaw, `${r.id} 没有竖屏覆盖时应回落横屏 yaw`);
+    }
+  }
+  // 边界：宽高比缺失 / 非法时按横屏处理，不炸
+  for (const a of [undefined, 0, NaN, -1, 1]) {
+    assert.equal(viewFor(CAPTURE_ROUTES[0], a).yaw, CAPTURE_ROUTES[0].yaw);
+  }
+  assert.equal(viewFor(null, 0.5).yaw, 0);
+  assert.equal(viewFor({ yaw: 0.7, u: 0.2, portrait: { fov: 56 } }, 0.5).fov, 56);
 });
 
 test('routeById 只认自有键', () => {

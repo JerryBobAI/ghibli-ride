@@ -341,7 +341,7 @@
     </div>
     <div class="view-k">精选路线 · 每条自带节奏</div>
     <div class="cap-routes" id="cap-routes"></div>
-    <div class="sound-note">点一条路线：3 秒倒计时后瞬移到起点，自动录 8~13 秒（每条时长与速度节奏不同），并在预设高光时刻抓一张海报帧。录制时航线速度固定 1×，不受设置里的倍率影响；录制期间驾驶与视角锁定，Esc 或右上红方块可提前结束。截库存 PNG、录屏存 MP4（设备不支持时退回 WebM），都落到「下载」目录。</div>
+    <div class="sound-note">点一条路线：3 秒倒计时后瞬移到起点，自动录 8~13 秒（每条时长与速度节奏不同），并在预设高光时刻抓一张海报帧。竖屏下每条路线会换成对应机位（横竖屏构图不同）；录制时航线速度固定 1×，不受设置里的倍率影响；录制期间驾驶与视角锁定，Esc 或右上红方块可提前结束。截库存 PNG、录屏存 MP4（设备不支持时退回 WebM），都落到「下载」目录。</div>
   </div>
   <!-- 配置页：把四组 localStorage 设置整包导出 / 导入。存在理由：换设备、
        换端口、重装主屏图标（删图标会清空这个 Web App 的本地数据）之后，
@@ -1460,6 +1460,6 @@ body.is-cine #scene { pointer-events: none; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261125e"></script>
+<script type="module" src="./main.js?v=20261125h"></script>
 </body>
 </html>
