@@ -2527,6 +2527,18 @@ boot(
         const arc = (x) => Math.pow(Math.max(0, x) / 6.95, 1.9) * 1.35;
         const slope = (x) => (x <= 0 ? 0
           : 1.35 * 1.9 / 6.95 * Math.pow(x / 6.95, 0.9));
+        // 羽片配色必须和翼板顶点色走同一条展向过渡（板面 4.4 开始转青、
+        // 6.6 全青）。早先羽片晚转、只掺 85%，翼尖的青膜被一层奶油色
+        // 盖住，远看整片翼背都是黄的。提亮也只给 tan 段——青段乘 1.3
+        // 会发白，反而更像掉色；后缘压一档同理，和板面共用一套。
+        const tipK = (x) => THREE.MathUtils.smoothstep(x, 4.4, 6.6);
+        const wingCol = (x, z, bright) => {
+          const k = tipK(x);
+          cc.copy(MB.wing.color).lerp(MB.tip.color, k);
+          cc.multiplyScalar(1 + (1 - k) * (bright - 1));
+          cc.multiplyScalar(1 - THREE.MathUtils.smoothstep(z, 0.1, 2.4) * 0.26);
+          return cc;
+        };
         // 顶面的真实高度。翼面是 Shape 挤出的粗三角剖分：阵向弧只写在
         // 三个角顶点上，一个三角面能从翼根一直铺到翼尖——面内是**平面**，
         // 中段比解析的 0.24+arc(x) 能高出 0.2。按解析高度锚羽片，整片
@@ -2600,8 +2612,7 @@ boot(
             // 和翼板顶点色同一条「根 tan → 尖青绿」+「后缘压一档」
             // 比翼板的顶点色晚一点、少一点地掺青：羽片浮在板面上，跟着
             // 板面在 4.4 就转青会先于底下的贴图变绿，翼尖读成一条苔痕。
-            cc.copy(MB.wing.color).lerp(MB.tip.color, THREE.MathUtils.smoothstep(x, 5.0, 6.9) * 0.85);
-            cc.multiplyScalar(1.0 - THREE.MathUtils.smoothstep(z, 0.1, 2.4) * 0.26);
+            wingCol(x, z, 1.0);
             const len = len0 * (0.88 + h1(seed * 1.7) * 0.24);
             samples.push({
               p: P.clone(), n: N.clone(), dir: D.clone(),
@@ -2638,8 +2649,7 @@ boot(
           // 比翼板底色亮一档：同色系的平面羽片叠在平面上等于没叠，
           // 只有明度差能把「片」从「板」里拉出来。亮一点也正合羽面的读法
           // （贴图里画的长羽本来就是近白的）。
-          cc.copy(MB.wing.color).lerp(MB.tip.color, THREE.MathUtils.smoothstep(x, 5.0, 6.9) * 0.85);
-          cc.multiplyScalar(1.30);
+          wingCol(x, z, 1.30);
           const len = COVER.len * (0.78 + h1(i * 1.7 + 3) * 0.44);
           // 羽尖略有散开（不是一排排平行线），远看才像绒
           const dv = new THREE.Vector3((h1(i * 5.1 + 9) - 0.5) * 0.40, 0, 1).normalize();
@@ -2669,7 +2679,7 @@ boot(
           const s = slope(x);
           const t = 0.24 + h1(i * 4.9 + 19) * 0.26;
           N.set(s + (h1(i * 2.7 + 61) - 0.5) * 0.22, -1, -t).normalize();
-          cc.copy(MB.wing.color).lerp(MB.tip.color, THREE.MathUtils.smoothstep(x, 5.0, 6.9) * 0.85);
+          wingCol(x, z, 1.0);
           const len = UNDER.len * (0.78 + h1(i * 1.3 + 71) * 0.44);
           const dv = new THREE.Vector3((h1(i * 5.7 + 83) - 0.5) * 0.40, 0, 1).normalize();
           P.set(x, surfaceY(x, z) - 0.48, z).addScaledVector(dv, len * 0.5);
@@ -2725,8 +2735,7 @@ boot(
                 const hh = h1(i * 13.7 + k * 3.9 + tier * 91.1);
                 N.set(outX + (hh - 0.5) * 0.12, -0.18, outZ + (h1(i * 9.3 + k + tier * 41) - 0.5) * 0.12).normalize();
                 const len = 0.30 + hh * 0.14;
-                cc.copy(MB.wing.color).lerp(MB.tip.color, THREE.MathUtils.smoothstep(x, 5.0, 6.9) * 0.85);
-                cc.multiplyScalar(0.97);
+                wingCol(x, z, 0.97);
                 P.set(x, yTop - 0.07 - tier * 0.165, z);
                 samples.push({
                   p: P.clone(), n: N.clone(), dir: dv,
@@ -2750,8 +2759,7 @@ boot(
                 // 羽面法线朝上（底面朝下）再往板外偏一点：整片贴着板沿
                 // 往外淌，羽尖垂过侧壁，俯视时才有越出轮廓的毛尖。
                 N.set(outX * 0.35, down ? -1 : 1, outZ * 0.35).normalize();
-                cc.copy(MB.wing.color).lerp(MB.tip.color, THREE.MathUtils.smoothstep(x, 5.0, 6.9) * 0.85);
-                cc.multiplyScalar(down ? 0.95 : 1.02);
+                wingCol(x, z, down ? 0.95 : 1.02);
                 // 中心往板内缩，羽尖只探出约 len/4——探太多会变成一圈锯齿
                 const inset = len * 0.25;
                 P.set(
