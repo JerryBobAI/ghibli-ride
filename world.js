@@ -7,7 +7,7 @@
 // 城堡/民居/树用「模板几何 + 实例变换」合批。
 import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
-import { buildYardGrass } from './yardGrass.js?v=20261121o';
+import { buildYardGrass } from './yardGrass.js?v=20261121p';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -422,6 +422,8 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
   //   3) 水面：菲涅尔天空反射 + 涟漪 + 太阳碎光
   // 共用同一个函数的理由很实际——云影在地面、房子、树上的位置必须严丝合缝，
   // 各写各的就会在接缝处裂开一条「云影没盖到树」的亮线。
+  // 上次拖尾落点：heroTick 用它判「移动够远才记新点」
+  const heroLast = new THREE.Vector3(0, -9999, 0);
   const WU = {
     uTime: { value: 0 },
     // 直接引用天空的太阳方向，不再 clone：光柱、天空、世界三方必须是同一个
@@ -430,6 +432,12 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
     // 主角世界坐标：main.js 每帧 copy(bird.position)，草坪用它做「拨草」。
     // 初始丢到 1 万米外——没接线时推开逻辑天然不激活。
     uHero: { value: new THREE.Vector3(0, -9999, 0) },
+    // 拨草拖尾：主角走过的最近 12 个落点，w=权重随龄期衰减——
+    // 痕迹停留 ~2s 缓慢弹回，不是瞬时消失。由 buildWorld 返回的
+    // heroTick(pos, dt) 每帧推进（替代裸 copy）。
+    uHeroTrail: {
+      value: Array.from({ length: 12 }, () => new THREE.Vector4(0, -9999, 0, 0)),
+    },
     uCloud: { value: 0.76 },   // 云影最深压到这一档
     uDebugClass: { value: 0 },
     // 季节分级：默认全 0，夏天基线一个像素都不动。
@@ -2167,6 +2175,24 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
     windmills,
     flags,
     uniforms: WU,       // main.js 每帧推进 uTime：云影与涟漪都靠它
+    // 主角每帧推进（替代裸 copy）：uHero 跟随 + 拖尾落点记录/衰减。
+    // 移动 ≥0.45m 记一个新点（权重 1.0），所有点每帧按 1.8s 半衰——
+    // 走过的痕迹停留 ~2s 弹回；站立时不记新点，uHero 当前点单独
+    // 保证脚边草持续分开。
+    heroTick(pos, dt) {
+      WU.uHero.value.copy(pos);
+      const trail = WU.uHeroTrail.value;
+      const decay = Math.pow(0.5, Math.max(dt, 0) / 1.8);
+      for (let i = 0; i < trail.length; i++) trail[i].w *= decay;
+      if (heroLast.distanceTo(pos) >= 0.45) {
+        heroLast.copy(pos);
+        let bi = 0, bw = Infinity;
+        for (let i = 0; i < trail.length; i++) {
+          if (trail[i].w < bw) { bw = trail[i].w; bi = i; }
+        }
+        trail[bi].set(pos.x, pos.y, pos.z, 1.0);
+      }
+    },
     waterY: WATER_Y,
     heightAt,
     // 院子里挡路的地物（井 / 马厩 / 草垛）：落地后走路用，别让鸟穿过去。
