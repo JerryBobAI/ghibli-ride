@@ -677,8 +677,18 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
               // 起，近矮山露出的上半截进碎石带，远山的三段交界也随之更紧。
               float scree = smoothstep(200.0, 280.0, my) * (1.0 - smoothstep(400.0, 470.0, my))
                           * (0.78 + gul * 0.5);
+              // 陡壁裸岩：坡度 >~60°（vWNrm.y<0.42 起算）草挂不住，碎石灰从
+              // y≈150 渗入——只作增强不作覆盖，矮山的上段层次不能被抹平。
+              float steep = 1.0 - smoothstep(0.42, 0.62, vWNrm.y);
+              scree = max(scree, steep * 0.32 * smoothstep(150.0, 240.0, my));
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.66, 0.64, 0.59), clamp(scree, 0.0, 1.0) * 0.68 * mBand);
-              float mSnow = smoothstep(500.0, 518.0, my);
+              // 雪帽地形化：真实雪山雪线不是水平环——沟谷里雪堆积下探、山脊上
+              // 雪线抬高。低频大起伏（167m 波长 ±45m）定大形状，冲沟条纹只给
+              // ±12m 细锯齿——大块雪帽 + 大锯齿才是背景画的雪山，高频碎边读作脏；
+              // 陡壁砍 75%（崖壁断雪要干脆，残雪太细碎像裂纹）。
+              float gv = vn2(vWPos.xz * 0.006 + vec2(3.1, 9.4)) - 0.5;
+              float sLine = 500.0 - gv * 90.0 - gul * 24.0;
+              float mSnow = smoothstep(sLine, sLine + 26.0, my) * (1.0 - steep * 0.75);
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.98), mSnow * mBand);
             }
           }`;
