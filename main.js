@@ -2511,7 +2511,8 @@ boot(
       //    翼面看的——品红探针里每片只剩一条几像素的细划痕，叠四排也只是
       //    把翼面磨毛，出不了层次。
       // 能立住的是**后缘**：羽片沿法线后倾、羽尖抬离板面，从任何角度都在
-      // 轮廓外多出一圈真正的绒边；翼面前 2/3 只留一排低伏覆羽，细羽交给贴图。
+      // 轮廓外多出一圈真正的绒边。翼背中段交给下面的随机覆羽层，
+      // 四周的挤出侧壁交给轮廓绒边，翼腹另铺一层朝下的短羽。
       const wingShellSamples = (() => {
         const pts = shape.getPoints();
         const inside = (px, py) => {
@@ -2654,8 +2655,86 @@ boot(
           });
           cover++;
         }
-        // 翼腹不加壳：底面羽片和板面共面，掠射角下只能做成一条条细划痕，
-        // 远看像翼腹沾了草屑，撤掉反而干净。翼腹本来就只在侧滚时露一眼。
+        // ── 翼腹覆羽 ──────────────────────────────────────────────
+        // 底面和顶面只差一个挤出厚度，高度直接减 0.48；法线朝下、绕前缘
+        // 翘的方向也反过来（后倾要给 -z，羽尖才往板外垂）。翼腹只在滚转
+        // 时露脸，但那一露就是整片光板——和翼背是同一种「板」的读法。
+        const UNDER = { n: 2200, tries: 12000, x0: 0.12, x1: 6.84, len: 0.30 };
+        let under = 0;
+        for (let i = 0; i < UNDER.tries && under < UNDER.n; i++) {
+          const x = UNDER.x0 + h1(i * 2.9 + 31) * (UNDER.x1 - UNDER.x0);
+          const zFront = -1.90, zBack = -baseAt(x);
+          const z = zFront + h1(i * 6.1 + 47) * (zBack - zFront);
+          if (!inside(x, -z)) continue;
+          const s = slope(x);
+          const t = 0.24 + h1(i * 4.9 + 19) * 0.26;
+          N.set(s + (h1(i * 2.7 + 61) - 0.5) * 0.22, -1, -t).normalize();
+          cc.copy(MB.wing.color).lerp(MB.tip.color, THREE.MathUtils.smoothstep(x, 5.0, 6.9) * 0.85);
+          const len = UNDER.len * (0.78 + h1(i * 1.3 + 71) * 0.44);
+          const dv = new THREE.Vector3((h1(i * 5.7 + 83) - 0.5) * 0.40, 0, 1).normalize();
+          P.set(x, surfaceY(x, z) - 0.48, z).addScaledVector(dv, len * 0.5);
+          samples.push({
+            p: P.clone(), n: N.clone(), dir: dv,
+            len, wid: len * (0.58 + h1(i * 3.3 + 95) * 0.14),
+            col: cc.clone(),
+            lift: 0.045, liftJitter: 0.012, twist: 0.22,
+          });
+          under++;
+        }
+        // ── 轮廓绒边 ──────────────────────────────────────────────
+        // 翼板是挤出体，四周有一圈 0.48 高的平滑侧壁：俯视时读成一条硬
+        // 轮廓线，压坡时就是一堵光板墙。鸟翼的边缘本来全是羽尖，没有墙。
+        // 沿外轮廓撒两层半立羽片：羽面贴着侧壁（法线朝外），羽长顺着
+        // 轮廓走——前缘、翼尖、后缘齿都各自沿自己的边，才不会拧成花。
+        // 侧壁高 0.48，羽宽约 0.2，两层错开才盖得满。
+        {
+          const nPts = pts.length;
+          const OUT2 = new THREE.Vector2();
+          for (let i = 0; i < nPts; i++) {
+            const a = pts[i], b = pts[(i + 1) % nPts];
+            const ex = b.x - a.x, ey = b.y - a.y;
+            const el = Math.hypot(ex, ey);
+            if (el < 1e-4) continue;
+            OUT2.set(-ey / el, ex / el);
+            const mx = (a.x + b.x) * 0.5, my = (a.y + b.y) * 0.5;
+            // 多边形绕向不靠猜：中点往外探一步，探到里面就翻过来
+            if (inside(mx + OUT2.x * 0.05, my + OUT2.y * 0.05)) OUT2.multiplyScalar(-1);
+            // 世界坐标的外法线（shape.y → world -z）
+            const outX = OUT2.x, outZ = -OUT2.y;
+            const steps = Math.max(1, Math.round(el / 0.15));
+            for (let k = 0; k < steps; k++) {
+              const f = (k + 0.5) / steps;
+              const x = a.x + ex * f, z = -(a.y + ey * f);
+              if (x < 0.30) continue;              // 翼根埋在身体里
+              // 羽流顺轮廓走，且统一朝后：世界切向的 z 分量为负就翻转
+              let tx = ex / el, tz = -ey / el;
+              if (tz < 0) { tx = -tx; tz = -tz; }
+              const dv = new THREE.Vector3(
+                tx + (h1(i * 7.1 + k * 2.3) - 0.5) * 0.18,
+                -0.06 + h1(i * 5.9 + k * 4.7) * 0.10,
+                tz,
+              ).normalize();
+              const yTop = 0.24 + arc(x);
+              // 侧壁高 0.48，羽片是两头尖的梭形（中段最宽、两端收成点），
+              // 理论宽度盖不住整条墙——两层必留一道中缝。三层错开，
+              // 各层宽度再放宽一档，墙才从顶到底都是毛。
+              for (let tier = 0; tier < 3; tier++) {
+                const hh = h1(i * 13.7 + k * 3.9 + tier * 91.1);
+                N.set(outX + (hh - 0.5) * 0.12, -0.18, outZ + (h1(i * 9.3 + k + tier * 41) - 0.5) * 0.12).normalize();
+                const len = 0.30 + hh * 0.14;
+                cc.copy(MB.wing.color).lerp(MB.tip.color, THREE.MathUtils.smoothstep(x, 5.0, 6.9) * 0.85);
+                cc.multiplyScalar(0.97);
+                P.set(x, yTop - 0.07 - tier * 0.165, z);
+                samples.push({
+                  p: P.clone(), n: N.clone(), dir: dv,
+                  len, wid: len * (0.58 + h1(i * 4.1 + k * 1.7 + tier * 7) * 0.16),
+                  col: cc.clone(),
+                  lift: 0.020, liftJitter: 0.008, twist: 0.24,
+                });
+              }
+            }
+          }
+        }
         return samples;
       })();
 
