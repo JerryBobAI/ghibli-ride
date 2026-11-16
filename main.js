@@ -4378,6 +4378,136 @@ boot(
       }
     }
 
+    // ── 接地影 ──────────────────────────────────────────────────
+    // 太阳那张 4096 阴影图摊到 2600m 是 0.63m/texel：鸟身 7m 只占 11 个 texel，
+    // 落到地上的影子是一团四米宽的糊斑，「脚踩实了没有」和「离地多高」两件事
+    // 都读不出来；而且阴影相机钉在城堡上（±1300m），飞出覆盖范围连糊斑都没了。
+    // 补一张跟着鸟走的软椭圆：影子顺着太阳方向偏出去、随高度淡出变大。
+    // 贴地时是一个有核心的实影（「落点」），飞高时摊成一片淡影（「高度读数」）。
+    //
+    // 混合用普通 alpha，颜色烘在贴图里。**别用 MultiplyBlending**——这条 HDR
+    // 管线里它不按乘法走，整片直接把画面刷成白块（坐垫 AO 那段踩过一次，这里
+    // 又复现：正片叠底版的 avg=(214,204,189)，比木台面还亮）。强度只调 opacity。
+    const BLOB = {
+      strength: 0.62,   // 贴地时的最大不透明度
+      fadeAlt: 70,      // 超过这个离地高度就完全消失
+      grow: 1.9,        // fadeAlt 处放大到几倍（影子的半影随高度变宽）
+      lift: 0.09,       // 离地抬升，避开与地形/水面的 z-fighting
+      maxPush: 9,       // 顺太阳方向偏出去的上限（m），别让影子飘出鸟身边
+    };
+    const blobTex = (() => {
+      const S = 128;
+      const c = document.createElement('canvas'); c.width = c.height = S;
+      const g = c.getContext('2d');
+      const img = g.createImageData(S, S);
+      // 影子不是黑的：天空的蓝紫反光会落进去，往冷紫偏
+      const [tr, tg, tb] = [42, 47, 68];
+      for (let y = 0; y < S; y++) {
+        for (let x = 0; x < S; x++) {
+          const dx = (x + 0.5) / S * 2 - 1, dy = (y + 0.5) / S * 2 - 1;
+          const r = Math.hypot(dx, dy);
+          // 芯（贴地那一下的实心落点）+ 外圈软收（半影）
+          const core = 1 - THREE.MathUtils.smoothstep(r, 0.16, 0.50);
+          const halo = 1 - THREE.MathUtils.smoothstep(r, 0.28, 1.0);
+          const a = r < 1 ? Math.min(1, core * 0.85 + halo * 0.55) : 0;
+          const i = (y * S + x) * 4;
+          img.data[i] = tr; img.data[i + 1] = tg; img.data[i + 2] = tb;
+          img.data[i + 3] = Math.round(a * 255);
+        }
+      }
+      g.putImageData(img, 0, 0);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace; // 画布里的颜色就是 sRGB
+      return tex;
+    })();
+    const blobMat = new THREE.MeshBasicMaterial({
+      map: blobTex,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    blobMat.opacity = 0;
+    const blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), blobMat);
+    blob.name = 'contactShadow';
+    blob.rotation.set(-Math.PI / 2, 0, 0, 'YXZ');
+    blob.frustumCulled = false;   // 位置每帧改，交给这里判断不如直接画
+    blob.renderOrder = 3;
+    blob.visible = false;
+    scene.add(blob);
+    // 按机身包围盒定尺寸：模型改了不用回来改常数（翼展不算进去，只取机身）
+    const _blobBB = new THREE.Box3().setFromObject(bird);
+    const _blobSize = _blobBB.getSize(new THREE.Vector3());
+    const BLOB_LEN = THREE.MathUtils.clamp(_blobSize.z * 0.62, 4.0, 9.0);
+    const BLOB_WID = THREE.MathUtils.clamp(_blobSize.z * 0.34, 2.6, 5.5);
+    const _blobFwd = new THREE.Vector3();
+    function updateContactShadow() {
+      const bx = bird.position.x, bz = bird.position.z;
+      _blobFwd.set(0, 0, -1).applyQuaternion(bird.quaternion);
+      const hx = _blobFwd.x, hz = _blobFwd.z;
+      const hl = Math.hypot(hx, hz) || 1;
+      const ex = hx / hl, ez = hz / hl;           // 机身长轴（水平投影）
+      const nx = -ez, nz = ex;                    // 横轴
+
+      // 影子落在哪：地形/山体/城堡顶里最高的一层，但**不能高过鸟脚**。
+      // 栖息时反过来认鸟脚——heightAt 里没有那块起降木台面（它是独立的小平台），
+      // 只查地形的话影子会掉到台面下面 1.4m 去，从相机这边完全看不见。
+      const feetY = bird.position.y - STAND_OFF;
+      const perched = restPhase === 'ground';
+      // 起降架是独立小方板，不在 heightAt / groundAt 里；起飞抬脚的瞬间鸟还在
+      // 台面上方，影子得继续贴着台面，否则会先掉到板下 1.4m 去（判定同走路那段）
+      const onDeck = Math.max(Math.abs(bx - PAD_POS.x), Math.abs(bz - PAD_POS.z)) <= PAD_DECK_HALF;
+      const surf = (x, z) => {
+        if (perched) return feetY;
+        // 水面：heightAt 在水下是湖盆（-40m 级），水皮固定在 y=0
+        const g = world.heightAt(x, z) < -2
+          ? Math.min(Math.max(0, groundAt(x, z)), feetY)
+          : Math.min(groundAt(x, z), feetY);
+        // PAD_STAND 是鸟**原点**的高度（落地时 bird.position.y 直接取它），
+        // 台面板顶要减掉腹下那段 STAND_OFF
+        if (onDeck) return Math.max(g, Math.min(PAD_STAND - STAND_OFF, feetY));
+        return g;
+      };
+      const wet = world.heightAt(bx, bz) < -2 && groundAt(bx, bz) < 0.5;
+      // 椭圆有大小，逐点取最高：只查中心的话，斜坡上会有一半埋进地形
+      const half = BLOB_LEN * 0.5;
+      let top = surf(bx, bz);
+      for (let i = 0; i < 4; i++) {
+        const s = i === 0 ? 1 : i === 1 ? -1 : 0;
+        const t = i === 2 ? 1 : i === 3 ? -1 : 0;
+        const px = bx + ex * half * s + nx * half * 0.6 * t;
+        const pz = bz + ez * half * s + nz * half * 0.6 * t;
+        const h = surf(px, pz);
+        if (h > top) top = h;
+      }
+
+      // 离地高度：鸟原点在腹下 1.62m，脚底才是「贴地」
+      const alt = Math.max(0, bird.position.y - STAND_OFF - top);
+      const k = THREE.MathUtils.clamp(1 - alt / BLOB.fadeAlt, 0, 1);
+      if (k <= 0.001) { blob.visible = false; return; }
+      blob.visible = true;
+
+      // 半影随高度摊开，同时整体变淡——真实的软阴影就是这么过渡的
+      const grow = 1 + (BLOB.grow - 1) * (1 - k);
+      const sx = BLOB_LEN * grow, sz = BLOB_WID * grow;
+      blob.scale.set(sx, sz, 1);
+      blob.rotation.y = Math.atan2(-ez, ex);
+
+      // 影子顺着太阳方向偏出去。高度 h 的点，影子落在 h/tan(仰角) 处；
+      // sunDir 指向太阳（单位向量），所以水平分量取负、再除以 y（=sin 仰角）。
+      // 高度用**机身**而不是脚底：贴地时脚底 h=0，影子会整个被鸟身压住，
+      // 只剩「看不见」；按机身高度算，日落前仰角 20° 时能偏出两三米——
+      // 再多就和脚脱节了，读成「鸟浮着、地上另有一块黑」，所以只取 0.55 份。
+      // 飞高以后按物理会偏到几十上百米去（早就淡成一片了），这里封顶，
+      // 让影子始终留在鸟身边，读起来还是「它的影子」。
+      const hUp = alt + STAND_OFF * 0.55;
+      const sunH = Math.max(0.22, Math.hypot(sunDir.x, sunDir.z) || 0.22);
+      const push = Math.min(hUp / Math.max(0.14, sunDir.y), BLOB.maxPush);
+      const ox = -sunDir.x / sunH * push, oz = -sunDir.z / sunH * push;
+      blob.position.set(bx + ox, top + (wet ? 0.12 : BLOB.lift), bz + oz);
+
+      blobMat.opacity = BLOB.strength * k * k * (wet ? 0.7 : 1);
+    }
+
     function update(t, dt = 0) {
       // 起降/落地段的速度由航线独占，这里只给环境音一个「慢下来了」的近似值；
       // 空中每帧由下面的 vDrv 覆盖。
@@ -5595,6 +5725,9 @@ boot(
         shafts[i].uniforms.uAlign.value = 0.55 + 0.45 * align;
         shafts[i].uniforms.uTime.value = t;
       }
+
+      // 接地影跟着的是「鸟的最终位置」，必须放在所有写 bird.position 的段之后
+      updateContactShadow();
 
       // 太阳跟着城堡（阴影相机要覆盖固定目标），但方向固定
       sun.target.position.set(0, 150, 0);
