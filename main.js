@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261121d';
+import { buildWorld } from './world.js?v=20261121e';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -4867,7 +4867,9 @@ boot(
   // 结果刷新后一直是静的——用户读到的是「默认配乐怎么关了」。v2 迁移时
   // 只带 master / amb / bgmVol，bgm 回到默认的「开」；以后照常记住。
   const OLD_KEY = 'ghibli-ride.sound.v1';
-  const DEF = { master: true, bgm: true, amb: true, bgmVol: 1 };
+  // ui = 界面提示音（按钮 / 开关 / 页签 / 面板开合 / 滑杆），uiVol 单独调；
+  // 它不受「环境音」「配乐」开关牵连，只听总开关——这是操作反馈，不是氛围声。
+  const DEF = { master: true, bgm: true, amb: true, ui: true, bgmVol: 1, uiVol: 0.7 };
   const S = { ...DEF };
   try {
     const raw = localStorage.getItem(KEY);
@@ -4889,6 +4891,7 @@ boot(
       }
     }
     S.bgmVol = Math.min(1, Math.max(0, S.bgmVol));
+    S.uiVol = Math.min(1, Math.max(0, S.uiVol));
   } catch { /* 隐私模式：用默认值 */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } };
 
@@ -4985,11 +4988,14 @@ boot(
     master: document.getElementById('sw-master'),
     bgm: document.getElementById('sw-bgm'),
     amb: document.getElementById('sw-amb'),
+    ui: document.getElementById('sw-ui'),
   };
   const volBgm = document.getElementById('vol-bgm');
   const volBgmV = document.getElementById('vol-bgm-v');
   const volAmb = document.getElementById('vol-amb');
   const volAmbV = document.getElementById('vol-amb-v');
+  const volUi = document.getElementById('vol-ui');
+  const volUiV = document.getElementById('vol-ui-v');
   const pct = (v) => `${Math.round(v * 100)}%`;
   const ambVol = () => window.__tuning?.get('ambience') ?? 0.55;
 
@@ -5000,6 +5006,8 @@ boot(
     const av = ambVol();
     if (volAmb) volAmb.value = String(av);
     if (volAmbV) volAmbV.textContent = pct(av);
+    if (volUi) volUi.value = String(S.uiVol);
+    if (volUiV) volUiV.textContent = pct(S.uiVol);
     // 总开关关掉时把下面两组压暗：还能点，但一眼看出「这一区现在不发声」
     panel?.classList.toggle('is-muted', !S.master);
   };
@@ -5008,12 +5016,14 @@ boot(
     get master() { return S.master; },
     get bgm() { return S.bgm; },
     get amb() { return S.amb; },
+    get ui() { return S.ui; },
     get bgmVol() { return S.bgmVol; },
     get ambVol() { return ambVol(); },
+    get uiVol() { return S.uiVol; },
     // silent = 只同步状态：配乐那一套已经自己改完了音量，不该再回头触发一次动作
     set(k, v, silent = false) {
       if (!(k in DEF)) return;
-      if (k === 'bgmVol') v = Math.min(1, Math.max(0, v));
+      if (k === 'bgmVol' || k === 'uiVol') v = Math.min(1, Math.max(0, v));
       S[k] = v;
       save();
       paint();
@@ -5061,9 +5071,20 @@ boot(
   // QA / 调试把手：直接开设置到指定页，不用模拟两次点击
   window.__settings = { toggle, setTab, tab: () => curTab, syncView };
 
-  sws.master?.addEventListener('click', () => window.__sound.set('master', !S.master));
+  // 总开关 / 界面音效「打开」的那一下：点击前的委托音被开关自己静音了，
+  // 所以状态落定后补一记「开」的提示——不然开启这两个开关看起来毫无回音。
+  sws.master?.addEventListener('click', () => {
+    const on = !S.master;
+    window.__sound.set('master', on);
+    if (on) window.__ambience?.ui?.('toggle-on');
+  });
   sws.bgm?.addEventListener('click', () => window.__sound.set('bgm', !S.bgm));
   sws.amb?.addEventListener('click', () => window.__sound.set('amb', !S.amb));
+  sws.ui?.addEventListener('click', () => {
+    const on = !S.ui;
+    window.__sound.set('ui', on);
+    if (on) window.__ambience?.ui?.('toggle-on');
+  });
   volBgm?.addEventListener('input', () => {
     window.__sound.set('bgmVol', +volBgm.value);
     window.__ambience?.tick?.({ k: Math.round(+volBgm.value * 4) });
@@ -5072,6 +5093,11 @@ boot(
     window.__tuning?.set('ambience', +volAmb.value);
     paint();
     window.__ambience?.tick?.({ k: Math.round(+volAmb.value * 4) });
+  });
+  volUi?.addEventListener('input', () => {
+    window.__sound.set('uiVol', +volUi.value);
+    // 界面音量自己也要有回音：用新音量播一记滑杆 tick
+    window.__ambience?.tick?.({ k: Math.round(+volUi.value * 4) });
   });
 
   addEventListener('keydown', (e) => {
@@ -5650,50 +5676,117 @@ boot(
     return capDest.stream;
   };
 
-  // 设置滑杆的「嗒」：木琴式的短音（三角波基音 + 正弦泛音），音高按滑杆
-  // 位置落在五声音阶上，拖起来是悦耳的滴答而不是电子哔声。走独立的
-  // uiGain 直连 destination：它是界面反馈，不该被「环境音」开关静音；
-  // 总声音开关仍然一票否决。35ms 的最小间隔防拖拽时糊成噪音。
+  // 界面提示音：滑杆、按钮、开关、页签、面板开合各有一声短音。
+  // 音色统一（三角波基音 + 正弦泛音），音高落在五声音阶上——听感是木琴 /
+  // 风铃，不是电子哔声。走独立的 uiGain 直连 destination：这是操作反馈，
+  // 不该被「环境音」「配乐」开关牵连；总开关与「界面音效」开关一票否决。
+  // 28ms 的最小间隔防连续拖动 / 连点糊成噪音。
   let uiGain = null;
   let tickCount = 0;
-  let lastTickAt = -1;
-  const tick = ({ k = 0 } = {}) => {
-    if (!built || hidden || !ctx) return;
-    if (window.__sound?.master === false) return;
-    if (ctx.state !== 'running') { ctx.resume?.(); return; }
-    const t0 = ctx.currentTime;
-    if (t0 - lastTickAt < 0.05) return;
-    lastTickAt = t0;
-    tickCount++;
-    if (!uiGain) {
-      uiGain = ctx.createGain();
-      uiGain.gain.value = 1;
-      uiGain.connect(ctx.destination);
-    }
-    // A5 B5 D6 E6 G6：五声音阶，相邻取值的音高差听得出但不刺耳
-    const scale = [880, 987.77, 1174.66, 1318.51, 1567.98];
-    const f = scale[Math.abs(Math.round(k)) % scale.length];
-    const g = ctx.createGain();
-    g.connect(uiGain);
-    g.gain.setValueAtTime(0, t0);
-    g.gain.linearRampToValueAtTime(0.055, t0 + 0.004);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.075);
+  let uiCount = 0;
+  let lastUiAt = -1;
+
+  const UI_VOICE = {
+    tap:          { notes: [523.25],           dur: 0.075, gain: 0.045 },
+    tab:          { notes: [783.99],           dur: 0.06,  gain: 0.042 },
+    key:          { notes: [739.99],           dur: 0.07,  gain: 0.04 },
+    'toggle-on':  { notes: [659.25, 987.77],   dur: 0.1,   gap: 0.055, gain: 0.052 },
+    'toggle-off': { notes: [659.25, 440.0],    dur: 0.1,   gap: 0.055, gain: 0.048 },
+    open:         { notes: [392.0, 587.33],    dur: 0.15,  gap: 0.05,  gain: 0.05 },
+    close:        { notes: [523.25, 349.23],   dur: 0.12,  gap: 0.04,  gain: 0.044 },
+  };
+
+  const tone = (f, at, dur, gain) => {
     const o = ctx.createOscillator();
     o.type = 'triangle';
-    o.frequency.value = f;
+    o.frequency.setValueAtTime(f, at);
+    const g = ctx.createGain();
+    g.connect(uiGain);
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.linearRampToValueAtTime(gain, at + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
     o.connect(g);
-    o.start(t0); o.stop(t0 + 0.08);
+    o.start(at);
+    o.stop(at + dur + 0.02);
+    // 八度泛音：钟琴的「亮」，也让短音在手机小喇叭上更容易听见
     const o2 = ctx.createOscillator();
     o2.type = 'sine';
-    o2.frequency.value = f * 2;
+    o2.frequency.setValueAtTime(f * 2, at);
     const g2 = ctx.createGain();
     g2.connect(uiGain);
-    g2.gain.setValueAtTime(0, t0);
-    g2.gain.linearRampToValueAtTime(0.018, t0 + 0.003);
-    g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.045);
+    g2.gain.setValueAtTime(0.0001, at);
+    g2.gain.linearRampToValueAtTime(gain * 0.3, at + 0.003);
+    g2.gain.exponentialRampToValueAtTime(0.0001, at + dur * 0.6);
     o2.connect(g2);
-    o2.start(t0); o2.stop(t0 + 0.05);
+    o2.start(at);
+    o2.stop(at + dur);
   };
+
+  const ui = (kind = 'tap', { k = 0 } = {}) => {
+    if (!built) { if (!build()) return; }
+    if (hidden || !ctx) return;
+    if (window.__sound?.master === false || window.__sound?.ui === false) return;
+    if (ctx.state !== 'running') { ctx.resume?.()?.catch?.(() => {}); return; }
+    const t0 = ctx.currentTime;
+    if (t0 - lastUiAt < 0.028) return;
+    lastUiAt = t0;
+    uiCount++;
+    if (kind === 'tick') tickCount++;
+    if (!uiGain) {
+      uiGain = ctx.createGain();
+      uiGain.gain.value = 0.7;
+      uiGain.connect(ctx.destination);
+    }
+    // 每次发声前同步音量：拖「界面音量」时下一记立刻按新音量响
+    const vol = Math.max(0, Math.min(1, window.__sound?.uiVol ?? 0.7));
+    uiGain.gain.setTargetAtTime(vol, t0, 0.01);
+    if (kind === 'tick') {
+      // A5 B5 D6 E6 G6：音高跟着滑杆位置走，拖起来是「滴滴答答」
+      const scale = [880, 987.77, 1174.66, 1318.51, 1567.98];
+      tone(scale[Math.abs(Math.round(k)) % scale.length], t0, 0.075, 0.055);
+      return;
+    }
+    const v = UI_VOICE[kind] || UI_VOICE.tap;
+    v.notes.forEach((f, i) => tone(f, t0 + i * (v.gap || 0), v.dur, v.gain * (i ? 0.82 : 1)));
+  };
+
+  const tick = ({ k = 0 } = {}) => ui('tick', { k });
+
+  // 全局委托：新加的控件只要还是 button / a / input[type=range] / .sw /
+  // [aria-expanded]，就自动有对应的声音，不必逐个接线。
+  const cueFor = (el) => {
+    if (!(el instanceof Element)) return null;
+    if (el.closest('.splash')) return null;   // 启动页有自己的起风声
+    const sw = el.closest('.sw');
+    if (sw) return sw.getAttribute('aria-checked') === 'true' ? 'toggle-off' : 'toggle-on';
+    if (el.closest('.set-tab')) return 'tab';
+    const exp = el.closest('[aria-expanded]');
+    if (exp) return exp.getAttribute('aria-expanded') === 'true' ? 'close' : 'open';
+    if (el.closest('input[type="range"]')) return 'tick';
+    if (el.closest('button, a, [role="button"]')) return 'tap';
+    return null;
+  };
+  window.addEventListener('pointerdown', (e) => {
+    const kind = cueFor(e.target);
+    if (kind) ui(kind, { k: 2 });
+  }, { capture: true, passive: true });
+
+  // 键盘操作也出声，但别把 WASD / 升降 / 俯冲这些持续驾驶键变成打字机。
+  const KEY_CUES = new Set([
+    'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6',
+    'KeyL', 'KeyT', 'KeyI', 'KeyO', 'KeyR', 'KeyM', 'KeyP', 'Comma', 'Escape', 'Enter', 'Tab',
+  ]);
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!KEY_CUES.has(e.code)) return;
+    if (e.code === 'Escape') {
+      const anyOpen = document.querySelector(
+        '.sound-panel:not([hidden]), .climate-panel:not([hidden]), .help-panel:not([hidden])');
+      if (anyOpen) ui('close');
+      return;
+    }
+    ui('tap', { k: 2 });
+  }, { capture: true, passive: true });
 
   // QA 把手：headless 里没有真手势，靠它手动建图并读实际增益。
   window.__ambience = {
@@ -5703,8 +5796,10 @@ boot(
     captureStream,
     step,
     tick,
+    ui,
     get steps() { return stepCount; },
     get ticks() { return tickCount; },
+    get uis() { return uiCount; },
     levels: () => ({
       master: master?.gain.value ?? 0,
       windMid: windMid?.gain.value ?? 0,
