@@ -647,6 +647,42 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
             float nz2 = vn2(vWPos.xz * 0.115 + 23.0);
             diffuseColor.rgb *= mix(1.0, 1.0 + (nz - 0.5) * 0.30 + (nz2 - 0.5) * 0.12, fade);
           }`;
+        if (mode === 'mountain') {
+          // 高山色带（只打在 MAT.mountain 上，丘陵/城堡山是 terrain 材质不受影响）：
+          // 山脚绿（顶点色林线，不动）→ 山腰碎石灰 → 雪白硬边。
+          // 边线不是水平的：低频噪声沿世界 xz 扰动 ±38m，水平直边一眼程序生成。
+          // 过渡带 18m 在 3km 外 ≈ 3px，读成硬边——「雪白硬边」要的就是这个脆度。
+          // 距离门 800~1400m：近山的肩峰圈最近可以伸到 1.3km（baseR 700 大山脚
+          // + rad-380），门太高会让同画面里的山「近的灰平、远的分层」。
+          // 雪线固定在世界 y≈500：近山峰顶 260~720，约一半戴帽——「有的山戴雪
+          // 有的不戴」比全员雪帽更像背景画。
+          body += `
+          {
+            float mBand = smoothstep(800.0, 1400.0, vWDist);
+            if (mBand > 0.001) {
+              float mEdge = vn2(vWPos.xz * 0.011 + vec2(7.7, 2.3)) - 0.5;
+              float my = vWPos.y + mEdge * 76.0;
+              // 碎石灰带：比岩体**更亮更暖**——岩体是冷灰蓝（cRock+雾），碎石带
+              // 暖棕灰，冷暖一拉开矮山（无雪帽）才有中段层次。0.68 的强度在
+              // 蓝灰岩上读作「露了一条碎石坡」，在浅灰岩上也至少动一档明度。
+              // 冲沟扇纹：噪声横坐标取「坡向切向」（33m 波长的等高线向条纹）、
+              // 纵坐标取高度（250m 波长，纵向近乎恒定）——出来的是沿坡向走的
+              // 竖向沟纹，碎石坡的辨识度全在这几道扇面上。
+              vec3 nrmXZ = vec3(vWNrm.x, 0.0, vWNrm.z);
+              float sl = max(length(nrmXZ), 1e-3);
+              vec2 tang = vec2(-nrmXZ.z, nrmXZ.x) / sl;
+              float gul = vn2(vec2(dot(vWPos.xz, tang) * 0.03, my * 0.004)) - 0.5;
+              // 窗 200~440：矮近山（rad 圈最近的肩峰，距相机 <1km）露出段只有
+              // y 0~340——窗太高时这些山整段罩不到，读成一块灰平板。压到 200
+              // 起，近矮山露出的上半截进碎石带，远山的三段交界也随之更紧。
+              float scree = smoothstep(200.0, 280.0, my) * (1.0 - smoothstep(400.0, 470.0, my))
+                          * (0.78 + gul * 0.5);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.66, 0.64, 0.59), clamp(scree, 0.0, 1.0) * 0.68 * mBand);
+              float mSnow = smoothstep(500.0, 518.0, my);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.98), mSnow * mBand);
+            }
+          }`;
+        }
       }
 
       body = DBG + body + DBG_END;
@@ -748,7 +784,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
   patchWorld(MAT.v, 'solid');
   // 和 MAT.v 共用一个程序（同一个 'solid' 模式、同一段 shader），
   // 只是 gradientMap 这个 uniform 不同——toon 的色阶是 uniform 采样，不是宏。
-  patchWorld(MAT.mountain, 'solid');
+  patchWorld(MAT.mountain, 'mountain');
   patchWorld(MAT.water, 'water');
 
   const group = new THREE.Group();
