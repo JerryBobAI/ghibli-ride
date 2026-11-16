@@ -171,6 +171,13 @@
       <div class="help-row help-kb"><span class="help-key">⌘ + 双指上下</span><span class="help-dsc">升降</span></div>
       <div class="help-row help-kb"><span class="help-key">⌘ + 双指左右</span><span class="help-dsc">转向</span></div>
       <div class="help-row help-kb"><span class="help-key">⌘ + ⇧ + 双指上下</span><span class="help-dsc">油门</span></div>
+      <div class="help-row help-touch"><span class="help-key">左指拖 · 竖</span><span class="help-dsc">升降（推多快爬多快，松手停住）</span></div>
+      <div class="help-row help-touch"><span class="help-key">左指拖 · 横</span><span class="help-dsc">侧翼（压坡转弯）</span></div>
+      <div class="help-row help-touch"><span class="help-key">右指拖</span><span class="help-dsc">转视野</span></div>
+      <div class="help-row help-touch"><span class="help-key">右指长按</span><span class="help-dsc">鼓翼加速（按住，移动即取消）</span></div>
+      <div class="help-row help-touch"><span class="help-key">右指双击</span><span class="help-dsc">收翅减速（三档，最低档再双击展翅）</span></div>
+      <div class="help-row help-touch"><span class="help-key">双手各点一下</span><span class="help-dsc">俯冲</span></div>
+      <div class="help-row help-touch"><span class="help-key">双手各点两下</span><span class="help-dsc">盘旋一周（半径见设置）</span></div>
     </div>
     <div class="help-grp">
       <div class="help-grp-k">视角</div>
@@ -861,6 +868,11 @@ input, textarea, [contenteditable] {
 @media (min-width: 721px) and (pointer: fine) {
   .help-kb { display: grid; }
 }
+/* 触屏专用手势行：桌面上没有，触屏上才出现（和 .help-kb 正好互补）。 */
+.help-touch { display: none; }
+@media (hover: none) and (pointer: coarse) {
+  .help-touch { display: grid; }
+}
 @media (max-width: 720px) {
   .hud-helpbar { right: 16px; bottom: 14px; gap: 6px; }
   .help-panel {
@@ -1174,6 +1186,6 @@ input, textarea, [contenteditable] {
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261121f"></script>
+<script type="module" src="./main.js?v=20261121g"></script>
 </body>
 </html>
