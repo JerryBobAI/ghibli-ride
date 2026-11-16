@@ -326,9 +326,12 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
         float lean = aParams.z;               // 都有自己的方向，草坪才有碎边
         float width = aParams.w;
 
-        // 两处塌缩先算完，再决定这根草到底长多高
+        // 两处塌缩先算完，再决定这根草到底长多高。
+        // 塌缩带外推到 160~260：院带直径 140m，站在一头看另一头恰好
+        // 落进旧的 120 起收区——画面中景出现「草越长越秃」的滑动带。
+        // 160 内满高后全院读作连续草毯；巡航 330m 依旧完全塌缩
         float dist = distance(cameraPosition, aOffset);
-        float collapse = (1.0 - smoothstep(120.0, 200.0, dist)) * (1.0 - uSnow);
+        float collapse = (1.0 - smoothstep(160.0, 260.0, dist)) * (1.0 - uSnow);
         if (h * collapse <= 0.0001) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         h *= collapse;
 
@@ -360,9 +363,10 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
         vTint = aTintHue.x;
         vHue = aTintHue.y;
         // 跳亮只留给近处：孤立的 1~2 像素草叶上，色阶的「一步」读作
-        // 闪烁的亮噪点。边界放到 45~150m——收早了中景草叶只剩暗根色，
-        // 会塌成一片灰绿断层（35~110 的旧边界就栽在这里）
-        float near = 1.0 - smoothstep(45.0, 150.0, dist);
+        // 闪烁的亮噪点。边界放到 45~180m——收早了中景草叶只剩暗根色，
+        // 会塌成一片灰绿断层（35~110 的旧边界就栽在这里）；塌缩外推
+        // 到 160 后，180~260 的远处新草叶把跳亮压死防闪烁
+        float near = 1.0 - smoothstep(45.0, 180.0, dist);
         // 亮带 = 波峰带：与倒伏共用同一份 gust，伏得最狠的那条草整条
         // 跳亮——麦浪的「浪」一半靠倒伏、一半靠这条移动的亮带
         vWave = gust * near;
