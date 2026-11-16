@@ -27,6 +27,14 @@ export async function boot(options, build) {
   const width = window.innerWidth;
   const height = window.innerHeight;
 
+  // 真机单变量对照开关：`?noshadow` / `?nobloom`。
+  // iPhone 上没有 WebGL 计时器查询，唯一能测的就是 `?perf` 的帧时长。想找出
+  // 每帧 70ms 花在哪一段，只能一次关掉一样、读三个数对比。两个都不传时行为
+  // 与原来完全一致（不传 ≠ 关）。注意必须在这里关阴影：材质的着色器编译发生在
+  // 首帧，那时 shadowMap.enabled 已经是最终值，关得晚会白编译一遍带阴影的版本。
+  const DIAG_SHADOW = !params.has('noshadow');
+  const DIAG_BLOOM = !params.has('nobloom');
+
   const renderer = new THREE.WebGLRenderer({
     antialias: false,
     alpha: false,
@@ -42,7 +50,7 @@ export async function boot(options, build) {
   // 那一帧写死的 inline 高度会把画面截短，底部露出一条页面背景（用户看到
   // 的「竖屏底部黑边」）。缓冲区尺寸仍然由 resize 校正，只是不再钉住显示尺寸。
   renderer.setSize(width, height, false);
-  renderer.shadowMap.enabled = options.shadows !== false;
+  renderer.shadowMap.enabled = options.shadows !== false && DIAG_SHADOW;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   document.body.prepend(renderer.domElement);
 
@@ -57,7 +65,9 @@ export async function boot(options, build) {
   if (options.lookAt) camera.lookAt(...options.lookAt);
 
   const governor = createGovernor(renderer, options.quality || {});
-  const pipeline = createPipeline(renderer, scene, camera, options.pipeline || {});
+  const pipeOpts = { ...(options.pipeline || {}) };
+  if (!DIAG_BLOOM) pipeOpts.bloom = { ...(pipeOpts.bloom || {}), enabled: false };
+  const pipeline = createPipeline(renderer, scene, camera, pipeOpts);
 
   // `?perf` 角标：真机上唯一能读到帧率的手段（Safari 不给 WebGL 计时器查询）。
   // 截图模式不要，免得污染出片。
