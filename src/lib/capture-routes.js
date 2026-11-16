@@ -109,12 +109,13 @@ const route = (def) => Object.freeze({
 // u 也允许覆盖：竖屏取景需要时，可以从环上另一个位置起手飞同一段。
 const PORTRAIT_MAX_ASPECT = 0.92;
 export function viewFor(entry, aspect) {
-  const base = { yaw: entry?.yaw ?? 0, pitch: 0, fov: 0, u: entry?.u ?? 0 };
+  // pitch 横屏也能给：湖面低飞压低高度后城堡会顶上画框，必须往下压一点。
+  const base = { yaw: entry?.yaw ?? 0, pitch: Number.isFinite(entry?.pitch) ? entry.pitch : 0, fov: 0, u: entry?.u ?? 0 };
   const p = entry?.portrait;
   if (!p || !(aspect > 0 && aspect < PORTRAIT_MAX_ASPECT)) return base;
   return {
     yaw: Number.isFinite(p.yaw) ? p.yaw : base.yaw,
-    pitch: Number.isFinite(p.pitch) ? p.pitch : 0,
+    pitch: Number.isFinite(p.pitch) ? p.pitch : base.pitch,
     fov: Number.isFinite(p.fov) && p.fov > 0 ? p.fov : 0,
     u: Number.isFinite(p.u) ? p.u : base.u,
   };
@@ -179,15 +180,19 @@ export const CAPTURE_ROUTES = Object.freeze([
     ring: 1,
     u: 0.52,
     hero: 5.4,
-    // 横屏机位右转 36°：原来整屏是湖对岸的山，现在湖在前、堡在后
-    yaw: 0.628,
+    // 横屏机位右转 36°：原来整屏是湖对岸的山，现在湖在前、堡在后；
+    // 压低高度后城堡会顶到画框上沿，再右转 14° 并下俯 10°，落回左三分之一
+    yaw: 0.872,
+    pitch: 0.175,
     dur: 13,
-    pace: 1.2,
+    // 湖圈一圈只有 3.6km（1× 巡航 202km/h），1.2 倍率读出来是「没速度」；
+    // 1.7 → 平均 344km/h，配合压低到水面以上 60m，前景才有掠过的风感
+    pace: 1.7,
     speed: SHAPE_HOVER,
     climate: { season: 'summer', weather: 'clear', light: 'afternoon' },
     // 竖屏机位：横屏那条水平岸线在竖屏里会把下半屏留成一片空水，
     // 压低 8° 让河道斜穿画面，两岸一起入框。
-    portrait: { yaw: 0.848, pitch: -0.14 },
+    portrait: { yaw: 1.301, pitch: -0.14 },
   }),
   route({
     id: 'winter-loop',
@@ -215,7 +220,8 @@ export const CAPTURE_ROUTES = Object.freeze([
     // 转过来后主堡落左三分之一、秋林压满前景
     yaw: 2.247,
     dur: 12,
-    pace: 1.15,
+    // 同上：湖圈太小，1.15 太温吞；1.5 → 平均 304km/h
+    pace: 1.5,
     speed: SHAPE_HOVER,
     climate: { season: 'autumn', weather: 'clear', light: 'golden' },
     // 竖屏机位：再右转 16.4°，主堡留在左三分之一
