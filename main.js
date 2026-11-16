@@ -2460,31 +2460,32 @@ boot(
       // 五根而不是四根：中间三根最长、外缘两根收短，尾端才读成一把「扇」，
       // 四根等长时远看像钉耙。每根中段沿展开方向弯 0.14~0.2，直三角是钉子，
       // 带弧度的羽片在追尾机位才立得起来。
+      // [根 x, 根 y, 尖 x, 尖 y, 根宽, 弯度]
+      // 羽尖的展向（x）间距必须拉匀：两根羽尖 x 挨在一起时，追尾机位里
+      // 它们会糊成一片「蹼」，五根反而比四根更不像手指。
+      // 提到 IIFE 外面：后面的羽片壳要沿这五个形状撒羽，得共用同一份轮廓。
+      const PRIM_SPEC = [
+        [6.80, -1.12, 8.10, -1.42, 0.54, 0.10],
+        [6.48, -1.62, 7.62, -2.30, 0.70, 0.16],
+        [6.06, -2.02, 7.10, -3.00, 0.74, 0.18],
+        [5.56, -2.40, 6.52, -3.58, 0.66, 0.16],
+        [5.10, -2.68, 5.92, -3.90, 0.48, 0.12],
+      ];
+      const primShapes = PRIM_SPEC.map(([ax, ay, bx, by, w0, bend]) => {
+        const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy);
+        const nx = -dy / L, ny = dx / L;
+        // 两侧从羽根经控制点收到羽尖：控制点同时带「宽度」和「弯度」两个
+        // 偏移量，弯度沿同一侧法线叠在宽度上，羽片就整体朝展开方向弓出去。
+        const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5;
+        const sh = new THREE.Shape();
+        sh.moveTo(ax + nx * w0, ay + ny * w0);
+        sh.quadraticCurveTo(mx + nx * (w0 + bend), my + ny * (w0 + bend), bx, by);
+        sh.quadraticCurveTo(mx + nx * (bend - w0), my + ny * (bend - w0), ax - nx * w0, ay - ny * w0);
+        sh.closePath();
+        return sh;
+      });
       const primGeo = (() => {
-        // [根 x, 根 y, 尖 x, 尖 y, 根宽, 弯度]
-        // 羽尖的展向（x）间距必须拉匀：两根羽尖 x 挨在一起时，追尾机位里
-        // 它们会糊成一片「蹼」，五根反而比四根更不像手指。
-        const spec = [
-          [6.80, -1.12, 8.10, -1.42, 0.54, 0.10],
-          [6.48, -1.62, 7.62, -2.30, 0.70, 0.16],
-          [6.06, -2.02, 7.10, -3.00, 0.74, 0.18],
-          [5.56, -2.40, 6.52, -3.58, 0.66, 0.16],
-          [5.10, -2.68, 5.92, -3.90, 0.48, 0.12],
-        ];
-        const shapes = spec.map(([ax, ay, bx, by, w0, bend]) => {
-          const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy);
-          const nx = -dy / L, ny = dx / L;
-          // 两侧从羽根经控制点收到羽尖：控制点同时带「宽度」和「弯度」两个
-          // 偏移量，弯度沿同一侧法线叠在宽度上，羽片就整体朝展开方向弓出去。
-          const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5;
-          const sh = new THREE.Shape();
-          sh.moveTo(ax + nx * w0, ay + ny * w0);
-          sh.quadraticCurveTo(mx + nx * (w0 + bend), my + ny * (w0 + bend), bx, by);
-          sh.quadraticCurveTo(mx + nx * (bend - w0), my + ny * (bend - w0), ax - nx * w0, ay - ny * w0);
-          sh.closePath();
-          return sh;
-        });
-        const g = new THREE.ExtrudeGeometry(shapes, { depth: 0.16, bevelEnabled: false });
+        const g = new THREE.ExtrudeGeometry(primShapes, { depth: 0.16, bevelEnabled: false });
         g.rotateX(-Math.PI / 2);
         g.translate(0, -0.16, 0);
         // 和翼面同一条展向弧，否则飞羽会和翼尖错开一截
@@ -2497,11 +2498,74 @@ boot(
         }
         pa.needsUpdate = true;
         g.computeVertexNormals();
+        // UV 重排：ExtrudeGeometry 默认拿 shape 坐标当 UV，五根羽会各自
+        // 落在贴图的不同角落，什么都对不上。这里按「离哪根羽轴最近」把
+        // 每个顶点投到那根羽的局部坐标：u = 羽根→羽尖，v = 横向 0..1。
+        // 羽面就有一张顺着羽轴走的羽枝贴图，掠射角下光板也不会发玻璃。
+        const ua = g.attributes.uv;
+        for (let i = 0; i < pa.count; i++) {
+          const vx = pa.getX(i), vy = -pa.getZ(i);   // shape 的 y = world -z
+          let bestF = 0, bestD = Infinity;
+          for (let f = 0; f < PRIM_SPEC.length; f++) {
+            const [ax2, ay2, bx2, by2] = PRIM_SPEC[f];
+            const dx = bx2 - ax2, dy = by2 - ay2, L2 = dx * dx + dy * dy || 1;
+            const t = Math.max(0, Math.min(1, ((vx - ax2) * dx + (vy - ay2) * dy) / L2));
+            const d = Math.hypot(vx - (ax2 + dx * t), vy - (ay2 + dy * t));
+            if (d < bestD) { bestD = d; bestF = f; }
+          }
+          const [ax2, ay2, bx2, by2, w02] = PRIM_SPEC[bestF];
+          const dx = bx2 - ax2, dy = by2 - ay2, L = Math.hypot(dx, dy) || 1;
+          const along = ((vx - ax2) * dx + (vy - ay2) * dy) / (L * L);
+          const lat = ((vx - ax2) * (-dy / L) + (vy - ay2) * (dx / L)) / (w02 || 1);
+          ua.setXY(i, THREE.MathUtils.clamp(along, 0, 1), THREE.MathUtils.clamp(lat * 0.5 + 0.5, 0, 1));
+        }
+        ua.needsUpdate = true;
         return g;
+      })();
+      // 指羽贴图：白底 + 偏暗的羽枝 + 提亮的羽轴。乘在青色基色上，
+      // 近看是一根羽毛而不是一块塑料；均值贴着白色，远看不改大色块。
+      // 羽片壳是平的，掠射角下会缩成一条边——板面自己带纹，这个角度
+      // 才不至于又回到「玻璃板」。
+      const primTex = (() => {
+        const cv = document.createElement('canvas');
+        cv.width = 256; cv.height = 128;
+        const g2 = cv.getContext('2d');
+        g2.fillStyle = '#ffffff';
+        g2.fillRect(0, 0, 256, 128);
+        // 羽枝：从羽轴斜着扫向羽尖
+        for (let x = -18; x < 280; x += 7) {
+          for (const s of [-1, 1]) {
+            g2.beginPath();
+            g2.moveTo(x, 64);
+            g2.lineTo(x + 15, 64 + s * 62);
+            g2.strokeStyle = 'rgba(84,110,104,0.18)';
+            g2.lineWidth = 2.2;
+            g2.stroke();
+          }
+        }
+        // 羽轴：一条横贯的浅亮线（u 从羽根到羽尖）
+        g2.strokeStyle = 'rgba(255,255,255,0.85)';
+        g2.lineWidth = 5;
+        g2.beginPath(); g2.moveTo(0, 64); g2.lineTo(256, 64); g2.stroke();
+        // 羽根压一点、羽尖提亮
+        const grd = g2.createLinearGradient(0, 0, 256, 0);
+        grd.addColorStop(0, 'rgba(0,0,0,0.10)');
+        grd.addColorStop(0.85, 'rgba(0,0,0,0)');
+        grd.addColorStop(1, 'rgba(255,255,255,0.18)');
+        g2.fillStyle = grd;
+        g2.fillRect(0, 0, 256, 128);
+        const tex = new THREE.CanvasTexture(cv);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        return tex;
       })();
       // 初级飞羽是整只鸟结构色最该出手的地方：细长、曲面，镜头一掠就整根
       // 翻色，和蜂鸟「指尖闪一下」的读法一致。整根都染，不套遮罩。
-      const primMat = addSheen(toonC(0x7db4a1), 1.0, '1.0');
+      // 基色必须压到翼尖的同一种青（MB.tip）：早先那档浅薄荷在正午光下
+      // 被提成近白，五根指羽和身后的深青翼膜像两个部件。镶边强度也从
+      // 1.0 收到 0.65——薄板整根泛光会把青色再洗亮一档，又离开翼尖了。
+      const primMat = addSheen(toonC(0x4b8d82, { map: primTex }), 0.65, '1.0');
 
       // ── 翼面羽片壳 ────────────────────────────────────────────
       // 铺满翼面试过两版，都不行，原因不是「平板做不了羽片」：
@@ -2524,9 +2588,11 @@ boot(
           }
           return hit;
         };
-        const arc = (x) => Math.pow(Math.max(0, x) / 6.95, 1.9) * 1.35;
+        // 几何本身把展向弧 clamp 在翼尖（x=6.95）：初级飞羽伸到 8.1，
+        // 不 clamp 的话解析高度比实际高出 0.4，指尖的羽片全悬在空中。
+        const arc = (x) => Math.pow(Math.min(Math.max(0, x), 6.95) / 6.95, 1.9) * 1.35;
         const slope = (x) => (x <= 0 ? 0
-          : 1.35 * 1.9 / 6.95 * Math.pow(x / 6.95, 0.9));
+          : 1.35 * 1.9 / 6.95 * Math.pow(Math.min(x, 6.95) / 6.95, 0.9));
         // 羽片配色必须和翼板顶点色走同一条展向过渡（板面 4.4 开始转青、
         // 6.6 全青）。早先羽片晚转、只掺 85%，翼尖的青膜被一层奶油色
         // 盖住，远看整片翼背都是黄的。提亮也只给 tan 段——青段乘 1.3
@@ -2771,6 +2837,111 @@ boot(
                   col: cc.clone(),
                   lift: 0.012, liftJitter: 0.006, twist: 0.30,
                 });
+              }
+            }
+          }
+        }
+        // ── 初级飞羽（指尖五根）的羽片壳 ──────────────────────────
+        // 翼背已经铺满短羽，指尖这五根还是五片光滑的挤出板：近看像五根
+        // 塑料指套，表面一道纹都没有，颜色又比翼尖亮一档，和青色翼膜
+        // 完全脱节。顶面、底面各铺一层顺羽轴的小羽片，再沿每根的轮廓
+        // 加一圈越过边缘的外沿羽，指尖才读成「长飞羽」而不是「手套」。
+        // 颜色不套 wingCol 的展向渐变：这五根本身就该是青色，羽片和
+        // primMat 同一个基色，只做明度抖动，近看才是同一根羽上的毛。
+        {
+          const IN = new THREE.Vector2();
+          for (let fi = 0; fi < PRIM_SPEC.length; fi++) {
+            const [ax, ay, bx, by] = PRIM_SPEC[fi];
+            const poly = primShapes[fi].getPoints();
+            const inPoly = (px, py) => {
+              let hit = false;
+              for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+                const xi = poly[i].x, yi = poly[i].y, xj = poly[j].x, yj = poly[j].y;
+                if ((yi > py) !== (yj > py)
+                  && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) hit = !hit;
+              }
+              return hit;
+            };
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+            for (const q of poly) {
+              minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
+              minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
+            }
+            // 羽轴方向：shape 的 y 在世界里是 -z
+            const aL = Math.hypot(bx - ax, by - ay) || 1;
+            const ux = (bx - ax) / aL, uz = -(by - ay) / aL;
+            const teal = (hh) => cc.copy(MB.tip.color).multiplyScalar(0.92 + hh * 0.18);
+            // 顶面 / 底面：撒点铺羽。指羽只有 0.16 厚，两面各来一层，
+            // 滚转时露出的底面才不会又变回光板。羽片必须比翼背那层更细：
+            // 指羽本身只有一米多长，用 0.3 的羽片会把它整根吞掉，五个
+            // 指瓣糊成一个绒球，剪影上「手」的读法就没了。
+            for (let i = 0; i < 220; i++) {
+              const px = minX + h1(i * 2.3 + fi * 17.1) * (maxX - minX);
+              const py = minY + h1(i * 4.7 + fi * 31.7) * (maxY - minY);
+              if (!inPoly(px, py)) continue;
+              const wz = -py;
+              for (let face = 0; face < 2; face++) {
+                const down = face === 1;
+                const hh = h1(i * 5.9 + fi * 7.3 + face * 41.3);
+                const len = 0.13 + hh * 0.07;
+                const dv = new THREE.Vector3(
+                  ux + (h1(i * 3.1 + fi + face * 11) - 0.5) * 0.24,
+                  down ? -0.05 : 0.04,
+                  uz + (h1(i * 6.7 + fi * 3 + face * 23) - 0.5) * 0.24,
+                ).normalize();
+                N.set(
+                  -ux * 0.50 + (h1(i * 8.3 + fi + face * 5) - 0.5) * 0.24,
+                  down ? -1 : 1,
+                  -uz * 0.50 + (h1(i * 9.7 + fi + face * 13) - 0.5) * 0.24,
+                ).normalize();
+                teal(hh);
+                P.set(px, arc(px) + (down ? -0.172 : 0.012), wz)
+                  .addScaledVector(dv, len * 0.5);
+                samples.push({
+                  p: P.clone(), n: N.clone(), dir: dv,
+                  len, wid: len * (0.46 + h1(i * 2.9 + fi + face * 3) * 0.14),
+                  col: cc.clone(), lift: 0.016, liftJitter: 0.006, twist: 0.26,
+                });
+              }
+            }
+            // 轮廓外沿：指羽的剪影全是硬切线，沿每根的形状边撒半立羽，
+            // 羽尖越过边缘一撮，五根才长出毛边。
+            for (let i = 0; i < poly.length; i++) {
+              const a = poly[i], b = poly[(i + 1) % poly.length];
+              const ex = b.x - a.x, ey = b.y - a.y;
+              const el = Math.hypot(ex, ey);
+              if (el < 1e-4) continue;
+              IN.set(-ey / el, ex / el);
+              const mx = (a.x + b.x) * 0.5, my = (a.y + b.y) * 0.5;
+              if (inPoly(mx + IN.x * 0.02, my + IN.y * 0.02)) IN.multiplyScalar(-1);
+              const outX = IN.x, outZ = -IN.y;
+              const steps = Math.max(1, Math.round(el / 0.17));
+              for (let k = 0; k < steps; k++) {
+                const f = (k + 0.5) / steps;
+                const px = a.x + ex * f, wz = -(a.y + ey * f);
+                for (let face = 0; face < 2; face++) {
+                  const down = face === 1;
+                  const hh = h1(i * 3.7 + k * 5.3 + fi * 19.1 + face * 67.7);
+                  const len = 0.10 + hh * 0.05;
+                  const dv = new THREE.Vector3(
+                    outX + (h1(i * 2.1 + k * 3.7 + fi) - 0.5) * 0.20,
+                    down ? -0.07 : 0.03,
+                    outZ + 0.30,
+                  ).normalize();
+                  N.set(outX * 0.40, down ? -1 : 1, outZ * 0.40).normalize();
+                  teal(hh);
+                  const inset = len * 0.24;
+                  P.set(
+                    px - outX * inset,
+                    arc(px) + (down ? -0.172 : 0.012),
+                    wz - outZ * inset,
+                  );
+                  samples.push({
+                    p: P.clone(), n: N.clone(), dir: dv,
+                    len, wid: len * (0.46 + h1(i * 1.3 + k + fi) * 0.14),
+                    col: cc.clone(), lift: 0.008, liftJitter: 0.004, twist: 0.30,
+                  });
+                }
               }
             }
           }
