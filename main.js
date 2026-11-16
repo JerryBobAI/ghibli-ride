@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261121f';
+import { buildWorld } from './world.js?v=20261121g';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -2063,6 +2063,8 @@ boot(
         d: '油门从 1× 涨满到上限要按多久' },
       { k: 'throttleDrop', label: '松油回落', min: 0.5, max: 3, step: 0.5, unit: 's', g: '速度',
         d: '松开油门后掉速的快慢。读数＝超出巡航的那部分速度减半要几秒：调大 = 滑翔更久（缓缓减速），调小 = 一松手就回到巡航' },
+      { k: 'glideMin', label: '滑翔最低', min: 0.35, max: 0.9, step: 0.05, unit: '×', g: '速度',
+        d: '右手双击「收翅」的最低倍率；中间还有两档，三档从巡航均分到这个值（默认 0.85 / 0.70 / 0.55）。双击逐档减速，最低档再双击一次就展翅回到巡航' },
       { k: 'boostMul', label: '点鸟加速', min: 0, max: 4, step: 0.1, unit: '×', g: '速度',
         d: '点一下 / 按住鸟身那阵子的临时加速幅度' },
       { k: 'bank', label: '转向坡度', min: 0.2, max: 1.2, step: 0.02, unit: 'rad', g: '转向',
@@ -2077,6 +2079,8 @@ boot(
         d: '松手 2.5s 后，机头往航线拐回来的力度（只拐机头、不搬位置）。读数＝偏航到 900m 时把偏航拉回一半要几秒，往右拉更快；350m 以内几乎不动（固定 11.6s 半衰）' },
       { k: 'wingTurn', label: '点翼转弯', min: 0, max: 120, step: 2, unit: 'm', g: '转向',
         d: '点一下翅膀那一次侧移的幅度；26m 以下巡航上就读不出来了' },
+      { k: 'orbitRadius', label: '盘旋半径', min: 120, max: 1500, step: 20, unit: 'm', g: '转向',
+        d: '触屏「双手各点两下」自动绕一圈的半径：圆心在机头右侧，绕满 360° 回到航线。半径越大圈越大、也绕得越久；速度沿用当前空速' },
       { k: 'diveAngle', label: '俯冲角度', min: 4, max: 55, step: 1, unit: '°', g: '俯冲',
         d: '机头压下去多少度，航迹就按这个角往下扎（两者是同一个数，不再各说各的）。掉高不单独设——它由角度和时长算出来' },
       { k: 'diveDur', label: '俯冲时长', min: 0.7, max: 8, step: 0.5, unit: 's', g: '俯冲',
@@ -2137,7 +2141,12 @@ boot(
       // 松油回落半衰期（秒）：旧版写死 λ=3.2（半衰 0.22s），满油门一松手
       // 不到半秒就掉回巡航，读作「急刹」。默认 1.0s，滑翔感明显长一截。
       throttleDrop: 1.0,
+      // 触屏收翅三档的最低倍率：双击逐档减速，每档之间缓动 0.6s；
+      // 中间两档由它均分算出来，所以只存这一头。
+      glideMin: 0.55,
       bank: 0.72, yawRate: 1.15, hold: 2.5, recover: 0.55, wingTurn: 34,
+      // 双手双击彩蛋：以当前机头为切线、圆心在右侧，绕一整圈。
+      orbitRadius: 300,
       diveAngle: 15, diveDur: 1.7, diveBoost: 0.55,
       fovMin: 8, fovMax: 88, fovBase: 50, fovThr: 16, aperture: 2.8,
       // 环顾回位：lookBack = 停手后等多久开始归位（0 = 关掉），
@@ -2684,6 +2693,8 @@ boot(
       if (phase === 'descend') {
         driveOff.set(0, 0, 0); driveLift = 0; liftV = 0; liftRate = 0; liftPrevFrame = 0;
         liftBounce = 0; liftBounceV = 0; liftAtLim = false;
+        // 落地就展翅：收翅档位不该带进下一段飞行。
+        glideGear = 0; glideK = 1;
       }
       restWStart = restW;
       // 每次落地/起飞换相位：地面追尾方位重新接住（进入 ground 时置空，
@@ -2717,6 +2728,8 @@ boot(
     };
     const startLand = () => {
       if (restPhase !== 'air') return;
+      // 盘旋中按降落：先退出彩蛋，再按当前位置做进场航线。
+      if (orbit) endOrbit();
       // 已经压到下降限位时，就地落脚，不再拉出去绕圈。
       // 判据是「最近 1.5s 内压到过限位」而不是当前高度：松手后 driveLift
       // 以 ~6/s 往回收，人从松手到按 L 早就把高度还回去了；只看当前帧
@@ -3380,6 +3393,273 @@ boot(
       else if (d.mode === 'follow') setFollow(true);
     });
 
+    // ── 触屏手势（V3：只用拇指，不做同手多指）─────────────────────
+    // 左手竖拖 = 升降、横拖 = 侧翼；右手拖 = 视角、右手长按 = 鼓翼加速、
+    // 右手双击 = 收翅逐档减速；双手各单击 = 俯冲、各双击 = 盘旋一圈。
+    // 桌面鼠标完全走原来的分支，这里只接管 pointerType === 'touch'。
+    const touchPts = new Map();   // pointerId → 这根手指的状态
+    let steerPid = null;          // 正在操舵的左手手指
+    let lookPid = null;           // 正在转视野的右手手指
+    let touchSteer = 0;           // 模拟舵量 -1..1（横）
+    let touchLift = 0;            // 模拟升降 -1..1（竖）
+    let pinchState = null;        // 双指捏合：{ d0, dPrev, active }
+    let lastTap = null;           // 等判定的单击：{ hand, t, part, timer }
+    let lastDualAt = -1e9;        // 上一组「双手单击」完成的时间
+    let dualTimer = 0;            // 俯冲的仲裁延时（留 220ms 看是不是要变盘旋）
+    let glideGear = 0;            // 0 = 展翅巡航；1..3 = 逐档收翅
+    let glideK = 1;               // 当前生效的收翅倍率（缓动后的值）
+    let orbit = null;             // 盘旋彩蛋的状态；null = 不在盘旋
+    const TOUCH_DEAD = 12;        // 手指死区（px）
+    const TOUCH_FULL = 90;        // 推到这个距离就是满舵
+    const TAP_MOVE = 7;           // 超过这个位移就算拖动，不算点击
+    const TAP_MS = 250;           // 单击最长按住时间
+    const LP_MS = 350;            // 右手长按判定
+    const TAP_DELAY = 260;        // 单击等「双击 / 双手」判定的窗口
+    const DUAL_MS = 260;          // 两只手两下之间的最大间隔
+    const DUAL2_MS = 420;         // 第一组双手单击到第二组的最大间隔
+    const TAP2_MS = 340;          // 右手双击的最大间隔
+    const _orbitH = new THREE.Vector3();
+    const _orbitT = new THREE.Vector3();
+    const touchHand = (x) => (x < innerWidth / 2 ? 'L' : 'R');
+
+    // 收翅档位：0 = 1.00，三档均分到设置里的「滑翔最低」。
+    // 只存最低那一头，中间两档算出来——改最低值时三档一起跟着走。
+    const glideGears = () => {
+      const lo = THREE.MathUtils.clamp(TUNING.glideMin, 0.3, 1);
+      return [1, 1 - (1 - lo) / 3, 1 - (1 - lo) * 2 / 3, lo];
+    };
+    const setGlideGear = (g) => {
+      glideGear = ((g % 4) + 4) % 4;
+      const k = glideGears()[glideGear];
+      // 屏幕上没有速度表，这一下只能靠音高和一行字读出来。
+      window.__ambience?.ui?.(glideGear ? 'toggle-off' : 'toggle-on');
+      toast(glideGear
+        ? `收翅滑翔 · 第 ${glideGear} 档（×${k.toFixed(2)}）`
+        : '展翅巡航 · ×1.00');
+    };
+
+    // ── 盘旋彩蛋 ────────────────────────────────────────────────
+    // 以当前机头为切线、圆心在右侧，位置直接写世界系绕圆周走；
+    // 机头沿切线、固定 35° 压坡（右转 = 右翼下沉 = rotateZ 取负）。
+    // 速度沿用当前空速，所以半径越大绕得越久；一圈满了再反解回
+    // 「航线 + 驾驶偏移」，交接那一帧不跳。
+    const startOrbit = () => {
+      if (restPhase !== 'air' || orbit) return false;
+      _orbitH.copy(_dirV); _orbitH.y = 0;
+      if (_orbitH.lengthSq() < 1e-6) _orbitH.copy(_t0);
+      if (_orbitH.lengthSq() < 1e-6) _orbitH.set(1, 0, 0);
+      _orbitH.normalize();
+      const R = THREE.MathUtils.clamp(TUNING.orbitRadius, 120, 1500);
+      const v = THREE.MathUtils.clamp(speedMps > 5 ? speedMps : 120, 70, 190);
+      orbit = {
+        a0: Math.atan2(_orbitH.z, _orbitH.x),
+        a: 0,
+        age: 0,
+        R,
+        cx: bird.position.x - _orbitH.z * R,
+        cz: bird.position.z + _orbitH.x * R,
+        y: bird.position.y,
+        v,
+        w: v / R,                  // rad/s：半径越大转得越慢
+      };
+      orbit.a = orbit.a0;
+      // 彩蛋也要有个「开始了」的回执，不然点完不知道发生了什么。
+      window.__ambience?.ui?.('open');
+      toast(`盘旋一周 · 半径 ${Math.round(R)}m`);
+      return true;
+    };
+    const endOrbit = () => {
+      if (!orbit) return;
+      const u = phaseU();
+      routePointAt(u, _p);
+      routeTangentAt(u, _t0);
+      _orbitT.set(Math.cos(orbit.a), 0, Math.sin(orbit.a));
+      // 交接：世界位置反解成航线偏移 + 高度偏移 + 机头偏角。
+      // steer 归零（点翼侧移也在这里退役），免得下一帧再叠一次。
+      driveOff.set(bird.position.x - _p.x, 0, bird.position.z - _p.z);
+      driveLift = bird.position.y - _p.y;
+      steer = 0;
+      const cross = _t0.z * _orbitT.x - _t0.x * _orbitT.z;
+      const dot = _t0.x * _orbitT.x + _t0.z * _orbitT.z;
+      driveYaw = -Math.atan2(cross, dot);
+      turnIdle = 0;
+      routePickArmed = true;
+      diveAge = 99;
+      orbit = null;
+      toast('盘旋结束 · 回到航线');
+    };
+
+    // ── 单击 / 双击 / 双手的仲裁 ────────────────────────────────
+    // 触屏的单击不能立刻生效：它可能是双击（收翅）或双手单击（俯冲）的第一下。
+    // 统一等 TAP_DELAY，判定窗口过了再执行；被后一下吃掉时不执行。
+    const clearTap = (tap) => {
+      if (!tap) return;
+      if (tap.timer) { clearTimeout(tap.timer); tap.timer = 0; }
+      if (lastTap === tap) lastTap = null;
+    };
+    const applyTapAction = (tap) => {
+      if (restPhase !== 'air') {
+        if (restPhase === 'ground') startTakeoff();
+        return;
+      }
+      if (!followCam || !tap.part) return;
+      if (tap.part === 'body') boost = 1;
+      else { turnDir = tap.part === 'left' ? -1 : 1; turnAge = 0; }
+    };
+    const commitTap = (tap) => {
+      // 右手双击 = 收翅逐档减速 / 最低档再双击展翅。两下都不再当单击。
+      // 只在空中成立：落地时双击鸟身仍然应该是「叫它起飞」。
+      if (restPhase === 'air' && lastTap && lastTap.hand === 'R' && tap.hand === 'R'
+          && tap.t - lastTap.t <= TAP2_MS) {
+        const first = lastTap;
+        clearTap(first);
+        clearTap(tap);
+        setGlideGear(glideGear + 1);
+        return;
+      }
+      // 双手各点一下 = 俯冲；再叠一组 = 盘旋（把上一记俯冲撤掉）。
+      if (restPhase === 'air' && lastTap && lastTap.hand !== tap.hand
+          && tap.t - lastTap.t <= DUAL_MS) {
+        const first = lastTap;
+        clearTap(first);
+        clearTap(tap);
+        if (tap.t - lastDualAt <= DUAL2_MS) {
+          lastDualAt = -1e9;
+          if (dualTimer) { clearTimeout(dualTimer); dualTimer = 0; }
+          if (!startOrbit()) diveAge = 0;
+        } else {
+          lastDualAt = tap.t;
+          // 220ms 仲裁：第二组双手单击紧接着来时，这一记俯冲要能撤掉。
+          if (dualTimer) clearTimeout(dualTimer);
+          dualTimer = setTimeout(() => {
+            dualTimer = 0;
+            if (restPhase === 'air') diveAge = 0;
+          }, 220);
+        }
+        return;
+      }
+      // 普通单击：等一个判定窗口再执行（右手双击 / 双手单击都会在这之前吃掉它）。
+      lastTap = tap;
+      tap.timer = setTimeout(() => {
+        tap.timer = 0;
+        if (lastTap === tap) lastTap = null;
+        applyTapAction(tap);
+      }, TAP_DELAY);
+    };
+
+    // ── 触屏按下 / 移动 / 抬起 ──────────────────────────────────
+    const endTouchPt = (pt) => {
+      if (!pt) return;
+      if (pt.lpTimer) { clearTimeout(pt.lpTimer); pt.lpTimer = 0; }
+      if (pt.look && lookPid === pt.id) { lookPid = null; dragging = false; }
+      if (pt.steer && steerPid === pt.id) { steerPid = null; touchSteer = 0; touchLift = 0; }
+      if (pt.lp) { pt.lp = false; boostHold = false; }
+    };
+    const handleTouchDown = (e) => {
+      const hand = touchHand(e.clientX);
+      const pt = {
+        id: e.pointerId, hand, x0: e.clientX, y0: e.clientY,
+        x: e.clientX, y: e.clientY, moved: 0,
+        t0: performance.now(), lp: false, lpTimer: 0, look: false, steer: false, wasPinch: false,
+      };
+      touchPts.set(e.pointerId, pt);
+      dom.setPointerCapture?.(e.pointerId);
+      // 第二根手指落下：进捏合候选，两根手指各自的拖拽先停掉。
+      // 不动就仍是「双手单击」；距离一变就进捏合变焦。
+      if (touchPts.size >= 2) {
+        const [a, b] = [...touchPts.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        pinchState = { d0: d, dPrev: d, active: false };
+        endTouchPt(a); endTouchPt(b);
+        return;
+      }
+      if (restPhase !== 'air') {
+        // 不飞的时候只剩「转视野」和「点鸟起飞」，左手不做任何事。
+        if (hand === 'R') {
+          dragging = true; lookPid = e.pointerId; pt.look = true;
+          lastX = e.clientX; lastY = e.clientY;
+        }
+        return;
+      }
+      if (hand === 'L') {
+        steerPid = e.pointerId; pt.steer = true;
+        touchSteer = 0; touchLift = 0;
+        return;
+      }
+      // 右手先当「可能是视角拖动 / 长按加速」：静止 350ms 就鼓翼。
+      dragging = true; lookPid = e.pointerId; pt.look = true;
+      lastX = e.clientX; lastY = e.clientY;
+      pt.lpTimer = setTimeout(() => {
+        pt.lpTimer = 0;
+        if (!touchPts.has(pt.id) || pt.moved > 10 || pinchState) return;
+        pt.lp = true;
+        boostHold = true;
+        window.__ambience?.ui?.('tap');
+        toast('鼓翼加速');
+      }, LP_MS);
+    };
+    const handleTouchMove = (e) => {
+      const pt = touchPts.get(e.pointerId);
+      if (!pt) return;
+      const px = pt.x, py = pt.y;
+      pt.x = e.clientX; pt.y = e.clientY;
+      pt.moved = Math.max(pt.moved, Math.hypot(e.clientX - pt.x0, e.clientY - pt.y0));
+      // 双指：捏合变焦。位移超过 10px 才启用，免得把两次单击误判成捏合。
+      if (pinchState && touchPts.size >= 2) {
+        const [a, b] = [...touchPts.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (!pinchState.active && Math.abs(d - pinchState.d0) > 10) {
+          pinchState.active = true;
+          // 这两根手指都参与过捏合：抬起时都不能再算单击。
+          a.wasPinch = true; b.wasPinch = true;
+        }
+        if (pinchState.active) {
+          // 和滚轮 / 触控板捏合同一个通道：按比例缩放，单帧钳制。
+          const k = THREE.MathUtils.clamp(d / Math.max(1, pinchState.dPrev), 0.9, 1.1);
+          fovTarget = THREE.MathUtils.clamp(fovTarget / k, TUNING.fovMin, TUNING.fovMax);
+          pinchState.dPrev = d;
+        }
+        return;
+      }
+      if (pt.look && lookPid === pt.id && dragging) {
+        const pg = panGain();
+        if (followCam) {
+          viewYawOff -= (e.clientX - px) * 0.005 * pg;
+          if (viewYawOff > Math.PI) viewYawOff -= Math.PI * 2;
+          else if (viewYawOff < -Math.PI) viewYawOff += Math.PI * 2;
+          viewPitch = THREE.MathUtils.clamp(viewPitch - (e.clientY - py) * 0.004 * pg, -0.6, 0.9);
+          lastLookMs = performance.now();
+        } else {
+          freeYaw -= (e.clientX - px) * 0.004 * pg;
+          if (freeYaw > Math.PI) freeYaw -= Math.PI * 2;
+          else if (freeYaw < -Math.PI) freeYaw += Math.PI * 2;
+          freePitch = THREE.MathUtils.clamp(freePitch - (e.clientY - py) * 0.004 * pg, -1.28, 1.28);
+        }
+      }
+      if (pt.steer && steerPid === pt.id) {
+        // 模拟量：死区 12px，推到 90px 满舵。松手回平，高度停住。
+        const axis = (v) => Math.sign(v)
+          * THREE.MathUtils.clamp((Math.abs(v) - TOUCH_DEAD) / (TOUCH_FULL - TOUCH_DEAD), 0, 1);
+        touchSteer = axis(e.clientX - pt.x0);
+        touchLift = -axis(e.clientY - pt.y0);   // 拇指上推 = 爬升
+      }
+      // 手指一挪，长按加速就取消（这一下变成转视野）
+      if (pt.lp && pt.moved > 10) { pt.lp = false; boostHold = false; }
+      if (pt.lpTimer && pt.moved > 10) { clearTimeout(pt.lpTimer); pt.lpTimer = 0; }
+    };
+    const handleTouchUp = (e) => {
+      const pt = touchPts.get(e.pointerId);
+      if (!pt) return;
+      const held = performance.now() - pt.t0;
+      const wasPinch = !!pinchState && pinchState.active;
+      const isTap = !wasPinch && !pt.wasPinch && !pt.lp && pt.moved <= TAP_MOVE && held <= TAP_MS;
+      const part = isTap ? hitPart(e) : null;
+      endTouchPt(pt);
+      touchPts.delete(e.pointerId);
+      if (touchPts.size < 2) pinchState = null;
+      if (isTap) commitTap({ hand: pt.hand, t: performance.now(), part, timer: 0 });
+    };
+
     // 起播手势整段吞掉：pointerdown 记一笔，pointerup 跟着丢掉这次「点击」，
     // 别让它读到 hitPart=null 就 enterFree()。只吞一次。
     let wakeSwallow = false;
@@ -3389,6 +3669,9 @@ boot(
         wakeSwallow = true;
         return;
       }
+      // 任何一下新触碰/点击都退出盘旋（彩蛋不锁人）
+      if (orbit) endOrbit();
+      if (e.pointerType === 'touch') { handleTouchDown(e); return; }
       dragging = true;
       panning = e.button === 2;
       lastX = e.clientX;
@@ -3410,6 +3693,7 @@ boot(
     // 注意取的是 camera.fov（含加速/俯冲的临时加宽），它才是眼睛实际看到的视野。
     const panGain = () => THREE.MathUtils.clamp(camera.fov / TUNING.fovBase, 0.22, 1);
     dom.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') { handleTouchMove(e); return; }
       if (!dragging) {
         // 悬停在鸟身上给一个手形：不然没人知道这东西是能点的。
         // 90ms 节流——每帧对整只鸟做一次射线求交太浪费。
@@ -3538,6 +3822,7 @@ boot(
     dom.addEventListener('pointerup', (e) => {
       // 这一下是给配乐放行的，不是操作：连「点空白 / 点鸟」都不算
       if (wakeSwallow) { wakeSwallow = false; return; }
+      if (e.pointerType === 'touch') { handleTouchUp(e); return; }
       dragging = false;
       boostHold = false;
       panning = false;
@@ -3564,12 +3849,17 @@ boot(
         turnAge = 0;                             // 重按 = 重新开始这一段转弯
       }
     });
-    dom.addEventListener('pointercancel', () => {
+    dom.addEventListener('pointercancel', (e) => {
       wakeSwallow = false;
       dragging = false;
       boostHold = false;
       panning = false;
       dom.style.cursor = '';
+      if (e.pointerType === 'touch') {
+        const pt = touchPts.get(e.pointerId);
+        if (pt) { endTouchPt(pt); touchPts.delete(e.pointerId); }
+        if (touchPts.size < 2) pinchState = null;
+      }
     });
 
     // 巡航选圈：三件事，顺序不能反——先按玩家松手的位置接环，再按圈数换环，
@@ -3658,12 +3948,19 @@ boot(
         // 模拟量，停手 ~0.2s 归零；和键盘共用 kYaw 这一条通道，手感同一套。
         wheelSteer *= Math.exp(-5 * dt);
         if (Math.abs(wheelSteer) < 1e-3) wheelSteer = 0;
-        const kYaw = THREE.MathUtils.clamp(kYawKeys + wheelSteer, -1, 1);
-        const kLift = driving ? (keys.has('up') ? 1 : 0) - (keys.has('down') ? 1 : 0) : 0;
+        // 左手拇指的模拟舵量走同一条 kYaw：横拖进侧翼、竖拖进升降。
+        // 盘旋期间左手让位——彩蛋自己管航向，但右手视角照旧。
+        const kYaw = THREE.MathUtils.clamp(
+          kYawKeys + wheelSteer + (driving && !orbit ? touchSteer : 0), -1, 1);
+        const kLift = driving && !orbit
+          ? THREE.MathUtils.clamp(
+            (keys.has('up') ? 1 : 0) - (keys.has('down') ? 1 : 0) + touchLift, -1, 1)
+          : 0;
         const kThr = driving ? (keys.has('fwd') ? 1 : 0) - (keys.has('back') ? 1 : 0) : 0;
         // 「按住时长」计时器：升降 / 油门都是**累积**的——点一下只动一点，
         // 按住不放越飞越快，这才读得出「我在操纵」。
-        holdLift = kLift ? Math.min(holdLift + dt, 1.6) : 0;
+        // 触屏的 kLift 是模拟量（0.05 也算「按着」），死区外才累积越按越快。
+        holdLift = Math.abs(kLift) > 0.03 ? Math.min(holdLift + dt, 1.6) : 0;
         holdThr = kThr > 0 ? Math.min(holdThr + dt, 3.0) : 0;
         // bank-to-turn：右转 = 右翼下沉 = bank 取负。
         // 坡度以 λ5.5 收敛（0.2s 压进去），偏航角速度 = -bank/BANK × 满坡速率。
@@ -3789,12 +4086,17 @@ boot(
               : 1 - _s01((dA - DIVE_SPLIT) / (1 - DIVE_SPLIT)))
             : 0;
         }
-        const dtw = dt * (1 + boost * TUNING.boostMul) * driveThr * (1 + TUNING.diveBoost * diveK);
+        // 收翅滑翔：右手双击逐档减速，档与档之间 ~0.6s 缓动——不是一口气掉下去。
+        // 它乘在油门和 boost 之外：哪怕正鼓着翼，收翅这一档也照样把速度压下来。
+        glideK += (glideGears()[glideGear] - glideK) * (1 - Math.exp(-4.0 * dt));
+        const dtw = dt * (1 + boost * TUNING.boostMul) * driveThr * glideK
+          * (1 + TUNING.diveBoost * diveK);
         elapsed += dtw;
         t = elapsed;
         // 航线时钟只在空中走：落地期间冻结，起飞时鸟回到的还是刚才那段航线。
         // 世界时钟（t）不停——云影和旗子跟着一起冻住的话，整片天像按了空格键。
-        if (restPhase === 'air') flightT += dtw;
+        // 盘旋期间也冻结：位置由彩蛋接管，航线不该在下面偷偷往前走。
+        if (restPhase === 'air' && !orbit) flightT += dtw;
         const uNow = phaseU();
         // 先在三条环里决定这一帧走哪条（或混到哪），再取切线：位移积分、
         // 机头、姿态必须用的是**同一帧、同一条混合环**的切线。
@@ -3806,7 +4108,8 @@ boot(
         // θ=0 偏移不动（贴着航线飞）；θ=90° 整份速度横着走；θ=180° 真的掉头。
         // 速度用航线自己的地面速度（含 boost 与油门），不是常数 140：
         // 两路速度不一致时，合速度方向就不是 dir，机头又和航迹分家了。
-        const vDrv = lapSpeed() * (1 + boost * TUNING.boostMul) * driveThr * (1 + TUNING.diveBoost * diveK);
+        const vDrv = lapSpeed() * (1 + boost * TUNING.boostMul) * driveThr * glideK
+          * (1 + TUNING.diveBoost * diveK);
         speedMps = vDrv;
         _dirV.copy(_t0).normalize().applyAxisAngle(_up, -driveYaw);
         // t̂ 绕 Y 转θ 的 y 分量不变，所以 dir−t̂ 天然是水平的，不会给
@@ -3954,6 +4257,32 @@ boot(
       driveLat = driveOff.dot(_right);
       driveFwd = driveOff.dot(_fwdH);
       driveLatV = _offV.dot(_right);
+
+      // ── 盘旋（彩蛋）：双手各点两下 ───────────────────────────
+      // 位置直接写在世界系里绕固定圆心走，机头沿切线、固定 35° 压坡；
+      // 一圈走完 endOrbit() 把「航线 + 驾驶偏移」反解回去，交接不跳。
+      if (orbit && dt > 0) {
+        orbit.age += dt;
+        orbit.a = orbit.a0 + orbit.w * orbit.age;
+        // 越界保护：半径设得大、当前位置又贴边时，圈可能画到山外。
+        // 位置照走，边界/净空那两段在后面接着管，所以不会穿山。
+        bird.position.set(
+          orbit.cx + Math.sin(orbit.a) * orbit.R,
+          orbit.y,
+          orbit.cz - Math.cos(orbit.a) * orbit.R,
+        );
+        _orbitT.set(Math.cos(orbit.a), 0, Math.sin(orbit.a));
+        _fwd.copy(_orbitT);
+        _right.crossVectors(_fwd, _up).normalize();
+        _upv.crossVectors(_right, _fwd).normalize();
+        _m.makeBasis(_right, _upv, _fwd.clone().negate());
+        bird.quaternion.setFromRotationMatrix(_m);
+        // 右转 = 右翼下沉 = rotateZ 取负（和 bank 的符号规则一致）
+        bird.rotateZ(-0.62);
+        speedMps = orbit.v;
+        if (orbit.age * orbit.w >= Math.PI * 2) endOrbit();
+      }
+
       // 世界半径边界。**只推位置**读起来是「被一堵看不见的墙挡住、侧着滑走」，
       // 用户的原话是「靠近山脉的时候会自动掉头」。真实飞机被山挡住是
       // **转**：所以越界时同时把机头顺着边界掰回来（选减小外指分量的那一侧），
@@ -4822,6 +5151,9 @@ boot(
         restPhase, restK, restW, foldW, legW, flightT, restLen, restDur,
         turnDir, turnAge,
         driveYaw, driveLat, driveLatV, driveFwd, driveLift, liftV, liftRate, driveThr,
+        // 触屏：收翅档位 / 生效倍率 / 左手模拟量 / 盘旋状态（QA 验手势用）
+        glideGear, glideK, touchSteer, touchLift,
+        orbit: orbit ? { a: orbit.a, R: orbit.R, age: orbit.age, v: orbit.v } : null,
         // 巡航选圈：routeRing→routeTarget 混到 routeW；QA 靠这几个数判断
         // 「有没有被硬拉回轨道」、换圈时是不是平滑过渡。
         routeRing, routeTarget, routeW, routeMorphing, routeLegEnd,
