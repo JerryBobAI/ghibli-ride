@@ -2140,6 +2140,52 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
     group.add(finish(B, MAT.v, 0, null));
   }
 
+  // 城堡占位：脚下一带最高的建筑上表面（m）。main.js 拿它做两件事——
+  // 飞行时把鸟抬到「建筑顶 + 净空」之上，俯冲时把下探深度收在屋顶之上。
+  const castleTopAt = (x, z) => {
+    let top = -1e9;
+    for (const v of castleVolumes) {
+      if (v.ring) {
+        const d = Math.hypot(x, z);
+        if (d >= v.ring[0] && d <= v.ring[1] && v.top > top) top = v.top;
+      } else {
+        const dx = x - v.x, dz = z - v.z;
+        if (dx * dx + dz * dz <= v.r * v.r && v.top > top) top = v.top;
+      }
+    }
+    return top;
+  };
+
+  // ── 地面反照率（只给「主角脚下的反射色」用）───────────────────
+  // 不参与渲染，也不追求精确：只回答「鸟底下这一片大概是什么颜色」。
+  // 主角朝下的那一半吃到的是这层反光——飞过湖面偏青、掠过城堡偏沙、
+  // 压过林梢偏深绿，同一个模型才会像「在这片天地里」而不是贴上去的。
+  // 用的是地形顶点着色那套色，只是省掉了噪声细节（一帧只取一个点）。
+  const _cForestB = new THREE.Color(0x43743c);
+  const _cGrassB = new THREE.Color(P.meadowA);
+  const _cDryB = new THREE.Color(0xb3b878);
+  const _cSandB = new THREE.Color(P.sand);
+  const _cRockB = new THREE.Color(P.rock);
+  const _cWaterB = new THREE.Color(0x6ea6b0);
+  const _cStoneB = new THREE.Color(0xe0d2b4);
+  function bounceAt(x, z, out) {
+    const y = heightAt(x, z);
+    if (y < WATER_Y + 0.6) {
+      out.copy(_cWaterB);
+    } else if (castleTopAt(x, z) > y + 2) {
+      out.copy(_cStoneB);                       // 城堡石墙、台面、塔身
+    } else {
+      out.copy(_cGrassB);
+      const fm = forestAt(x, z);
+      if (fm > 0) out.lerp(_cForestB, fm * 0.85);
+      const farm = farmAt(x, z, 0.9, y);
+      if (farm > 0.02) out.lerp(_cDryB, farm * 0.6);
+      if (y > 120) out.lerp(_cRockB, smoothstep(y, 120, 160) * 0.5);
+      if (y < 2.6) out.lerp(_cSandB, smoothstep(2.6, 0.3, y) * 0.5);
+    }
+    return out;
+  }
+
   return {
     group,
     windmills,
@@ -2152,21 +2198,8 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
     // 近山的解析剖面（圆锥近似，偏保守）：main.js 用它算「山体净空」，
     // heightAt 只管地形，这两层山是独立的网格，地形函数里查不到。
     ridgePeaks: nearPeaks,
-    // 城堡占位：脚下一带最高的建筑上表面（m）。main.js 拿它做两件事——
-    // 飞行时把鸟抬到「建筑顶 + 净空」之上，俯冲时把下探深度收在屋顶之上。
-    castleTopAt: (x, z) => {
-      let top = -1e9;
-      for (const v of castleVolumes) {
-        if (v.ring) {
-          const d = Math.hypot(x, z);
-          if (d >= v.ring[0] && d <= v.ring[1] && v.top > top) top = v.top;
-        } else {
-          const dx = x - v.x, dz = z - v.z;
-          if (dx * dx + dz * dz <= v.r * v.r && v.top > top) top = v.top;
-        }
-      }
-      return top;
-    },
+    castleTopAt,
+    bounceAt,
     // 看点：既要在城堡塔尖，也要把山脚的镇子带进画面
     focus: new THREE.Vector3(0, KEEP_Y + 62, 0),
     peak: keepTop,
