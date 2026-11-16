@@ -81,12 +81,70 @@ function makeBladeGeometry() {
   return g;
 }
 
+const R_IN = 72;          // 主堡基座半对角 ≈68，再留 4m
+const R_OUT = 141;        // 城墙内表面 ≈146，再留 5m
+const ROAD_HALF = 8.5;    // 石路半宽 6.5 + 2m 硬边
+const ROAD_FEATHER = 13;  // 路边草变稀的过渡带
+const PAD_COLOR = 0x4e7d38;   // 草毯垫面/草根的暗绿
+
+// 草毯垫面：环形暗绿面片，铺在草叶底下 3cm。草叶是加色系、不接光照，
+// 地形的 meadow 底色又亮——亮底上稀疏草叶只会读成「脏点」。垫一层与
+// 根色一致的暗绿，叶尖的亮才有对比，草密处暗根与垫面融为一体。
+// 透明材质 + 双重淡出：
+//   1) 相机距离淡出（180~320m）——巡航 330m 封面里垫面完全消失，
+//      院子还是原来的亮色地形，封面构图不被草功能改动；
+//   2) 内外圈边缘径向羽化——硬边读作「地毯边缘」，渐隐才是草长密了。
+// 石板路面（顶 153.1）高于垫面，深度测试天然挡住垫面，不用开路洞。
+// 冬季随 uSnow 淡出，露出地形的雪色顶点——草塌雪埋时垫面一起退场。
+function buildPadMesh({ uSnow, heightAt }) {
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, R_OUT + 2, 0, TAU, false);
+  const inner = new THREE.Path();
+  inner.absarc(0, 0, R_IN - 2, 0, TAU, true);
+  shape.holes.push(inner);
+  const g = new THREE.ShapeGeometry(shape, 128);   // 外圆周长 ~900m，128 段弦弓高 <10cm，草盖得住
+  g.rotateX(-Math.PI / 2);
+  g.translate(0, heightAt(0, 0) - 0.03, 0);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uSnow,
+      uColor: { value: new THREE.Color(PAD_COLOR) },
+    },
+    vertexShader: /* glsl */ `
+      precision highp float;
+      varying vec3 vW;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vW = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      uniform float uSnow;
+      uniform vec3 uColor;
+      varying vec3 vW;
+      void main() {
+        float r = length(vW.xz);
+        float edge = smoothstep(${(R_IN - 3).toFixed(1)}, ${(R_IN + 3).toFixed(1)}, r)
+                   * (1.0 - smoothstep(${(R_OUT - 4).toFixed(1)}, ${(R_OUT + 2).toFixed(1)}, r));
+        float near = 1.0 - smoothstep(180.0, 320.0, distance(cameraPosition, vW));
+        float a = edge * near * (1.0 - uSnow);
+        if (a <= 0.003) discard;
+        gl_FragColor = vec4(uColor, a);
+      }
+    `,
+  });
+  return new THREE.Mesh(g, mat);
+}
+
 export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
-  const COUNT = 200000;
-  const R_IN = 72;      // 主堡基座半对角 ≈68，再留 4m
-  const R_OUT = 141;    // 城墙内表面 ≈146，再留 5m
-  const ROAD_HALF = 8.5;    // 石路半宽 6.5 + 2m 硬边
-  const ROAD_FEATHER = 13;  // 路边草变稀的过渡带
+  // 密度是「草读作草」的第一决定因素：04-grass 是 112 根/m²（间距 ~9.5cm），
+  // 叶尖互相搭接连成草的表面；环带 46000 m²，130 万根 ≈28 根/m²（间距 ~19cm），
+  // 配合垫面暗底正好到「草毯」的门槛。再往上就是纯数量×渲染成本的线性交换。
+  const COUNT = 1300000;
 
   const geo = makeBladeGeometry();
   const offsets = new Float32Array(COUNT * 3);
@@ -121,7 +179,7 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
     offsets[n * 3] = x;
     offsets[n * 3 + 1] = heightAt(x, z);                // 院内即 KEEP_Y，保持通用
     offsets[n * 3 + 2] = z;
-    params[n * 3] = (0.16 + rng.next() * 0.14) * (0.8 + 0.5 * dn);   // 13~37cm，密处高
+    params[n * 3] = (0.22 + rng.next() * 0.18) * (0.8 + 0.5 * dn);   // 18~54cm，密处高
     params[n * 3 + 1] = rng.range(0, TAU);              // 朝向 = 风相位，一鱼两吃
     params[n * 3 + 2] = rng.range(-0.45, 0.45);
     // 斑块亮度：跟随疏密噪声，草坡才有「一块深一块浅」
@@ -145,9 +203,9 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
       uTime,
       uSnow,
       uSunDir: { value: sunDir },
-      uRoot: { value: new THREE.Color(0x5f8f42) },   // 根部绿（贴近草坪底色，暗根会读成脏点）
-      uTip: { value: new THREE.Color(0xa6d173) },    // 尖部亮绿（比 meadowA 略亮）
-      uWave: { value: new THREE.Color(0xbdd87e) },   // 阵风扫过时叶尖跳的那一档
+      uRoot: { value: new THREE.Color(PAD_COLOR) },  // 根部绿 = 垫面同色：密草的暗根沉进草毯底
+      uTip: { value: new THREE.Color(0xaed377) },    // 尖部亮绿（比 meadowA 略亮）
+      uWave: { value: new THREE.Color(0xc4e088) },   // 阵风扫过时叶尖跳的那一档
     },
     vertexShader: /* glsl */ `
       precision highp float;
@@ -197,10 +255,10 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
 
         vY = t;
         vTint = aTint;
-        // 跳亮只留给近处：太远的草只有 1~2 像素，色阶的「一步」
-        // 在那个尺度上读作闪烁的亮噪点。草加高后中景已有 4~8 像素，
-        // 边界放到 35~110m，让风浪能扫到更远
-        float near = 1.0 - smoothstep(35.0, 110.0, dist);
+        // 跳亮只留给近处：孤立的 1~2 像素草叶上，色阶的「一步」读作
+        // 闪烁的亮噪点。边界放到 45~150m——收早了中景草叶只剩暗根色，
+        // 会塌成一片灰绿断层（35~110 的旧边界就栽在这里）
+        float near = 1.0 - smoothstep(45.0, 150.0, dist);
         vWave = gust * abs(sway) * near;      // 阵风里的草尖跳亮——风浪的可读性全在这
         // 逆光透光（色阶化）：视线对穿太阳时叶尖**跳**到亮档，权重集中在上半段
         vec3 V = normalize(cameraPosition - world);
@@ -238,5 +296,8 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;   // 环带绕城堡一整圈，包围球比视锥大，裁剪没有意义
   mesh.renderOrder = 0;
-  return mesh;
+  const group = new THREE.Group();
+  group.add(buildPadMesh({ uSnow, heightAt }));
+  group.add(mesh);
+  return group;
 }
