@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261121e';
+import { buildWorld } from './world.js?v=20261121f';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -2695,8 +2695,13 @@ boot(
       if (landBtn) {
         // 图标和文字一起换：落地之后这颗按钮的动作变成「起飞」，
         // 只改文字不改箭头，读到的还是「往下落」
-        const up = phase === 'ground';
+        // ground = 已落地、可以起飞；ascend = 正在起飞。两段都该显示向上的
+        // 箭头和「起飞」——旧写法只认 ground，爬升途中图标和文字会退回「降落」。
+        const up = phase === 'ground' || phase === 'ascend';
         landBtn.classList.toggle('is-takeoff', up);
+        // 下降 / 爬升这两段过渡里按钮实心高亮 + 露出文字（「降落」/「起飞」）；
+        // 落到 ground 就只剩起飞图标，不再挂着文字。触屏的显示规则见 index.html。
+        landBtn.classList.toggle('is-busy', phase === 'descend' || phase === 'ascend');
         const lb = landBtn.querySelector('.lbl');
         // 两个字：按钮挪到右下角以后，和 i 图标同一行，长文案会把那颗圆图标挤走。
         // 「降落」已经说清了动作，「休息」是结果，不是这一个按钮在干的事。
@@ -5722,11 +5727,8 @@ boot(
     o2.stop(at + dur);
   };
 
-  const ui = (kind = 'tap', { k = 0 } = {}) => {
-    if (!built) { if (!build()) return; }
-    if (hidden || !ctx) return;
-    if (window.__sound?.master === false || window.__sound?.ui === false) return;
-    if (ctx.state !== 'running') { ctx.resume?.()?.catch?.(() => {}); return; }
+  const playUi = (kind, { k = 0 } = {}) => {
+    if (hidden || !ctx || ctx.state !== 'running') return;
     const t0 = ctx.currentTime;
     if (t0 - lastUiAt < 0.028) return;
     lastUiAt = t0;
@@ -5748,6 +5750,21 @@ boot(
     }
     const v = UI_VOICE[kind] || UI_VOICE.tap;
     v.notes.forEach((f, i) => tone(f, t0 + i * (v.gap || 0), v.dur, v.gain * (i ? 0.82 : 1)));
+  };
+
+  const ui = (kind = 'tap', opts = {}) => {
+    if (!built) { if (!build()) return; }
+    if (hidden || !ctx) return;
+    if (window.__sound?.master === false || window.__sound?.ui === false) return;
+    if (ctx.state !== 'running') {
+      // resume 是异步的：直接 return 会把「第一次手势」的那一记吞掉。
+      // 手机上最常见的第一下正好是点设置 icon（去看声音开关），听起来
+      // 就是「设置点了没声音」。挂到 resume 成功之后补播，只有这一记。
+      const p = ctx.resume?.();
+      if (p && typeof p.then === 'function') p.then(() => playUi(kind, opts)).catch(() => {});
+      return;
+    }
+    playUi(kind, opts);
   };
 
   const tick = ({ k = 0 } = {}) => ui('tick', { k });
