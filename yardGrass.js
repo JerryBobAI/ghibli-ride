@@ -48,7 +48,7 @@ const R_IN = 72;          // 主堡基座半对角 ≈68，再留 4m
 const R_OUT = 141;        // 城墙内表面 ≈146，再留 5m
 const ROAD_HALF = 8.5;    // 石路半宽 6.5 + 2m 硬边
 const ROAD_FEATHER = 13;  // 路边草变稀的过渡带
-const PAD_COLOR = 0x4e7d38;   // 草毯垫面/草根的暗绿
+const PAD_COLOR = 0x3c652c;   // 草毯垫面/草根的暗绿——压暗读作草间阴影，露出不显秃
 
 // 避让清单：[x, z, 硬半径, 软过渡]。硬半径内一根不长（物件 footprint），
 // 软过渡带里草从 0 渐密——被人踩秃又慢慢长回来的边，边缘是参差的，
@@ -210,11 +210,11 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
     const clumpTint = 0.9 + 0.24 * dn;
     // 冷暖斑块（波长 ~50m）+ 贴墙偏冷：全场一个色相读作「绿漆」
     const clumpHue = (fbm(x * 0.02 + 7.7, z * 0.02 + 3.1, 2) - 0.5) * 1.4 - sstep(118, R_OUT, r) * 0.45;
-    const blades = 3 + Math.floor(rng.next() * 4);      // 一撮 3~6 根
+    const blades = 4 + Math.floor(rng.next() * 4);      // 一撮 4~7 根
     clumps++;
 
     for (let b = 0; b < blades; b++) {
-      const br = Math.sqrt(rng.next()) * 0.24, ba = rng.range(0, TAU);
+      const br = Math.sqrt(rng.next()) * 0.20, ba = rng.range(0, TAU);
       const bx = x + Math.cos(ba) * br, bz = z + Math.sin(ba) * br;
 
       // 根级软避让：过渡带里密度从 0 渐升——洞的边缘是参差的
