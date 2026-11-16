@@ -110,7 +110,7 @@ function makeBladeGeometry() {
 // 冬季随 uSnow 淡出，露出地形的雪色顶点——草塌雪埋时垫面一起退场。
 // 垫面自带同尺度的明暗斑块：草是按撮撒的，撮间会露垫面，一块恒定色
 // 的「绿纸」会从草缝里读出来——斑块让它读作「土皮」。
-function buildPadMesh({ uSnow, heightAt }) {
+function buildPadMesh({ uSnow, heightAt, sun }) {
   const shape = new THREE.Shape();
   shape.absarc(0, 0, R_OUT + 2, 0, TAU, false);
   const inner = new THREE.Path();
@@ -125,6 +125,10 @@ function buildPadMesh({ uSnow, heightAt }) {
     uniforms: {
       uSnow,
       uColor: { value: new THREE.Color(PAD_COLOR) },
+      uShadowMap: { value: null },
+      uShadowMatrix: { value: sun ? sun.shadow.matrix : new THREE.Matrix4() },
+      uShadowTexel: { value: new THREE.Vector2(1 / 4096, 1 / 4096) },
+      uShadowOn: { value: sun ? 1 : 0 },
     },
     vertexShader: /* glsl */ `
       precision highp float;
@@ -139,6 +143,9 @@ function buildPadMesh({ uSnow, heightAt }) {
       precision highp float;
       uniform float uSnow;
       uniform vec3 uColor;
+      uniform sampler2D uShadowMap;
+      uniform vec2 uShadowTexel;
+      uniform float uShadowOn;
       varying vec3 vW;
       float phash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float pvnoise(vec2 p) {
@@ -157,16 +164,44 @@ function buildPadMesh({ uSnow, heightAt }) {
         if (a <= 0.003) discard;
         // 两oct值噪声的明暗斑块，波长与草的疏密噪声同为 ~20m
         float m = 0.78 + 0.44 * (pvnoise(vW.xz * 0.05) * 0.67 + pvnoise(vW.xz * 0.11 + 13.0) * 0.33);
-        gl_FragColor = vec4(uColor * m, a);
+        // 接影（同草叶）：建筑投影落在地面也要落在这层「土皮」上，
+        // 否则草叶有影、垫面没影，两层皮
+        vec3 shade = vec3(1.0);
+        if (uShadowOn > 0.5) {
+          vec4 sc4 = uShadowMatrix * vec4(vW, 1.0);
+          vec3 sc = sc4.xyz / sc4.w;
+          if (sc.z < 1.0 && sc.x > 0.0 && sc.x < 1.0 && sc.y > 0.0 && sc.y < 1.0) {
+            float acc = 0.0;
+            for (int i = 0; i < 3; i++) {
+              for (int j = 0; j < 3; j++) {
+                float d = unpackDepth(texture2D(uShadowMap, sc.xy + (vec2(float(i), float(j)) - 1.0) * uShadowTexel));
+                acc += step(sc.z - 0.0004, d);
+              }
+            }
+            float s = acc / 9.0;
+            shade = mix(vec3(0.58, 0.64, 0.85) * 0.78, vec3(1.0), s);
+          }
+        }
+        gl_FragColor = vec4(uColor * m * shade, a);
       }
     `,
   });
-  return new THREE.Mesh(g, mat);
+  const pad = new THREE.Mesh(g, mat);
+  // 同草叶：shadow.map 首帧才建，渲染前抓 texture
+  if (sun) {
+    pad.onBeforeRender = () => {
+      const tex = sun.shadow.map && sun.shadow.map.texture;
+      if (tex && mat.uniforms.uShadowMap.value !== tex) {
+        mat.uniforms.uShadowMap.value = tex;
+      }
+    };
+  }
+  return pad;
 }
 
-export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
-  // 密度按「撮」组织：一撮 3~6 根从同一个根散开（散布半径 24cm），
-  // 撮与撮之间露垫面。45 万撮 × 平均 4.5 根 ≈ 200 万根，视觉密度
+export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun }) {
+  // 密度按「撮」组织：一撮 4~7 根从同一个根散开（散布半径 20cm），
+  // 撮与撮之间露垫面。45 万撮 × 平均 5.5 根 ≈ 247 万根，视觉密度
   // 比 200 万根均匀撒点高一档——丛生才是草地的读法。
   const CLUMPS = 450000;
   const MAX_BLADES = CLUMPS * 6;
@@ -260,6 +295,12 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
       uRoot: { value: new THREE.Color(PAD_COLOR) },  // 根部绿 = 垫面同色：密草的暗根沉进草毯底
       uTip: { value: new THREE.Color(0xaed377) },    // 尖部亮绿（比 meadowA 略亮）
       uWave: { value: new THREE.Color(0xc4e088) },   // 阵风扫过时波峰带跳的那一档
+      // 阴影四件套：map 首帧才建（onBeforeRender 延迟抓），matrix 引用
+      // sun.shadow.matrix 对象本身——three 每帧原地改写，uniform 自动跟随
+      uShadowMap: { value: null },
+      uShadowMatrix: { value: sun ? sun.shadow.matrix : new THREE.Matrix4() },
+      uShadowTexel: { value: new THREE.Vector2(1 / 4096, 1 / 4096) },
+      uShadowOn: { value: sun ? 1 : 0 },
     },
     vertexShader: /* glsl */ `
       precision highp float;
@@ -269,11 +310,13 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
       uniform float uTime;
       uniform float uSnow;
       uniform vec3 uSunDir;
+      uniform mat4 uShadowMatrix;
       varying float vY;
       varying float vTint;
       varying float vHue;
       varying float vGlow;
       varying float vWave;
+      varying vec4 vShadowCoord;
 
       void main() {
         float t = position.y;                 // 0 根 → 1 尖
@@ -328,6 +371,7 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
         float tr = max(dot(-V, normalize(uSunDir)), 0.0);
         vGlow = step(0.52, tr) * smoothstep(0.45, 0.9, t) * near;
 
+        vShadowCoord = uShadowMatrix * vec4(world, 1.0);
         gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
       }
     `,
@@ -336,11 +380,20 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
       uniform vec3 uRoot;
       uniform vec3 uTip;
       uniform vec3 uWave;
+      uniform sampler2D uShadowMap;
+      uniform vec2 uShadowTexel;
+      uniform float uShadowOn;
       varying float vY;
+      // three 的 shadowmap 存 RGBA 打包深度（MeshDepthMaterial+RGBADepthPacking），
+      // .r 直接当深度比是错的——必须先解包
+      float unpackDepth(vec4 rgba) {
+        return dot(rgba, vec4(1.0, 1.0 / 255.0, 1.0 / 65025.0, 1.0 / 16581375.0));
+      }
       varying float vTint;
       varying float vHue;
       varying float vGlow;
       varying float vWave;
+      varying vec4 vShadowCoord;
 
       void main() {
         // 根深尖浅：平方让下半段整体压暗，亮色只留给尖部
@@ -357,6 +410,27 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
         vec3 cool = col * vec3(0.86, 1.00, 1.12);
         col = mix(col, cool, clamp(-vHue, 0.0, 1.0) * 0.5);
         col = mix(col, warm, clamp(vHue, 0.0, 1.0) * 0.5);
+
+        // 接影：采样 sun 的 shadowmap（4096² 盖全城 ≈ 63cm/texel）。
+        // 草叶不 castShadow，比较对象只有建筑/树——无自遮挡 acne，
+        // bias 只防接地边缘漏。3×3 PCF 把粗 texel 化成吉卜力风的软边。
+        // 阴影色偏冷紫压暗（0.80），压在亮带之后——影子里浪也跟着暗
+        float s = 1.0;
+        if (uShadowOn > 0.5) {
+          vec3 sc = vShadowCoord.xyz / vShadowCoord.w;
+          if (sc.z < 1.0 && sc.x > 0.0 && sc.x < 1.0 && sc.y > 0.0 && sc.y < 1.0) {
+            float acc = 0.0;
+            for (int i = 0; i < 3; i++) {
+              for (int j = 0; j < 3; j++) {
+                float d = unpackDepth(texture2D(uShadowMap, sc.xy + (vec2(float(i), float(j)) - 1.0) * uShadowTexel));
+                acc += step(sc.z - 0.0004, d);
+              }
+            }
+            s = acc / 9.0;
+          }
+          vec3 shade = vec3(0.58, 0.64, 0.85) * 0.78;
+          col *= mix(vec3(1.0), shade, 1.0 - s);
+        }
         // 管线全程 linear HDR，sRGB encode 由末段 film pass 统一做
         gl_FragColor = vec4(col, 1.0);
       }
@@ -366,8 +440,18 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;   // 环带绕城堡一整圈，包围球比视锥大，裁剪没有意义
   mesh.renderOrder = 0;
+  // shadow.map 首帧才由 WebGLShadowMap 创建——渲染草前抓 texture，
+  // 抓到即撤（后续帧 uniform 已指向同一张图，不再比较）
+  if (sun) {
+    mesh.onBeforeRender = () => {
+      const tex = sun.shadow.map && sun.shadow.map.texture;
+      if (tex && mat.uniforms.uShadowMap.value !== tex) {
+        mat.uniforms.uShadowMap.value = tex;
+      }
+    };
+  }
   const group = new THREE.Group();
-  group.add(buildPadMesh({ uSnow, heightAt }));
+  group.add(buildPadMesh({ uSnow, heightAt, sun }));
   group.add(mesh);
   return group;
 }

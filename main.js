@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261121f';
+import { buildWorld } from './world.js?v=20261121g';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -338,6 +338,10 @@ boot(
     sun.shadow.camera.right = 1300;
     sun.shadow.camera.top = 1300;
     sun.shadow.camera.bottom = -1300;
+    // 只改 left/right 等属性不重算投影矩阵的话，shadow camera 还是
+    // DirectionalLightShadow 构造时的默认 ±5m 细缝——全城建筑都不进
+    // shadow map，城堡只剩原点附近那点巧合影子
+    sun.shadow.camera.updateProjectionMatrix();
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.7;
     scene.add(sun);
@@ -376,7 +380,7 @@ boot(
     // ── 世界 ────────────────────────────────────────────────────
     // 几何在 world.js 里合批生成：一座山丘上的城堡、山脚镇子、拼布农田、
     // 森林、湖与河谷，最后只剩十几次 draw call。
-    const world = buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir });
+    const world = buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun });
     const castle = world.group;
     const windmills = world.windmills;
     const flags = world.flags;
