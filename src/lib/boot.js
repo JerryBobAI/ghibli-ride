@@ -35,7 +35,12 @@ export async function boot(options, build) {
     preserveDrawingBuffer: isCapture,
   });
   renderer.domElement.id = 'scene';
-  renderer.setSize(width, height);
+  // updateStyle=false：canvas 的 CSS 尺寸交给 site.css 的 `inset:0; 100%`。
+  // 默认 true 会给元素写死 inline 的 px 宽高——iOS 主屏 Web App 启动时
+  // innerHeight 常常先报一个比真实屏幕矮的值（等安全区/状态栏落定后才变），
+  // 那一帧写死的 inline 高度会把画面截短，底部露出一条页面背景（用户看到
+  // 的「竖屏底部黑边」）。缓冲区尺寸仍然由 resize 校正，只是不再钉住显示尺寸。
+  renderer.setSize(width, height, false);
   renderer.shadowMap.enabled = options.shadows !== false;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   document.body.prepend(renderer.domElement);
@@ -101,13 +106,14 @@ export async function boot(options, build) {
     const h = window.innerHeight;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    renderer.setSize(w, h);
+    // 同上：只改缓冲区，不写 inline 样式
+    renderer.setSize(w, h, false);
     pipeline.setSize(w, h);
     controller.resize?.(w, h);
   }
 
   renderer.__onPixelRatioChange = () => {
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
     pipeline.setSize(window.innerWidth, window.innerHeight);
   };
 
@@ -116,6 +122,15 @@ export async function boot(options, build) {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(resize, 90);
   });
+  // iOS 主屏 Web App 的视口在启动后还会变一次（安全区落定、Safari 转独立窗口），
+  // 而 resize 事件不一定补发：pageshow / visualViewport / 几个延时点都再对一次，
+  // 否则渲染缓冲区会停在最初那个偏矮的尺寸（画面被纵向拉伸）。
+  addEventListener('pageshow', resize);
+  window.visualViewport?.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(resize, 90);
+  });
+  [0, 300, 1200].forEach((ms) => setTimeout(resize, ms));
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) governor.reset();

@@ -3165,6 +3165,7 @@ boot(
     // 松手后 driveLift 会以 ~6/s 往回收，人从松手到按 L 往往已经过了一小会儿，
     // 只看当前帧的高度会读成「中途按的」，又拉出去绕 20 秒。
     let floorT = -1e9;
+    let autoLandT = 0;            // 「贴近地面 + 最慢」持续了多久（秒），满 0.7 自动降落
     let downX = 0, downY = 0, downT = 0, lastHover = 0;
     const ray = new THREE.Raycaster();
     const _ndc = new THREE.Vector2();
@@ -3406,6 +3407,7 @@ boot(
     let lookPid = null;           // 正在转视野的右手手指
     let touchSteer = 0;           // 模拟舵量 -1..1（横）
     let touchLift = 0;            // 模拟升降 -1..1（竖）
+    let walkFastHold = false;     // 落地后右手长按 = 快走（键盘上是 ⇧）
     let pinchState = null;        // 双指捏合：{ d0, dPrev, active }
     let lastTap = null;           // 等判定的单击：{ hand, t, part, timer }
     let lastDualAt = -1e9;        // 上一组「双手单击」完成的时间
@@ -3413,11 +3415,17 @@ boot(
     let glideGear = 0;            // 0 = 展翅巡航；1..3 = 逐档收翅
     let glideK = 1;               // 当前生效的收翅倍率（缓动后的值）
     let orbit = null;             // 盘旋彩蛋的状态；null = 不在盘旋
-    const TOUCH_DEAD = 12;        // 手指死区（px）
+    const TOUCH_DEAD = 12;        // 手指死区（px，横向转向）
     const TOUCH_FULL = 90;        // 推到这个距离就是满舵
+    // 升降单独一套：竖向拇指的行程本来就短（屏幕只有这么高），再按 90px
+    // 算满舵，推一大半还只有三成爬升率——读到的就是「飞升不跟手」。
+    const TOUCH_DEAD_LIFT = 6;
+    const TOUCH_FULL_LIFT = 52;
     const TAP_MOVE = 7;           // 超过这个位移就算拖动，不算点击
     const TAP_MS = 250;           // 单击最长按住时间
     const LP_MS = 350;            // 右手长按判定
+    const LP_MOVE = 10;           // 判定窗口内挪出这个距离就直接改判成转视野
+    const LP_CANCEL = 30;         // 已在鼓翼时，手指漂到这个距离才算「我要转视野」
     const TAP_DELAY = 260;        // 单击等「双击 / 双手」判定的窗口
     const DUAL_MS = 260;          // 两只手两下之间的最大间隔
     const DUAL2_MS = 420;         // 第一组双手单击到第二组的最大间隔
@@ -3557,7 +3565,7 @@ boot(
       if (pt.lpTimer) { clearTimeout(pt.lpTimer); pt.lpTimer = 0; }
       if (pt.look && lookPid === pt.id) { lookPid = null; dragging = false; }
       if (pt.steer && steerPid === pt.id) { steerPid = null; touchSteer = 0; touchLift = 0; }
-      if (pt.lp) { pt.lp = false; boostHold = false; }
+      if (pt.lp) { pt.lp = false; boostHold = false; walkFastHold = false; }
     };
     const handleTouchDown = (e) => {
       const hand = touchHand(e.clientX);
@@ -3581,11 +3589,33 @@ boot(
         }
       }
       if (restPhase !== 'air') {
-        // 不飞的时候只剩「转视野」和「点鸟起飞」，左手不做任何事。
-        if (hand === 'R' && lookPid === null) {
-          dragging = true; lookPid = e.pointerId; pt.look = true;
-          lastX = e.clientX; lastY = e.clientY;
+        // 落地后没有 WASD：左拇指就是虚拟摇杆（前推走前、右推走右），右手
+        // 转视野 + 长按快走；点一下鸟或图面 = 起飞（T 键的触屏替身，见
+        // applyTapAction）。降落 / 起飞这两段过渡里两手都不接管。
+        if (restPhase !== 'ground') {
+          if (hand === 'R' && lookPid === null) {
+            dragging = true; lookPid = e.pointerId; pt.look = true;
+            lastX = e.clientX; lastY = e.clientY;
+          }
+          return;
         }
+        if (hand === 'L') {
+          if (steerPid !== null) return;
+          steerPid = e.pointerId; pt.steer = true;
+          touchSteer = 0; touchLift = 0;
+          return;
+        }
+        if (lookPid !== null) return;
+        dragging = true; lookPid = e.pointerId; pt.look = true;
+        lastX = e.clientX; lastY = e.clientY;
+        pt.lpTimer = setTimeout(() => {
+          pt.lpTimer = 0;
+          if (!touchPts.has(pt.id) || pt.moved > LP_MOVE || pinchState?.active) return;
+          pt.lp = true; pt.lpX = pt.x; pt.lpY = pt.y;
+          walkFastHold = true;
+          window.__ambience?.ui?.('tap');
+          toast('快走');
+        }, LP_MS);
         return;
       }
       if (hand === 'L') {
@@ -3603,8 +3633,11 @@ boot(
       pt.lpTimer = setTimeout(() => {
         pt.lpTimer = 0;
         // 只有真捏合才取消长按；两指共屏本身不算（异手双指不建 pinchState）。
-        if (!touchPts.has(pt.id) || pt.moved > 10 || pinchState?.active) return;
+        if (!touchPts.has(pt.id) || pt.moved > LP_MOVE || pinchState?.active) return;
         pt.lp = true;
+        // 以「鼓翼成立的这一刻」为锚点：350ms 判定期里已经漂掉的几个像素
+        // 不该继续算在取消预算里。
+        pt.lpX = pt.x; pt.lpY = pt.y;
         boostHold = true;
         window.__ambience?.ui?.('tap');
         toast('鼓翼加速');
@@ -3639,13 +3672,17 @@ boot(
           return;
         }
       }
-      if (pt.look && lookPid === pt.id && dragging) {
+      // 鼓翼期间这根手指冻结视角：拇指按在屏幕上本来就会漂，漂一像素就转一点
+      // 镜头，读起来就是「边加速边抖」。松手或漂够 LP_CANCEL 后自动接回。
+      if (pt.look && lookPid === pt.id && dragging && !pt.lp) {
         const pg = panGain();
         if (followCam) {
-          viewYawOff -= (e.clientX - px) * 0.005 * pg;
+          // 触屏读作「拖视线」：右滑 = 向右看，上滑 = 抬头。桌面的鼠标拖拽
+          // 是「抓着世界拖」（符号相反），两种输入本来就该有各自的直觉。
+          viewYawOff += (e.clientX - px) * 0.005 * pg;
           if (viewYawOff > Math.PI) viewYawOff -= Math.PI * 2;
           else if (viewYawOff < -Math.PI) viewYawOff += Math.PI * 2;
-          viewPitch = THREE.MathUtils.clamp(viewPitch - (e.clientY - py) * 0.004 * pg, -0.6, 0.9);
+          viewPitch = THREE.MathUtils.clamp(viewPitch + (e.clientY - py) * 0.004 * pg, -0.6, 0.9);
           lastLookMs = performance.now();
         } else {
           freeYaw -= (e.clientX - px) * 0.004 * pg;
@@ -3656,15 +3693,27 @@ boot(
       }
       if (pt.steer && steerPid === pt.id) {
         // 模拟量：死区 12px，推到 90px 满舵。松手回平，高度停住。
-        const axis = (v) => Math.sign(v)
-          * THREE.MathUtils.clamp((Math.abs(v) - TOUCH_DEAD) / (TOUCH_FULL - TOUCH_DEAD), 0, 1);
+        const axis = (v, dead = TOUCH_DEAD, full = TOUCH_FULL) => Math.sign(v)
+          * THREE.MathUtils.clamp((Math.abs(v) - dead) / (full - dead), 0, 1);
         touchSteer = axis(e.clientX - pt.x0);
-        touchLift = -axis(e.clientY - pt.y0);   // 拇指上推 = 爬升
+        // 拇指上推 = 爬升。竖向用更短的满舵行程（见 TOUCH_FULL_LIFT）
+        touchLift = -axis(e.clientY - pt.y0, TOUCH_DEAD_LIFT, TOUCH_FULL_LIFT);
       }
-      // 手指一挪，长按加速就取消（这一下变成转视野）
-      if (pt.lp && pt.moved > 10) { pt.lp = false; boostHold = false; }
-      if (pt.lpTimer && pt.moved > 10) { clearTimeout(pt.lpTimer); pt.lpTimer = 0; }
+      // 判定窗口内挪出 10px：这次按下改成转视野；已经在鼓翼了则只认「漂够 30px」
+      // 才取消——按住保持最高速是这个手势的主用途，不能被几毫米的手抖打断。
+      if (pt.lpTimer && pt.moved > LP_MOVE) { clearTimeout(pt.lpTimer); pt.lpTimer = 0; }
+      if (pt.lp && Math.hypot(pt.x - pt.lpX, pt.y - pt.lpY) > LP_CANCEL) {
+        pt.lp = false; boostHold = false; walkFastHold = false;
+      }
     };
+    // QA 探针：长按鼓翼是个多条件手势，光看 boost 数值分不清「没起效」和
+    // 「起效了又被漂移取消」。这里把手势的内部状态摊开给 headless 验收用。
+    window.__touch = () => [...touchPts.values()].map((p) => ({
+      id: p.id, hand: p.hand, look: p.look, steer: p.steer, lp: p.lp,
+      moved: +p.moved.toFixed(1),
+      drift: p.lpX == null ? null : +Math.hypot(p.x - p.lpX, p.y - p.lpY).toFixed(1),
+    }));
+    window.__boostHold = () => boostHold;
     const handleTouchUp = (e) => {
       const pt = touchPts.get(e.pointerId);
       if (!pt) return;
@@ -4025,14 +4074,18 @@ boot(
         // 按住不放就是真的在空中绕圈。
         if (driveYaw > Math.PI) driveYaw -= Math.PI * 2;
         else if (driveYaw < -Math.PI) driveYaw += Math.PI * 2;
-        // 升降：按住按**速度**积分（45 → 140 m/s 爬升、45 → 110 下降），
+        // 升降：按住按**速度**积分（50 → 150 m/s 爬升、50 → 120 下降），
         // 上限随离城堡的距离放开（见 downLim）。
         // **松手就停在当前高度**——高度是「设定值」，和航向同一类量；
         // 旧版松手用 -driveLift×1.7 的弹簧回位（0.6s 掉回巡航高度），
         // 读起来是「刚爬上去就被拽回来」。只有脱离驾驶/落地才回零位。
         if (kLift) {
-          liftV = kLift * (kLift > 0 ? 45 + 95 * _s01(holdLift / 1.4)
-                                     : 45 + 65 * _s01(holdLift / 1.4));
+          // 累计到满速的时长 1.4s → 1.0s → 0.6s：手机上拇指只能顶一小段，
+          // 「推着不动」才是常态，等一秒半才读出「越按越快」太慢。
+          // 基座 50 → 90 m/s、满速 150 → 320 m/s：从巡航高度爬到 2000m 上限
+          // 由 25s 级降到 6~8s 级；下降 260 m/s 略慢于爬升，俯冲留一点控制感。
+          liftV = kLift * (kLift > 0 ? 90 + 230 * _s01(holdLift / 0.6)
+                                     : 90 + 170 * _s01(holdLift / 0.6));
         } else if (restPhase === 'air') {
           // 判据用「在飞」而不是「在驾驶」：中途切到自由机位再跟回来，
           // 高度不该被悄悄收回巡航。
@@ -4062,6 +4115,17 @@ boot(
             * (1 - Math.exp(-14 * dt));
           liftPrevFrame = driveLift;
         }
+        // 触屏没有 L 键：**贴着最低高度 + 收翅已到最低档**，两者同时保持 0.7s
+        // 就自动进场。缺一不可——单是飞得低不算（贴着谷底巡航很常见），单是
+        // 慢也不算（低速滑翔还想继续看风景）。降落之后点一下图面就起飞。
+        if (restPhase === 'air' && followCam) {
+          const atFloor = downLim > 1 && performance.now() - floorT < 220;
+          if (atFloor && glideGear >= 3) {
+            autoLandT += dt;
+            if (autoLandT > 0.7) { autoLandT = 0; startLand(); }
+          } else if (autoLandT) autoLandT = 0;
+        } else autoLandT = 0;
+
         // 回弹弹簧：ω≈12 rad/s、ζ≈0.46 —— 弹出去一次、晃两下，0.5s 收干净
         liftBounceV += (-liftBounce * 150 - liftBounceV * 11) * dt;
         liftBounce += liftBounceV * dt;
@@ -4427,8 +4491,11 @@ boot(
         const er = _s01((t - groundT0) / 2.5);
         // 方向键 = 走路。第一次按下的那一帧从当前站位接住（自动碎步走到哪
         // 就从哪起步），此后按 dt 积分；松手停在原地，不会再跳回椭圆上。
-        const mv = (keys.has('fwd') ? 1 : 0) - (keys.has('back') ? 1 : 0);
-        const ms = (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0);
+        // 键盘给 ±1；左拇指的摇杆给模拟量（竖 = 前后、横 = 左右），两路相加再夹住。
+        const mv = THREE.MathUtils.clamp(
+          (keys.has('fwd') ? 1 : 0) - (keys.has('back') ? 1 : 0) + touchLift, -1, 1);
+        const ms = THREE.MathUtils.clamp(
+          (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0) + touchSteer, -1, 1);
         if ((mv || ms) && !groundWalkInit) {
           groundWalkInit = true;
           // 起点要取「上一帧站的位置」，不能读 bird.position：飞行块的积分每帧
@@ -4459,7 +4526,10 @@ boot(
           const moving = _walkDir.lengthSq() > 1e-6;
           if (moving) _walkDir.normalize();
           if (dt > 0) {
-            const spd = TUNING.walkSpeed * (keys.has('fast') ? 2 : 1);
+            // 摇杆只推一半就走一半：方向被 normalize 掉了，速度得自己按幅度算
+            const mag = Math.min(1, Math.hypot(mv, ms));
+            const spd = TUNING.walkSpeed * mag
+              * ((keys.has('fast') || walkFastHold) ? 2 : 1);
             const px0 = groundPos.x, pz0 = groundPos.z;
             if (moving) {
               groundPos.addScaledVector(_walkDir, spd * dt);
@@ -5252,6 +5322,14 @@ boot(
 
   const panel = document.getElementById('sound-panel');
   const btn = document.getElementById('settings-btn');
+  // 构建号挂在面板标题右边：主屏 Web App 从后台恢复时不一定重新加载页面，
+  // 报「没生效」之前先对一眼版本——和 index.html 里 main.js?v= 同源，不手写。
+  {
+    const tag = document.getElementById('build-tag');
+    const src = document.querySelector('script[src*="main.js"]')?.getAttribute('src') || '';
+    const m = /[?&]v=([\w.-]+)/.exec(src);
+    if (tag && m) tag.textContent = `自动记住 · ${m[1]}`;
+  }
   // 设置里三页（声音 / 视角 / 手感）。手感那一页的行由上面的 TUNE 块建好塞进来，
   // 这里只负责切 hidden——切 tab 不重建 24 根滑杆，也不丢当前拖动。
   const tabs = {
@@ -5259,12 +5337,14 @@ boot(
     tune: document.getElementById('set-tab-tune'),
     view: document.getElementById('set-tab-view'),
     cap: document.getElementById('set-tab-cap'),
+    cfg: document.getElementById('set-tab-cfg'),
   };
   const panes = {
     sound: document.getElementById('set-pane-sound'),
     tune: document.getElementById('set-pane-tune'),
     view: document.getElementById('set-pane-view'),
     cap: document.getElementById('set-pane-cap'),
+    cfg: document.getElementById('set-pane-cfg'),
   };
   // 视角页的按钮：模式两档 + 机位预设。点一下走 window 事件进机位控制器
   // （那边才有 setFollow / viewYaw），这里只负责把「现在选中哪一档」点亮。
@@ -5322,6 +5402,15 @@ boot(
   syncCap();
 
   let curTab = 'sound';
+  // 声音页开着时给 body 打个标记：配乐那边据此暂停起降 ducking。用户正在拖
+  // 音量条，得听见真实档位——落地巡航把音乐压到 16%，滑杆从 100% 拖到 20%
+  // 几乎听不出区别，读到的就是「音量条没效果」。
+  const syncDuck = () => {
+    const on = !panel?.hidden && curTab === 'sound';
+    if (document.body.classList.contains('sound-tuning') === on) return;
+    document.body.classList.toggle('sound-tuning', on);
+    window.dispatchEvent(new CustomEvent('ride:sound-change', { detail: { k: 'duck', v: on } }));
+  };
   const setTab = (name) => {
     if (!panes[name]) name = 'sound';
     curTab = name;
@@ -5333,6 +5422,7 @@ boot(
     }
     if (name === 'view') syncView();
     if (name === 'cap') syncCap();
+    syncDuck();
   };
   for (const [k, el] of Object.entries(tabs)) {
     el?.addEventListener('click', () => setTab(k));
@@ -5353,6 +5443,17 @@ boot(
   const volUiV = document.getElementById('vol-ui-v');
   const pct = (v) => `${Math.round(v * 100)}%`;
   const ambVol = () => window.__tuning?.get('ambience') ?? 0.55;
+  // 开关的即时回声，和画面中央那条 .hud-mode 提示同一套（配乐那边也有一份）。
+  // 关掉背景音乐之后风还在吹，用户读成「没关掉」——把「谁还在响」说出来。
+  let sayT = 0;
+  const say = (msg) => {
+    const el = document.querySelector('.hud-mode');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(sayT);
+    sayT = setTimeout(() => el.classList.remove('show'), 1700);
+  };
 
   const paint = () => {
     for (const [k, el] of Object.entries(sws)) el?.setAttribute('aria-checked', String(S[k]));
@@ -5366,6 +5467,85 @@ boot(
     // 总开关关掉时把下面两组压暗：还能点，但一眼看出「这一区现在不发声」
     panel?.classList.toggle('is-muted', !S.master);
   };
+
+  // ── 配置整包导出 / 导入 ──────────────────────────────────────
+  // 「全部用户设置」就是这四把 localStorage 键。文件里用可读名而不是键名：
+  // 换版本时键名会变（v1→v2），旧文件照样能导进新版本，迁移逻辑本来就在
+  // 各模块自己的读取处。
+  // 导入后整页重载——各模块都在初始化时读一次存储，重载是最短也最不容易
+  // 出错的一条路，比热更新调色板 / 24 根滑杆 / 机位三处简单得多。
+  const CFG_MAP = {
+    sound: 'ghibli-ride.sound.v2',
+    view: 'ghibli-ride.view.v1',
+    tuning: 'ghibli-ride.tuning.v2',
+    tuneCat: 'ghibli-ride.tune.cat',
+  };
+  const cfgStatus = document.getElementById('cfg-status');
+  const cfgSay = (msg) => { if (cfgStatus) cfgStatus.textContent = msg; };
+  const cfgRead = () => {
+    const out = {};
+    for (const [name, key] of Object.entries(CFG_MAP)) {
+      const raw = localStorage.getItem(key);
+      if (raw == null) continue;
+      try { out[name] = JSON.parse(raw); } catch { out[name] = raw; }
+    }
+    return out;
+  };
+  const cfgPayload = () => ({
+    app: 'ghibli-ride', kind: 'settings', v: 1,
+    exportedAt: new Date().toISOString(),
+    settings: cfgRead(),
+  });
+  document.getElementById('cfg-copy')?.addEventListener('click', async () => {
+    const json = JSON.stringify(cfgPayload(), null, 2);
+    try {
+      await navigator.clipboard.writeText(json);
+      cfgSay(`已复制 ${Object.keys(cfgPayload().settings).length} 组设置到剪贴板`);
+      say('配置已复制');
+    } catch {
+      // 和手感页「复制参数」同一套兜底：至少让人能手动抄
+      console.log(json);
+      cfgSay('复制失败（这个环境不给剪贴板），配置已打印到控制台');
+    }
+  });
+  document.getElementById('cfg-export')?.addEventListener('click', () => {
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    const blob = new Blob([JSON.stringify(cfgPayload(), null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `ghibli-ride-settings-${stamp}.json`;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    cfgSay(`已导出 ghibli-ride-settings-${stamp}.json`);
+    say('配置已导出');
+  });
+  const cfgFile = document.getElementById('cfg-file');
+  document.getElementById('cfg-import')?.addEventListener('click', () => cfgFile?.click());
+  cfgFile?.addEventListener('change', async () => {
+    const file = cfgFile.files?.[0];
+    cfgFile.value = '';                    // 同一个文件连导两次也要能再次触发
+    if (!file) return;
+    let data;
+    try { data = JSON.parse(await file.text()); }
+    catch { cfgSay('这个文件不是 JSON，没有改动任何设置'); return; }
+    // 兼容两种写法：带外壳的导出文件，或直接是 { sound: …, view: … }
+    const set = (data && typeof data.settings === 'object' && data.settings) || data;
+    if (!set || typeof set !== 'object') { cfgSay('文件里没有可识别的设置'); return; }
+    const hit = [];
+    for (const [name, key] of Object.entries(CFG_MAP)) {
+      if (!(name in set)) continue;
+      const v = set[name];
+      // 字符串原样写回（tuning 之外的键本来就是裸字符串），对象才序列化
+      try { localStorage.setItem(key, typeof v === 'string' ? v : JSON.stringify(v)); hit.push(name); }
+      catch { /* 隐私模式：写不进去就跳过 */ }
+    }
+    if (!hit.length) { cfgSay('文件里没有这个游戏的设置项（字段名对不上）'); return; }
+    const names = { sound: '声音', view: '视角', tuning: '手感', tuneCat: '页签' };
+    cfgSay(`已导入 ${hit.map((n) => names[n]).join(' / ')}，正在刷新…`);
+    say('设置已导入');
+    setTimeout(() => location.reload(), 650);
+  });
 
   window.__sound = {
     get master() { return S.master; },
@@ -5402,6 +5582,7 @@ boot(
         document.getElementById('climate-btn')?.setAttribute('aria-expanded', 'false');
       }
     }
+    syncDuck();
   };
   btn?.addEventListener('click', () => toggle());
   // 点面板外面 = 只收面板，这一下不准漏到画布上：漏下去可能点到鸟身，
@@ -5432,14 +5613,35 @@ boot(
     const on = !S.master;
     window.__sound.set('master', on);
     if (on) window.__ambience?.ui?.('toggle-on');
+    say(on ? '声音 · 开' : '声音 · 全关');
   });
-  sws.bgm?.addEventListener('click', () => window.__sound.set('bgm', !S.bgm));
-  sws.amb?.addEventListener('click', () => window.__sound.set('amb', !S.amb));
+  sws.bgm?.addEventListener('click', () => {
+    const on = !S.bgm;
+    window.__sound.set('bgm', on);
+    // 配乐关掉之后风声还在吹：不点名的话就是「关了还有声音」
+    if (!on && S.amb) say('配乐 · 关 · 环境音仍在');
+  });
+  sws.amb?.addEventListener('click', () => {
+    const on = !S.amb;
+    window.__sound.set('amb', on);
+    say(on ? '环境音 · 开' : (S.bgm ? '环境音 · 关 · 配乐仍在' : '环境音 · 关'));
+  });
   sws.ui?.addEventListener('click', () => {
     const on = !S.ui;
     window.__sound.set('ui', on);
     if (on) window.__ambience?.ui?.('toggle-on');
+    say(on ? '界面音效 · 开' : '界面音效 · 关');
   });
+  // 34×19 的胶囊在手指下太窄：整行（标签 + 胶囊）都算开关。落在胶囊上的点击
+  // 由它自己的监听处理，这里只接管落在标签那一半的。
+  for (const [k, el] of Object.entries(sws)) {
+    const row = el?.closest('.sound-row');
+    if (!row) continue;
+    row.addEventListener('click', (e) => {
+      if (el.contains(e.target)) return;
+      el.click();
+    });
+  }
   volBgm?.addEventListener('input', () => {
     window.__sound.set('bgmVol', +volBgm.value);
     window.__ambience?.tick?.({ k: Math.round(+volBgm.value * 4) });
@@ -5494,7 +5696,10 @@ boot(
     const peak = () => PEAK
       * (window.__sound?.bgmVol ?? 1)
       * (window.__sound?.master === false ? 0 : 1);
-    const bedVol = () => peak() * bed;
+    // 设置面板停在声音页时不做 ducking：那一页就是在调音量，压到 16% 之后
+    // 滑杆怎么拖都听不出来（用户读到的是「音量条没效果」）。
+    const tuning = () => document.body.classList.contains('sound-tuning');
+    const bedVol = () => peak() * (tuning() ? 1 : bed);
     let live = false;      // 真的在出声
     let running = false;   // 带子在走（切后台会暂停）
     let want = window.__sound?.bgm ?? true;   // 用户意图：进页按上次的设置，默认要听
@@ -5684,6 +5889,9 @@ boot(
         else fadeTo(bedVol(), 300);
       } else if (k === 'bgmVol') {
         fadeTo(bedVol(), 220);
+      } else if (k === 'duck') {
+        // 声音页开了 → 抬到巡航档；关了 → 回到当前阶段的 bed
+        fadeTo(bedVol(), 260);
       }
     });
 
