@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261121k';
+import { buildWorld } from './world.js?v=20261121o';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -686,6 +686,11 @@ boot(
       vertexColors: true,
       fog: true,
     });
+    // 山腰云的材质变体：不吃雾。SDF 扁云在 3km 外被场景雾压成蓝紫胶囊，
+    // 「山腰白云」的读感全靠它**比雾亮**——保持本色，远看才是一朵白。
+    // clone 连 rim/grade 补丁一起带走：山腰云同样吃天气色和边缘暖光。
+    const beltMat = cloudMat.clone();
+    beltMat.fog = false;
     // 云只吃顶点色，所以脸的明暗是烤死的——但**剪影边缘**必须随视角变：
     // 法线越垂直于视线的顶点越靠近轮廓，在那里补一圈暖边光，
     // 云就从「一张有渐变的白纸」变成「一块有厚度的受光的形体」。
@@ -753,22 +758,29 @@ boot(
     //   y   高度修正（米）：夏云更高、冬云更低
     // 每层顺序：[近景航线同高, 中景散云, 山谷低云, 高空积云顶]
     const CLOUD_PROFILE = {
+      // 第 5 层（ly=4）是山腰云带：缠在近山山腰上的横扁云，四季常驻。
+      // sy 压到 0.72：山腰云是「条带」不是「塔」，厚了会像一顶顶帽子。
       spring: [{ c: 1.00, sy: 1.00, s: 1.00, y: 0 }, { c: 1.00, sy: 1.00, s: 1.00, y: 0 },
-        { c: 0.85, sy: 0.95, s: 1.00, y: 0 }, { c: 0.90, sy: 1.00, s: 1.00, y: 0 }],
+        { c: 0.85, sy: 0.95, s: 1.00, y: 0 }, { c: 0.90, sy: 1.00, s: 1.00, y: 0 },
+        { c: 1.00, sy: 0.62, s: 1.00, y: 0 }],
       summer: [{ c: 1.00, sy: 1.15, s: 1.05, y: 10 }, { c: 1.00, sy: 1.30, s: 1.05, y: 20 },
-        { c: 1.00, sy: 1.10, s: 1.00, y: 10 }, { c: 1.00, sy: 1.35, s: 1.10, y: 30 }],
+        { c: 1.00, sy: 1.10, s: 1.00, y: 10 }, { c: 1.00, sy: 1.35, s: 1.10, y: 30 },
+        { c: 1.00, sy: 0.66, s: 1.05, y: 0 }],
       autumn: [{ c: 0.85, sy: 0.90, s: 0.95, y: 15 }, { c: 1.00, sy: 0.85, s: 0.95, y: 25 },
-        { c: 0.55, sy: 0.80, s: 0.95, y: 10 }, { c: 0.75, sy: 0.90, s: 0.90, y: 25 }],
+        { c: 0.55, sy: 0.80, s: 0.95, y: 10 }, { c: 0.75, sy: 0.90, s: 0.90, y: 25 },
+        { c: 1.00, sy: 0.60, s: 0.95, y: 0 }],
       winter: [{ c: 0.65, sy: 0.55, s: 0.90, y: -20 }, { c: 0.80, sy: 0.60, s: 0.90, y: -10 },
-        { c: 0.10, sy: 0.50, s: 0.90, y: -10 }, { c: 0.70, sy: 0.60, s: 0.90, y: 0 }],
+        { c: 0.10, sy: 0.50, s: 0.90, y: -10 }, { c: 0.70, sy: 0.60, s: 0.90, y: 0 },
+        { c: 1.00, sy: 0.56, s: 0.90, y: 0 }],
     };
     // 天气那道乘数：下雪/阴雨时天空已经有一层阴云底，山谷里再飘着几团
     // 晴天的白云，读起来就是「下雪天还挂着夏天的云」——把低云基本收干净。
+    // 山腰云（第 5 项）不跟天气收：山腰缠雾是地形现象，雨天反而更浓。
     const CLOUD_WX = {
-      clear: [1.00, 1.00, 1.00, 1.00],
-      overcast: [0.80, 0.90, 0.25, 0.80],
-      rain: [0.55, 0.70, 0.20, 0.60],
-      snow: [0.50, 0.55, 0.05, 0.55],
+      clear: [1.00, 1.00, 1.00, 1.00, 1.00],
+      overcast: [0.80, 0.90, 0.25, 0.80, 0.90],
+      rain: [0.55, 0.70, 0.20, 0.60, 0.85],
+      snow: [0.50, 0.55, 0.05, 0.55, 0.75],
     };
     const cloudItems = [];
     let cloudKey = '';
@@ -980,6 +992,30 @@ boot(
         const rad = crng.range(1000, 2300);
         specs.push({ ly: 3, x: Math.cos(a) * rad, y: crng.range(700, 940), z: Math.sin(a) * rad, w: crng.range(140, 280), h: crng.range(85, 165), d: crng.range(120, 230), n: 58 });
       }
+      // 山腰云带（ly=4）：缠在最高几座近山山腰上的横扁云——吉卜力的近山
+      // 腰上总有一条横云，把「背景画」钉在山体上。挑 apex 最大的 6 座
+      // （≥460 才够高，山腰云卡在林带之上、雪线之下），每座一朵卡在坡面。
+      // 近山整体在 3km 外，云心距航线最少 ~600m，不做 pathGap 过滤（keep）。
+      // 排在 specs 末尾：建形走同一个 crng，顺序在最后才不会扰动已有云的形状。
+      {
+        const peaks = world.ridgePeaks
+          .filter((p) => p.apex > 460)
+          .sort((a, b) => b.apex - a.apex)
+          .slice(0, 6);
+        for (const pk of peaks) {
+          const a = crng.range(0, Math.PI * 2);
+          const rr = pk.R * crng.range(0.30, 0.60);
+          // 长轴贴等高线（径向角 a 的切向 = a+π/2；rotation.y 的长轴指向
+          // (cos θ, -sin θ)，故 θ = -切向角）。侧看才是「一条云横在山腰」，
+          // 随机朝向会撞上长轴指向视线的角度，缩成一根窄条。
+          specs.push({
+            ly: 4, keep: true,
+            rotY: -(a + Math.PI / 2) + crng.range(-0.18, 0.18),
+            x: pk.x + Math.cos(a) * rr, y: pk.apex * crng.range(0.48, 0.60), z: pk.z + Math.sin(a) * rr,
+            w: crng.range(340, 460), h: crng.range(70, 100), d: crng.range(180, 260), n: 52,
+          });
+        }
+      }
       // 云不能挡在航线上。一团近景云就足够把整帧劈成两半，
       // 而且它离相机只有百来米，看上去像一堵白墙。
       //
@@ -1000,11 +1036,14 @@ boot(
         const g = pathGap(s.x, s.y, s.z);
         // 侧向留得比顶底更宽：从鸟身后往前看时，贴边的云会把鸟剪影压成白上加白；
         // 而头顶/脚下的云恰恰是「穿云」镜头的主角，只留一倍云高。
-        const tooCloseIn3D = g.horiz < 1.05 * Math.max(s.w, s.d) + 215 && Math.abs(g.dy) < 1.05 * s.h + 95;
+        // keep 的山腰云不做这道过滤：近山在 3km 外，本来就不占航线。
+        const tooCloseIn3D = !s.keep && g.horiz < 1.05 * Math.max(s.w, s.d) + 215 && Math.abs(g.dy) < 1.05 * s.h + 95;
         if (tooCloseIn3D) continue;
-        // 先定朝向再建几何：几何里的受光面要按「已经转到这个朝向」的太阳算
-        const rotY = crng.range(0, Math.PI * 2);
-        const m = new THREE.Mesh(makeCloudGeo(s.w, s.h, s.d, s.n, crng, sunDir, rotY), cloudMat);
+        // 先定朝向再建几何：几何里的受光面要按「已经转到这个朝向」的太阳算。
+        // 山腰云的朝向在 spec 里（等高线对齐），不抽 crng——它排在 specs 末尾，
+        // 少抽的次数只影响它自己，不会扰动前面任何云的形状序列。
+        const rotY = s.rotY !== undefined ? s.rotY : crng.range(0, Math.PI * 2);
+        const m = new THREE.Mesh(makeCloudGeo(s.w, s.h, s.d, s.n, crng, sunDir, rotY), s.ly === 4 ? beltMat : cloudMat);
         m.position.set(s.x, s.y, s.z);
         m.rotation.y = rotY;
         m.castShadow = false;
