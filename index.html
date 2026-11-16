@@ -4,10 +4,104 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>飞越吉卜力城堡 · three.js</title>
-<link rel="stylesheet" href="./src/site.css">
+<script>
+  /* 截图 / 自动化模式直接跳过启动页：?shot 由 boot 走锁帧，?nosplash 给脚本用。
+     写在 head 里是为了让 .splash 在第一帧之前就 display:none，别截进图里。 */
+  (function () {
+    var s = location.search;
+    if (/(?:^|[?&])(shot|nosplash)(?:[=&]|$)/.test(s)) {
+      document.documentElement.classList.add('splash-skip');
+    }
+  })();
+</script>
+<link rel="stylesheet" href="./src/site.css?v=20261121e">
 </head>
 <body>
-<div class="loader"><div class="loader-ring"></div></div>
+<!-- 启动页：全屏吉卜力式黎明插画（纯 CSS/SVG，无图片请求）。
+     自动播放策略只允许用户手势后出声，所以它同时是「轻触起飞」的入口：
+     点一下 → 起风 + 五声音阶钟琴 + 和声垫，场景就绪后带过场淡出。
+     ?shot / ?nosplash 跳过（见 head 里的 splash-skip）。 -->
+<div class="splash" id="splash" role="dialog" aria-label="飞越吉卜力城堡 · 启动页">
+  <div class="splash-sky" aria-hidden="true">
+    <div class="splash-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="splash-sun"></div>
+    <div class="splash-clouds">
+      <span class="cl cl-a"></span>
+      <span class="cl cl-b"></span>
+      <span class="cl cl-c"></span>
+      <span class="cl cl-d"></span>
+      <span class="cl cl-e"></span>
+      <span class="cl cl-f"></span>
+    </div>
+    <svg class="splash-hills" viewBox="0 0 1440 520" preserveAspectRatio="none">
+      <path class="hill hill-back" d="M0 322 C150 286 250 300 360 278 C470 256 560 300 680 282 C800 264 900 300 1010 282 C1120 264 1220 300 1320 286 C1380 278 1416 284 1440 280 L1440 520 L0 520 Z"/>
+      <path class="hill hill-mid" d="M0 382 C130 350 250 372 380 352 C510 332 600 372 730 356 C860 340 960 376 1090 358 C1220 340 1330 372 1440 356 L1440 520 L0 520 Z"/>
+      <path class="hill hill-front" d="M0 448 C180 412 320 438 470 420 C620 402 760 438 910 422 C1060 406 1200 438 1440 418 L1440 520 L0 520 Z"/>
+    </svg>
+    <svg class="splash-castle" viewBox="0 0 420 260">
+      <g fill="currentColor">
+        <rect x="30" y="176" width="52" height="76"/>
+        <rect x="24" y="166" width="64" height="14"/>
+        <path d="M20 166 L56 112 L92 166 Z"/>
+        <rect x="54" y="94" width="4" height="22"/>
+        <rect x="168" y="118" width="84" height="134"/>
+        <rect x="158" y="104" width="104" height="18"/>
+        <path d="M150 104 L210 24 L270 104 Z"/>
+        <rect x="208" y="8" width="4" height="20"/>
+        <rect x="272" y="150" width="60" height="102"/>
+        <rect x="264" y="138" width="76" height="16"/>
+        <path d="M258 138 L302 84 L346 138 Z"/>
+        <rect x="90" y="196" width="150" height="56"/>
+        <rect x="240" y="190" width="60" height="62"/>
+      </g>
+      <g class="splash-windows" fill="#ffcf96">
+        <rect x="48" y="192" width="5" height="8" rx="1"/>
+        <rect x="62" y="192" width="5" height="8" rx="1"/>
+        <rect x="48" y="214" width="5" height="8" rx="1"/>
+        <rect x="196" y="140" width="6" height="10" rx="1"/>
+        <rect x="216" y="140" width="6" height="10" rx="1"/>
+        <rect x="196" y="168" width="6" height="10" rx="1"/>
+        <rect x="216" y="168" width="6" height="10" rx="1"/>
+        <rect x="196" y="196" width="6" height="10" rx="1"/>
+        <rect x="216" y="196" width="6" height="10" rx="1"/>
+        <rect x="292" y="170" width="5" height="8" rx="1"/>
+        <rect x="306" y="170" width="5" height="8" rx="1"/>
+        <rect x="120" y="208" width="5" height="8" rx="1"/>
+        <rect x="144" y="208" width="5" height="8" rx="1"/>
+        <rect x="180" y="208" width="5" height="8" rx="1"/>
+        <rect x="210" y="208" width="5" height="8" rx="1"/>
+        <rect x="260" y="212" width="5" height="8" rx="1"/>
+      </g>
+    </svg>
+    <div class="splash-bird">
+      <div class="splash-bird-inner">
+        <svg viewBox="0 0 200 90">
+          <g class="splash-bird-flap">
+            <path class="wing wing-l" d="M96 44 C80 24 50 10 12 12 C40 22 68 34 88 50 Z"/>
+            <path class="wing wing-r" d="M104 44 C120 24 150 10 188 12 C160 22 132 34 112 50 Z"/>
+            <path class="bird-body" d="M78 42 Q100 26 122 42 Q110 54 100 66 Q90 54 78 42 Z"/>
+          </g>
+        </svg>
+      </div>
+    </div>
+    <div class="splash-motes"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="splash-vignette"></div>
+  </div>
+  <div class="splash-ui">
+    <p class="splash-kicker">GHIBLI RIDE · A FLIGHT OVER THE CASTLE</p>
+    <h1 class="splash-title" aria-label="飞越吉卜力城堡"><span style="--i:0">飞</span><span style="--i:1">越</span><span style="--i:2">吉</span><span style="--i:3">卜</span><span style="--i:4">力</span><span style="--i:5">城</span><span style="--i:6">堡</span></h1>
+    <p class="splash-lead">风起了，云正在让路</p>
+    <button class="splash-start" id="splash-start" type="button">
+      <span class="splash-start-glow" aria-hidden="true"></span>
+      <span class="splash-start-label">轻触起飞</span>
+      <span class="splash-start-note">开启声音 · 建议戴耳机</span>
+    </button>
+    <div class="splash-meta">
+      <span class="splash-progress" aria-hidden="true"><i></i></span>
+      <span class="splash-status" id="splash-status">正在铺开山谷与云</span>
+    </div>
+  </div>
+</div>
 
 <!-- 右上角一行：视角切换（跟随/自由）→ 设置。
      视角切换常驻，用文字标当前模式；点图面不再切换视角（2026-11-16 用户裁决），
@@ -176,7 +270,17 @@
         <input type="range" id="vol-amb" min="0" max="1" step="0.05" value="0.55" aria-label="环境音量">
         <span class="sound-v" id="vol-amb-v">55%</span>
       </div>
-      <div class="sound-note">风声跟空速走（带阵风起伏），掠水面有流水声；雨雪跟气候走。总开关同时管两路。</div>
+      <div class="sound-sep"></div>
+      <div class="sound-row">
+        <span class="sound-k">界面音效</span>
+        <button class="sw" id="sw-ui" type="button" role="switch" aria-checked="true" aria-label="界面音效"></button>
+      </div>
+      <div class="sound-row sound-vol">
+        <span class="sound-k">界面音量</span>
+        <input type="range" id="vol-ui" min="0" max="1" step="0.05" value="0.7" aria-label="界面音效音量">
+        <span class="sound-v" id="vol-ui-v">70%</span>
+      </div>
+      <div class="sound-note">风声跟空速走（带阵风起伏），掠水面有流水声；雨雪跟气候走。界面音效覆盖开关、按钮、页签、面板开合与滑杆，总开关一票否决。</div>
     </div>
   </div>
   <!-- 手感页的内容由 main.js 建（24 根滑杆 + 底部说明/重置） -->
@@ -218,6 +322,15 @@ html, body {
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+  /* 双击不缩放：按钮/文字上连点两下在手机上会被当成 zoom 手势。
+     manipulation 只保留单指滚动与双指平移，双击缩放与 fast-click 延迟一起去掉。
+     滑杆自己写了 touch-action:none，不受这条影响。 */
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+button, a, .hud-btn, .sw, .tune-row, .help-panel {
+  touch-action: manipulation;
 }
 input, textarea, [contenteditable] {
   -webkit-user-select: text;
@@ -710,6 +823,9 @@ input, textarea, [contenteditable] {
 @media (hover: none) and (pointer: coarse) {
   .hud-btn .lbl { display: none; }
   .hud-btn[aria-expanded="true"] .lbl { display: inline; }
+  /* 手机上「点击 i 固定 · Esc 关闭」是句废话：没有 Esc，点 i 本来就会开合。
+     留白给标题，别让一行小字把卡片头部挤满。 */
+  .help-head span { display: none; }
 }
 @media (max-width: 720px) {
   /* 动作行只剩两颗图标按钮，标题可以贴回顶部；右边给按钮行留出 180px */
@@ -809,11 +925,235 @@ input, textarea, [contenteditable] {
   }
 }
 </style>
+<script>
+/* 启动页：动画 + 声音 + 就绪等待。
+   声音按浏览器自动播放策略只能从用户手势里起——所以这里不是「转圈等加载」，
+   而是一次「轻触起飞」：手势里建 AudioContext（风 + D 大调琶音 + 低频垫），
+   场景首帧画完（body.ready）后放过场并淡出。?shot / ?nosplash 直接跳过。 */
+(function () {
+  const splash = document.getElementById('splash');
+  if (!splash) return;
+  const body = document.body;
+  if (document.documentElement.classList.contains('splash-skip')) {
+    splash.remove();
+    body.classList.add('started');
+    return;
+  }
+
+  const startBtn = document.getElementById('splash-start');
+  const statusEl = document.getElementById('splash-status');
+  const t0 = performance.now();
+  let ready = false;
+  let tapped = false;
+  let finished = false;
+
+  const setStatus = (msg) => { if (statusEl) statusEl.textContent = msg; };
+
+  // ── 声音：全合成，无外部请求 ────────────────────────────────
+  const sound = (() => {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return { start() {}, exit() {} };
+    let ctx = null;
+    let master = null;
+    let noise = null;
+    let closed = false;
+
+    const init = () => {
+      if (ctx || closed) return;
+      try { ctx = new AC(); } catch { return; }
+      master = ctx.createGain();
+      master.gain.value = 0.0001;
+      master.connect(ctx.destination);
+      // 棕噪声：风的底子比白噪声厚，不刺耳
+      const len = Math.floor(ctx.sampleRate * 2);
+      noise = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = noise.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.02 * white) / 1.02;
+        d[i] = last * 3.2;
+      }
+    };
+
+    const chime = (freq, at, gain, dur) => {
+      if (!ctx) return;
+      const o = ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = freq;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.linearRampToValueAtTime(gain, at + 0.016);
+      g.gain.exponentialRampToValueAtTime(0.0004, at + dur);
+      o.connect(g).connect(master);
+      o.start(at);
+      o.stop(at + dur + 0.05);
+      // 一层八度正弦泛音：钟琴的「亮」
+      const o2 = ctx.createOscillator();
+      o2.type = 'sine';
+      o2.frequency.value = freq * 2;
+      const g2 = ctx.createGain();
+      g2.gain.setValueAtTime(0.0001, at);
+      g2.gain.linearRampToValueAtTime(gain * 0.26, at + 0.02);
+      g2.gain.exponentialRampToValueAtTime(0.0003, at + dur * 0.7);
+      o2.connect(g2).connect(master);
+      o2.start(at);
+      o2.stop(at + dur);
+    };
+
+    const start = () => {
+      init();
+      if (!ctx || closed) return;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const now = ctx.currentTime;
+      const t = now + 0.02;
+      master.gain.cancelScheduledValues(now);
+      master.gain.setValueAtTime(0.0001, now);
+      master.gain.exponentialRampToValueAtTime(0.9, t + 1.3);
+
+      // 风：棕噪声 → 带通，慢慢涌上来
+      const wind = ctx.createBufferSource();
+      wind.buffer = noise;
+      wind.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 520;
+      bp.Q.value = 0.65;
+      const wg = ctx.createGain();
+      wg.gain.setValueAtTime(0.0001, t);
+      wg.gain.linearRampToValueAtTime(0.075, t + 2.4);
+      wg.gain.linearRampToValueAtTime(0.045, t + 6);
+      wind.connect(bp).connect(wg).connect(master);
+      wind.start(t);
+
+      // 低频垫：D2 + A2，托住整段
+      [73.42, 110].forEach((f, i) => {
+        const o = ctx.createOscillator();
+        o.type = 'sine';
+        o.frequency.value = f;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(i ? 0.032 : 0.046, t + 2.8);
+        o.connect(g).connect(master);
+        o.start(t);
+        o.stop(t + 16);
+      });
+
+      // D 大调五声琶音：D4 F#4 A4 D5 F#5，像晨光一层层铺开
+      [293.66, 369.99, 440, 587.33, 739.99].forEach((f, i) => {
+        chime(f, t + 0.34 + i * 0.155, 0.15 - i * 0.014, 2.2);
+      });
+      chime(1174.66, t + 1.65, 0.05, 2.6);
+    };
+
+    const exit = () => {
+      if (!ctx || closed) return;
+      const t = ctx.currentTime + 0.02;
+      // 起飞 whoosh：带通从 320Hz 扫到 2.7kHz
+      const whoosh = ctx.createBufferSource();
+      whoosh.buffer = noise;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 1.1;
+      bp.frequency.setValueAtTime(320, t);
+      bp.frequency.exponentialRampToValueAtTime(2700, t + 0.75);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.14, t + 0.14);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.95);
+      whoosh.connect(bp).connect(g).connect(master);
+      whoosh.start(t);
+      whoosh.stop(t + 1);
+      chime(880, t + 0.06, 0.1, 2.3);
+      chime(1318.51, t + 0.22, 0.06, 2.6);
+      master.gain.setTargetAtTime(0.0001, t + 0.35, 0.55);
+      setTimeout(() => {
+        try { ctx.close(); } catch {}
+        closed = true;
+      }, 2400);
+    };
+
+    return { start, exit };
+  })();
+
+  // ── 就绪 / 手势 / 过场 ──────────────────────────────────────
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    window.removeEventListener('keydown', onKey, true);
+    splash.classList.add('is-out');
+    body.classList.add('started');
+    // 用户全局静音时不放收尾音（启动页也可能在设置落盘后的下一次打开出现）
+    if (window.__sound?.master !== false) sound.exit();
+    setTimeout(() => splash.remove(), 1300);
+  };
+
+  const maybeFinish = () => {
+    if (!tapped || !ready || finished) return;
+    const wait = Math.max(0, 1600 - (performance.now() - t0));
+    setTimeout(() => { if (tapped && ready && !finished) finish(); }, wait + 420);
+  };
+
+  const markReady = () => {
+    if (ready || finished) return;
+    ready = true;
+    splash.classList.add('is-ready');
+    setStatus(tapped ? '风已起 · 马上出发' : '山谷已就绪 · 轻触起飞');
+    maybeFinish();
+  };
+
+  new MutationObserver(() => {
+    if (body.classList.contains('ready')) markReady();
+    if (document.querySelector('.fallback')) {
+      // 设备跑不动 WebGL：让回退页接管，别让启动页在它背后等着
+      splash.remove();
+      body.classList.add('started');
+      finished = true;
+    }
+  }).observe(body, { attributes: true, attributeFilter: ['class'], childList: true });
+
+  if (body.classList.contains('ready')) markReady();
+
+  const engage = () => {
+    if (tapped || finished) return;
+    tapped = true;
+    splash.classList.add('is-tapped');
+    if (startBtn) startBtn.disabled = true;
+    setStatus(ready ? '风已起 · 马上出发' : '正在铺开山谷与云…');
+    if (window.__sound?.master !== false) sound.start();
+    maybeFinish();
+  };
+
+  const onKey = (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    if (finished) return;
+    e.preventDefault();
+    e.stopPropagation();
+    engage();
+  };
+
+  splash.addEventListener('pointerdown', engage, { passive: true });
+  window.addEventListener('keydown', onKey, true);
+
+  // 兜底：模块加载失败时启动页不能无限等；文案给个提示，按钮仍可点
+  setTimeout(() => {
+    if (!ready && !finished) setStatus('山谷有点大 · 还在铺云…');
+  }, 12000);
+
+  // 给自动化留个把手：真机 QA 可以 __splash.dismiss() 跳过启动页
+  window.__splash = {
+    get ready() { return ready; },
+    get tapped() { return tapped; },
+    get done() { return finished; },
+    dismiss() { engage(); },
+  };
+})();
+</script>
 <script type="importmap">
 {"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261121d"></script>
+<script type="module" src="./main.js?v=20261121e"></script>
 </body>
 </html>
