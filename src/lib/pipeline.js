@@ -6,7 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
-import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
+import { DofPass } from './dof.js?v=20261125c';
 
 // Uchimura (Gran Turismo) filmic 曲线：高光滚降比 ACES 更「胶片」，
 // toe 段保留暗部层次，是这批项目共同的观感来源。
@@ -150,8 +150,10 @@ export function createPipeline(renderer, scene, camera, opts = {}) {
   composer.setPixelRatio(dpr);
   composer.setSize(size.x, size.y);
 
-  // MSAA：WebGL2 下对 composer 的 HDR 缓冲开多重采样，缓解细草/建筑边缘
-  if (msaa > 0 && composer.renderTarget1) {
+  // MSAA：WebGL2 下对 composer 的 HDR 缓冲开多重采样，缓解细草/建筑边缘。
+  // 景深吃的是缓冲上挂的 DepthTexture，多重采样缓冲没有可解析的深度纹理，
+  // 两者不能同时开；开景深时忽略 msaa（当前调用方都是 0）。
+  if (msaa > 0 && !dof && composer.renderTarget1) {
     composer.renderTarget1.samples = msaa;
     composer.renderTarget2.samples = msaa;
   }
@@ -159,14 +161,25 @@ export function createPipeline(renderer, scene, camera, opts = {}) {
   const renderPass = new RenderPass(scene, camera);
   composer.addPass(renderPass);
 
-  let bokehPass = null;
+  let dofPass = null;
   if (dof) {
-    bokehPass = new BokehPass(scene, camera, {
-      focus: dof.focus ?? 8,
-      aperture: dof.aperture ?? 0.00018,
-      maxblur: dof.maxblur ?? 0.012,
-    });
-    composer.addPass(bokehPass);
+    // 深度直接取自 RenderPass 写好的那张缓冲：不再像 BokehPass 那样
+    // 用 MeshDepthMaterial 把整个场景重渲一遍（百万根草叶的场景里这是
+    // 唯一按复杂度二倍计费的 pass）。
+    //
+    // **两张 target 都要挂**：composer 的 readBuffer / writeBuffer 每个
+    // needsSwap 的 pass 之后互换，RenderPass 是画进 readBuffer 的，所以场景
+    // 隔帧落在 renderTarget1 / renderTarget2 上。只挂一张的话另一帧读不到
+    // 深度，CoC 全 0——画面会隔帧在「有景深 / 全清晰」之间闪。
+    for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
+      const depthTexture = new THREE.DepthTexture(rt.width, rt.height);
+      depthTexture.format = THREE.DepthFormat;
+      depthTexture.type = THREE.UnsignedIntType;
+      rt.depthTexture = depthTexture;
+    }
+    dofPass = new DofPass(renderer, dof);
+    dofPass.setCamera(camera);
+    composer.addPass(dofPass);
   }
 
   const bloomPass = new UnrealBloomPass(
@@ -191,6 +204,22 @@ export function createPipeline(renderer, scene, camera, opts = {}) {
   filmPass.renderToScreen = true;
   composer.addPass(filmPass);
 
+  // 深度纹理不跟着 WebGLRenderTarget.setSize 走（它只重设颜色附件），
+  // 尺寸对不上时 three 会直接抛「Attached DepthTexture is initialized to the
+  // incorrect size」。这里手动同步并 dispose，逼它按新尺寸重分配。
+  function syncDepthTexture() {
+    for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
+      const dt = rt.depthTexture;
+      if (!dt) continue;
+      if (dt.image.width !== rt.width || dt.image.height !== rt.height) {
+        dt.image.width = rt.width;
+        dt.image.height = rt.height;
+        dt.dispose();
+        dt.needsUpdate = true;
+      }
+    }
+  }
+
   // EffectComposer 的 colorspace 处理：我们在 shader 里手动 sRGB encode，
   // 因此把最后一段的 output colorSpace 交给 three 的 colorspace_fragment（已 include）。
   function setSize(w, h) {
@@ -202,6 +231,7 @@ export function createPipeline(renderer, scene, camera, opts = {}) {
       composer.setPixelRatio(renderer.getPixelRatio());
     }
     composer.setSize(w, h);
+    syncDepthTexture();
     filmPass.uniforms.uResolution.value.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
     bloomPass.setSize(w, h);
   }
@@ -211,12 +241,17 @@ export function createPipeline(renderer, scene, camera, opts = {}) {
   return {
     composer,
     bloomPass,
-    bokehPass,
+    dofPass,
     filmPass,
     uniforms: filmPass.uniforms,
     // 运行时改焦：焦平面距离写在相机空间，单位是世界距离
     setFocus(dist) {
-      if (bokehPass) bokehPass.uniforms.focus.value = dist;
+      if (dofPass) dofPass.uniforms.uFocus.value = dist;
+    },
+    // 运行时改光圈：沿用 BokehShader 的量纲（每米失焦的屏高比例），
+    // 所以 main.js 里按 f 值反推的那套数值不用改。
+    setAperture(aperture) {
+      if (dofPass) dofPass.uniforms.uAperture.value = aperture;
     },
     render(dt) {
       elapsed += dt;
