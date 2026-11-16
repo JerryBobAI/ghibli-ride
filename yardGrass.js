@@ -224,6 +224,10 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
     const a = rng.range(0, TAU);
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
 
+    // 外缘羽化：贴 R_OUT 的 14m 内丢弃概率渐升至 75%——草带边缘渐稀
+    // 成自然草缘，不是地毯的直切边（垫面 fragment 已有对应的渐淡）
+    if (rng.next() < sstep(R_OUT - 14, R_OUT, r) * 0.75) continue;
+
     // 撮心硬避让：物件 footprint 内一根不长
     let blocked = false;
     for (const [kx, kz, kr] of KEEPOUTS) {
@@ -243,13 +247,15 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
     const edgeFade = 0.35 + 0.65 * Math.min(sstep(R_IN, R_IN + 10, r), 1 - sstep(R_OUT - 11, R_OUT, r));
     const clumpH = (0.32 + rng.next() * 0.50) * (0.8 + 0.5 * dn) * edgeFade;   // 撮基准 32~82cm
     const clumpTint = 0.9 + 0.24 * dn;
-    // 冷暖斑块（波长 ~50m）+ 贴墙偏冷：全场一个色相读作「绿漆」
-    const clumpHue = (fbm(x * 0.02 + 7.7, z * 0.02 + 3.1, 2) - 0.5) * 1.4 - sstep(118, R_OUT, r) * 0.45;
+    // 冷暖斑块（波长 ~50m）+ 贴墙偏冷：全场一个色相读作「绿漆」。
+    // 幅度 2.2——俯瞰（飞行主视角）靠簇级低频色斑读出「成片」的团块感，
+    // 幅度太小整带就是一层均匀的叶级高频磨砂
+    const clumpHue = (fbm(x * 0.02 + 7.7, z * 0.02 + 3.1, 2) - 0.5) * 2.2 - sstep(118, R_OUT, r) * 0.45;
     const blades = 4 + Math.floor(rng.next() * 4);      // 一撮 4~7 根
     clumps++;
 
     for (let b = 0; b < blades; b++) {
-      const br = Math.sqrt(rng.next()) * 0.20, ba = rng.range(0, TAU);
+      const br = Math.sqrt(rng.next()) * 0.26, ba = rng.range(0, TAU);
       const bx = x + Math.cos(ba) * br, bz = z + Math.sin(ba) * br;
 
       // 根级软避让：过渡带里密度从 0 渐升——洞的边缘是参差的
@@ -314,6 +320,7 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
       uniform vec3 uSunDir;
       uniform mat4 uShadowMatrix;
       uniform vec3 uHero;
+      uniform vec4 uHeroTrail[12];          // xyz=历史落点 w=权重(1新→0消)
       varying float vY;
       varying float vTint;
       varying float vHue;
@@ -338,42 +345,66 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
         if (h * collapse <= 0.0001) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         h *= collapse;
 
+        // 主角脚边压矮：0.5~1.6m 渐变压到 30%——草没过脚踝而不是半身，
+        // 主角站在任何草里都读得清（旷野之息的草只到林克膝盖）。根部
+        // 位置判定——压的是「长在主角脚边的草」，与倒伏无关
+        float heroNear = (1.0 - smoothstep(0.5, 1.6, distance(aOffset.xz, uHero.xz)))
+                       * (1.0 - smoothstep(2.0, 6.0, abs(uHero.y - aOffset.y)));
+        h *= mix(1.0, 0.3, heroNear);
+
         vec3 local = vec3(position.x * (width * 0.5), t * h, 0.0);
         local.x += lean * bend * h * 0.55;    // 固有倾斜：±0.8 的镰刀感
 
         // 风（借 04-grass）：双正弦波 + 阵风波空间扫过。
         // 麦浪三要素都在 gust 这一项：波长 2π/|(0.55,0.34)| ≈ 9.8m——
-        // 贴地视野里能同时看到两三个波峰；波速 0.9/0.64 ≈ 1.4 m/s——
-        // 风推着浪走；gust² 让波峰比波谷窄，浪形才立得住。
+        // 贴地视野里能同时看到两三个波峰；波速 1.6/0.646 ≈ 2.5 m/s——
+        // 慢速大位移会读成「海底涌浪、地面在起伏」；风推草伏要的是
+        // 快扫过、浅倒伏：高度场不动，动的是倒伏角和亮带。
         vec2 wp = aOffset.xz;
-        float w1 = sin(wp.x * 0.55 + uTime * 1.35 + yaw * 2.1);
-        float w2 = sin(wp.y * 0.42 - uTime * 0.95 + yaw * 3.3);
+        float w1 = sin(wp.x * 0.55 + uTime * 2.0 + yaw * 2.1);
+        float w2 = sin(wp.y * 0.42 - uTime * 1.4 + yaw * 3.3);
         float wave = w1 * 0.6 + w2 * 0.4;
-        float gust = 0.5 + 0.5 * sin(dot(wp, vec2(0.55, 0.34)) - uTime * 0.9);
+        float gust = 0.5 + 0.5 * sin(dot(wp, vec2(0.55, 0.34)) - uTime * 1.6);
         gust *= gust;
         // 小抖动留在叶片自身平面里：高频碎动的方向随机才自然
-        local.x += wave * 0.20 * bend * h;
+        local.x += wave * 0.12 * bend * h;
 
         // 弯曲与摆动都在叶片自身平面里做，最后统一转到朝向
         float cy = cos(yaw), sy = sin(yaw);
         vec3 world = aOffset + vec3(local.x * cy, local.y, local.x * sy);
 
         // 大倒伏在世界坐标的下风向上：波峰一到，全场朝同一方向伏——
-        // 这是「涌」和「抖」的分界线
-        world.xz += vec2(0.851, 0.526) * (gust * 1.45 * bend * h);
+        // 这是「涌」和「抖」的分界线。幅度收在 0.75：叶尖最多伏到 ~40°，
+        // 草面的视觉高度场基本不塌——「躺平」才是海水感的根
+        world.xz += vec2(0.851, 0.526) * (gust * 0.75 * bend * h);
 
-        // 主角拨草：主角 0.7~2.2m 内的草向外倒伏+叶尖压低。bend 权重
-        // 让根不动尖动——草被「拨开」而不是「消失」。y 门控 2~6m：
-        // 行走时贴地生效，飞过草地上空时天然不激活。无状态每帧重算，
-        // 走过后草自己弹回来。
-        vec2 hd = world.xz - uHero.xz;
-        float heroD = length(hd);
-        float push = (1.0 - smoothstep(0.7, 2.2, heroD))
-                   * (1.0 - smoothstep(2.0, 6.0, abs(uHero.y - aOffset.y)));
-        if (push > 0.001) {
-          vec2 away = hd / max(heroD, 0.05);
+        // 主角拨草：当前点保证站立时草持续分开；trail 12 点是走过留下
+        // 的痕迹（权重 JS 端每帧衰减，~2s 弹回）——真实麦田的倒伏痕迹
+        // 不会瞬时消失。bend 权重让根不动尖动——草被「拨开」不是「消失」。
+        // y 门控 2~6m：行走贴地生效，飞过草地上空天然不激活
+        vec2 pushAcc = vec2(0.0);
+        float pushW = 0.0;
+        {
+          vec2 hd = world.xz - uHero.xz;
+          float heroD = length(hd);
+          float p = (1.0 - smoothstep(0.7, 2.2, heroD))
+                  * (1.0 - smoothstep(2.0, 6.0, abs(uHero.y - aOffset.y)));
+          if (p > 0.001) { pushAcc += (hd / max(heroD, 0.05)) * p * p; pushW += p * p; }
+        }
+        for (int i = 0; i < 12; i++) {
+          vec4 ht = uHeroTrail[i];
+          if (ht.w < 0.02) continue;
+          vec2 td = world.xz - ht.xz;
+          float tD = length(td);
+          float p = (1.0 - smoothstep(0.7, 2.2, tD)) * ht.w
+                  * (1.0 - smoothstep(2.0, 6.0, abs(ht.y - aOffset.y)));
+          if (p > 0.001) { pushAcc += (td / max(tD, 0.05)) * p * p; pushW += p * p; }
+        }
+        if (pushW > 0.001) {
+          pushW = min(pushW, 1.3);
+          vec2 away = normalize(pushAcc);
           // yaw 做伪随机：每根草响应强度不同——摊掉「完美放射」的人工感
-          float k = push * push * bend * h * (0.75 + 0.5 * fract(yaw * 7.13));
+          float k = pushW * bend * h * (0.75 + 0.5 * fract(yaw * 7.13));
           world.xz += away * (k * 1.5);
           world.y -= k * 0.72;
         }
@@ -452,7 +483,9 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
             s = acc / 9.0;
           }
           vec3 shade = vec3(0.58, 0.64, 0.85) * 0.78;
-          col *= mix(vec3(1.0), shade, 1.0 - s);
+          // 叶尖少压暗一半：暗部保留草叶轮廓层次——否则阴影 × 垫面压暗
+          // 双重叠加后糊成「暗绿平地」，草在影子里就没影了
+          col *= mix(vec3(1.0), shade, (1.0 - s) * (1.0 - vY * vY * 0.5));
         }
         // 管线全程 linear HDR，sRGB encode 由末段 film pass 统一做
         gl_FragColor = vec4(col, 1.0);

@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261121g';
+import { buildWorld } from './world.js?v=20261121h';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -3712,8 +3712,9 @@ boot(
       // 云影与水面涟漪共用同一个时钟。必须是 t 而不是 performance.now()，
       // 否则 ?shot&t=N 出来的每一帧都不一样。
       world.uniforms.uTime.value = t;
-      // 主角位置喂给草坪「拨草」：引用同一步推进，无额外每帧开销
-      world.uniforms.uHero.value.copy(bird.position);
+      // 主角位置喂给草坪「拨草」：heroTick 同时推进拖尾缓冲——走过
+      // 的痕迹停留 ~2s 缓慢弹回，不是瞬时消失
+      world.heroTick(bird.position, dt);
       // 驱动的插值时钟也吃 dt：截图路径 dt=0 时参数原地不动，
       // URL 组合已经直接进了构造函数，所以首帧就是目标帧。
       applyClimate(climate.update(dt));
