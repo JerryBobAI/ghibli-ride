@@ -142,9 +142,9 @@ function buildPadMesh({ uSnow, heightAt }) {
 
 export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
   // 密度是「草读作草」的第一决定因素：04-grass 是 112 根/m²（间距 ~9.5cm），
-  // 叶尖互相搭接连成草的表面；环带 46000 m²，130 万根 ≈28 根/m²（间距 ~19cm），
-  // 配合垫面暗底正好到「草毯」的门槛。再往上就是纯数量×渲染成本的线性交换。
-  const COUNT = 1300000;
+  // 叶尖互相搭接连成草的表面；环带 46000 m²，200 万根 ≈43 根/m²（间距 ~15cm），
+  // 配合垫面暗底到「草毯」的门槛之上。再往上就是纯数量×渲染成本的线性交换。
+  const COUNT = 2000000;
 
   const geo = makeBladeGeometry();
   const offsets = new Float32Array(COUNT * 3);
@@ -179,7 +179,7 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
     offsets[n * 3] = x;
     offsets[n * 3 + 1] = heightAt(x, z);                // 院内即 KEEP_Y，保持通用
     offsets[n * 3 + 2] = z;
-    params[n * 3] = (0.22 + rng.next() * 0.18) * (0.8 + 0.5 * dn);   // 18~54cm，密处高
+    params[n * 3] = (0.26 + rng.next() * 0.20) * (0.8 + 0.5 * dn);   // 21~62cm，密处高
     params[n * 3 + 1] = rng.range(0, TAU);              // 朝向 = 风相位，一鱼两吃
     params[n * 3 + 2] = rng.range(-0.45, 0.45);
     // 斑块亮度：跟随疏密噪声，草坡才有「一块深一块浅」
@@ -238,16 +238,19 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
         vec3 local = vec3(position.x * 0.03, t * h, 0.0);   // 全宽 6cm
         local.x += lean * bend * h * 0.55;
 
-        // 风（借 04-grass）：双正弦波 + 低频阵风包络空间扫过。
-        // 频率是 34m 草场调出来的，院子尺度相近，直接沿用。
+        // 风（借 04-grass）：双正弦小抖动 + 阵风波空间扫过。
+        // 麦浪三要素都在 gust 这一项：波长 2π/|(0.55,0.34)| ≈ 9.8m——
+        // 贴地视野里能同时看到两三个波峰；波速 0.9/0.64 ≈ 1.4 m/s——
+        // 风推着浪走；gust² 让波峰比波谷宽不出一半，浪形才立得住。
         vec2 wp = aOffset.xz;
         float w1 = sin(wp.x * 0.55 + uTime * 1.35 + yaw * 2.1);
         float w2 = sin(wp.y * 0.42 - uTime * 0.95 + yaw * 3.3);
         float wave = w1 * 0.6 + w2 * 0.4;
-        float gust = 0.5 + 0.5 * sin(dot(wp, vec2(0.21, 0.13)) - uTime * 0.55);
+        float gust = 0.5 + 0.5 * sin(dot(wp, vec2(0.55, 0.34)) - uTime * 0.9);
         gust *= gust;
-        float sway = wave * (0.22 + gust * 0.95);
-        local.x += sway * bend * h * 0.62;
+        // 倒伏：波峰处叶尖横移过半身高，草「伏」下去而不是「晃」一下
+        float sway = wave * (0.18 + gust * 1.6);
+        local.x += sway * bend * h * 0.85;
 
         // 弯曲与摆动都在叶片自身平面里做，最后统一转到朝向
         float cy = cos(yaw), sy = sin(yaw);
@@ -259,7 +262,9 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
         // 闪烁的亮噪点。边界放到 45~150m——收早了中景草叶只剩暗根色，
         // 会塌成一片灰绿断层（35~110 的旧边界就栽在这里）
         float near = 1.0 - smoothstep(45.0, 150.0, dist);
-        vWave = gust * abs(sway) * near;      // 阵风里的草尖跳亮——风浪的可读性全在这
+        // 亮带 = 波峰带：与倒伏共用同一份 gust，伏得最狠的那条草整条
+        // 跳亮——麦浪的「浪」一半靠倒伏、一半靠这条移动的亮带
+        vWave = gust * near;
         // 逆光透光（色阶化）：视线对穿太阳时叶尖**跳**到亮档，权重集中在上半段
         vec3 V = normalize(cameraPosition - world);
         float tr = max(dot(-V, normalize(uSunDir)), 0.0);
@@ -282,9 +287,9 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA }) {
         // 根深尖浅：平方让下半段整体压暗，亮色只留给尖部
         vec3 col = mix(uRoot, uTip, vY * vY);
         col *= vTint;
-        // 风浪：阵风扫过时叶尖跳一档亮。step 是有意的——平涂管线里
+        // 风浪：波峰带叶尖跳一档亮。step 是有意的——平涂管线里
         // 连续亮度会自己变成一块渐变糊
-        col = mix(col, uWave, step(0.42, vWave * max(vY, 0.001)) * 0.55);
+        col = mix(col, uWave, step(0.5, vWave * max(vY, 0.001)) * 0.6);
         // 逆光透光：只加色不换底，亮度收在 0.7 以内防 bloom 拉白
         col += uTip * vGlow * 0.7;
         // 管线全程 linear HDR，sRGB encode 由末段 film pass 统一做
