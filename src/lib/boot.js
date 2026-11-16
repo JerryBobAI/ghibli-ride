@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { createPipeline } from './pipeline.js';
 import { probeWebGL, showFallback } from './probe.js';
 import { createGovernor } from './quality.js';
+import { createPerfHud } from './perf.js';
 import { RNG } from './rng.js';
 import { createNoise } from './noise.js';
 
@@ -57,6 +58,14 @@ export async function boot(options, build) {
 
   const governor = createGovernor(renderer, options.quality || {});
   const pipeline = createPipeline(renderer, scene, camera, options.pipeline || {});
+
+  // `?perf` 角标：真机上唯一能读到帧率的手段（Safari 不给 WebGL 计时器查询）。
+  // 截图模式不要，免得污染出片。
+  const perfHud = params.has('perf') && !isCapture ? createPerfHud() : null;
+  if (perfHud) {
+    document.body.appendChild(perfHud.el);
+    window.__perf = perfHud.stats;
+  }
 
   const ctx = {
     THREE,
@@ -231,6 +240,7 @@ export async function boot(options, build) {
     pipeline.render(dt);
     reveal();
     governor.tick(raw);
+    perfHud?.tick(raw, renderer, governor);
   }
 
   // 兜底：首帧要是因为上下文丢失永远不来，也别让加载环转到天荒地老
@@ -254,6 +264,6 @@ export async function boot(options, build) {
     renderer.setAnimationLoop(frame);
   }
 
-  window.__demo = { ctx, controller, pipeline, renderer, camera, scene };
+  window.__demo = { ctx, controller, pipeline, renderer, camera, scene, governor };
   return window.__demo;
 }

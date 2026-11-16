@@ -24,16 +24,20 @@ const towardGrey = (c, k) => { const g = luma(c); return mix3(c, [g, g, g], k); 
 export const SEASONS = {
   spring: { leafColor: hex('#a9d46e'), leafMix: 0.55, dullMix: 0, groundColor: hex('#b5cf72'),
     groundMix: 0.45, groundSnow: 0, ice: 0, snowLine: 4000, sunElDelta: 2,
-    skyZenithMul: [1.00, 1.01, 1.00], skyHorizonMul: [1.00, 1.00, 1.00] },
+    skyZenithMul: [1.00, 1.01, 1.00], skyHorizonMul: [1.00, 1.00, 1.00],
+    charMul: [1.005, 1.015, 0.985] },
   summer: { leafColor: hex('#74b25f'), leafMix: 0, dullMix: 0, groundColor: hex('#8fbd6a'),
     groundMix: 0, groundSnow: 0, ice: 0, snowLine: 4000, sunElDelta: 0,
-    skyZenithMul: [1, 1, 1], skyHorizonMul: [1, 1, 1] },
+    skyZenithMul: [1, 1, 1], skyHorizonMul: [1, 1, 1],
+    charMul: [1, 1, 1] },
   autumn: { leafColor: hex('#d4742e'), leafMix: 0.78, dullMix: 0.15, groundColor: hex('#c9a24a'),
     groundMix: 0.62, groundSnow: 0, ice: 0, snowLine: 4000, sunElDelta: -4,
-    skyZenithMul: [1.08, 0.99, 0.90], skyHorizonMul: [1.10, 0.97, 0.86] },
+    skyZenithMul: [1.08, 0.99, 0.90], skyHorizonMul: [1.10, 0.97, 0.86],
+    charMul: [1.10, 0.915, 0.775] },
   winter: { leafColor: hex('#5f6f63'), leafMix: 0.55, dullMix: 0.55, groundColor: hex('#dfe6ee'),
     groundMix: 0.20, groundSnow: 1, ice: 1, snowLine: 900, sunElDelta: -10,
-    skyZenithMul: [0.97, 1.00, 1.04], skyHorizonMul: [0.98, 1.02, 1.06] },
+    skyZenithMul: [0.97, 1.00, 1.04], skyHorizonMul: [0.98, 1.02, 1.06],
+    charMul: [0.945, 1.000, 1.065] },
 };
 
 export const WEATHER = {
@@ -132,6 +136,8 @@ export function compose(season, weather, light) {
     // 季节
     leafColor: [...S.leafColor],
     leafMix: S.leafMix,
+    // 主角的季节色偏（乘性）。世界靠 leafMix/groundMix 换材质色，主角只有这一个钩子。
+    charMul: [...S.charMul],
     dullMix: S.dullMix,
     groundColor: [...S.groundColor],
     groundMix: S.groundMix,

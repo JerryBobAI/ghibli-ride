@@ -180,6 +180,13 @@ export function createPipeline(renderer, scene, camera, opts = {}) {
   // EffectComposer 的 colorspace 处理：我们在 shader 里手动 sRGB encode，
   // 因此把最后一段的 output colorSpace 交给 three 的 colorspace_fragment（已 include）。
   function setSize(w, h) {
+    // composer 自己存着一份 _pixelRatio（创建时拷的 renderer.getPixelRatio()），
+    // setSize 是乘它算 render target 尺寸的。治理器运行时改像素比只动 renderer，
+    // 不跟这一行同步的话整条后处理链仍按旧分辨率渲染，只有最后一次贴屏放大变了——
+    // 「降分辨率」等于没降，「提分辨率」也提不上去。dpr 不变时这里是空操作。
+    if (composer._pixelRatio !== renderer.getPixelRatio()) {
+      composer.setPixelRatio(renderer.getPixelRatio());
+    }
     composer.setSize(w, h);
     filmPass.uniforms.uResolution.value.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
     bloomPass.setSize(w, h);

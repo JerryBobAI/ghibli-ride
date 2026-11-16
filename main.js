@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture } from './src/lib/boot.js?v=20261121a';
+import { boot, isCapture } from './src/lib/boot.js?v=20261121b';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261121g';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
@@ -40,6 +40,17 @@ function makeRamp(stops) {
   return tex;
 }
 
+// ── 设备分档 ──────────────────────────────────────────────────────
+// 触屏设备（iPhone / iPad）走另一套：原生像素比起跑、只降不升、让出景深。
+// 桌面端一个数都不动——它现在锁在 min(dpr, 2)，稳 60fps。
+// `?quality=mobile|desktop` 用来在桌面上验证手机那条分支（CDP 模拟不一定
+// 能骗过 pointer: coarse 判定）。
+const DPR = window.devicePixelRatio || 1;
+const Q_OVERRIDE = new URLSearchParams(location.search).get('quality');
+const MOBILE = Q_OVERRIDE
+  ? Q_OVERRIDE === 'mobile'
+  : (matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints || 0) > 0);
+
 boot(
   {
     // seed 决定云/山的排布，也决定三圈换圈的节奏（见 stepRoute 的 routeRng）。
@@ -51,15 +62,19 @@ boot(
     position: [-250, 150, 260],
     lookAt: [0, 90, 0],
     shadows: true,
-    // 锁死像素比（cap === min 时治理器既不降也不升）。
+    // 桌面：锁死像素比（cap === min 时治理器既不降也不升）。
     // 默认治理器会在帧时长临界点上「降 15% → 变快 → 150 帧后升 8% → 又慢」
     // 地来回横跳，而每次改像素比都要重建 composer 的 render target，
     // 画面上就是一闪一闪。这景的瓶颈是着色器量，降分辨率救不回帧率，
     // 只会把边缘锯齿抖给眼睛看——宁可帧率稍低，也要画面不抖。
-    quality: {
-      cap: Math.min(window.devicePixelRatio || 1, 2),
-      min: Math.min(window.devicePixelRatio || 1, 2),
-    },
+    //
+    // 手机：原来的上限 2 是个**只对桌面成立**的假设。iPhone 的 devicePixelRatio
+    // 是 3，锁 2 等于只渲染 2/3 分辨率再上采样，画面必然发软（这就是「细腻度
+    // 不够」）。手机这边改成从原生比率起跑、只降不升：跑得动就一直是最锐的，
+    // 真掉帧才降一档（1s 窗口平均超 1.18× 才动手），降过就锁死不再回弹。
+    quality: MOBILE
+      ? { cap: Math.min(DPR, 3), min: 1.5, upscale: false, maxDrops: 4 }
+      : { cap: Math.min(DPR, 2), min: Math.min(DPR, 2) },
     pipeline: {
       // 平涂画面里 bloom 一开就糖了，只留一点点给太阳和云的高光。
       // 阈值压到 1.28、强度抬到 0.19：日盘（6.0）和云边的暖光才能晕开一圈，
@@ -75,7 +90,14 @@ boot(
       // aperture 3.6e-6：600m 内只有一两像素的软化，远山才到顶。
       // 6.5e-6 会把 400m 处的村镇压成 maxblur——那是「放大看建筑」的死敌。
       // update() 里还会随 fov 把 aperture 再收掉九成（长焦观察档）。
-      dof: { focus: 42, aperture: 3.6e-6, maxblur: 0.0038 },
+      // 手机上关掉：BokehPass 要**额外把整个场景再渲一遍深度**，再叠一圈
+      // 9 抽样的全屏模糊——这是整条链里唯一「按场景复杂度二倍计费」的 pass，
+      // 手机 GPU 上最贵。换来的是分辨率：省下的预算全部推给像素比（见上面
+      // quality 那段），用户选的是「清晰优先」，宁可丢一点前后层次。
+      dof: MOBILE ? null : { focus: 42, aperture: 3.6e-6, maxblur: 0.0038 },
+      // 4× MSAA 试过：和 FXAA 叠在一起反而更软（FXAA 在解析后的图上再抹一遍），
+      // 只开 MSAA 关 FXAA 又和原来肉眼无法区分——代价是这几张 HDR target 的
+      // 带宽和显存 ×4。没有可见收益，不留。
     },
   },
   async (ctx) => {
@@ -100,6 +122,27 @@ boot(
 
     const toon = (color, extra = {}) =>
       new THREE.MeshToonMaterial({ color, gradientMap: rampSoft, ...extra });
+
+    // 主角固有色曝光。太阳 3.35，而 {0xf0ddba} 这类奶白的线性反照率是 0.86——
+    // 迎光面算下来落在 HDR 1.5 以上，正好是 Uchimura 曲线最平的那一段：输出
+    // 恒在 235/255 以上，色相和明暗阶一起被压没了。实测跟随机位下，鸟身那片
+    // 浅色大面有 29% 的像素 ≥235/255（"顶白"）——整只鸟读起来就是一层白蒙蒙
+    // 的膜，贴着饱和的田野，自然"不融入"。
+    // 环境的反照率本来就低（草地 ~0.1、石墙 ~0.55），所以这不是打光问题，
+    // 是主角的固有色定得比世界亮了一个档。扫档结果：1.0 → 顶白 29%，
+    // 0.8 → 0.1%，0.6 以下奶白开始失去"白鸟"的辨识度（偏土黄）。取 0.72：
+    // 顶白清零，头/身仍是象牙白，暗面阶梯也重新拉得开。
+    // 只作用于主角：石墙/树/山那批材质走 toon()，别跟着一起变暗。
+    // `?char=0.9` 可以现场调，不必改文件。
+    const CHAR_ALBEDO = (() => {
+      const v = parseFloat(new URLSearchParams(location.search).get('char'));
+      return Number.isFinite(v) && v > 0 ? v : 0.72;
+    })();
+    const _charC = new THREE.Color();
+    // setHex/multiplyScalar/getHex 都在线性工作空间里（three 的 ColorManagement
+    // 默认开），所以这是正确的"曝光"缩放，不是朴素地乘 sRGB 分量。
+    const charCol = (hex) => _charC.setHex(hex).multiplyScalar(CHAR_ALBEDO).getHex();
+    const toonC = (color, extra = {}) => toon(charCol(color), extra);
 
     // 描边材质：背面渲染 + 几何整体放大一圈。
     // 前提是每个几何体都以自身原点为中心建——所有部件都遵守这条，
@@ -313,10 +356,13 @@ boot(
               // 平方后只剩一半，画面里根本看不出。
               float back = smoothstep(-0.10, 0.85, dot(-V, uSunW));
               // 必须是**有界混色**，不能加色：大块平面侧对镜头时整片都满足
-              // N⊥V，加色会把它糊成白纸（t=48 实测）。mix 到暖光色、权重
-              // 封顶 0.45，无论多逆光都只是「染一层暖」，不会过曝。
-              float w = clamp(rim * back * back * ${s} * uRimK, 0.0, 0.45);
-              outgoingLight = mix(outgoingLight, uRimCol * 1.18, w);
+              // N⊥V，加色会把它糊成白纸（t=48 实测）；mix 封顶则无论多逆光
+              // 都只是「染一层暖」。
+              // 封顶从 0.45 收到 0.30、混色目标从 ×1.18 收到 ×0.92：主角固有
+              // 色压到 0.45 之后，边光相对变强，0.45 的白混会把轮廓重新糊回
+              // 一层白边；0.30 × 不到 1 的暖色，才是"边光"而不是"白边"。
+              float w = clamp(rim * back * back * ${s} * uRimK, 0.0, 0.30);
+              outgoingLight = mix(outgoingLight, uRimCol * 0.92, w);
             }
             #include <opaque_fragment>`);
       };
@@ -331,7 +377,11 @@ boot(
     // 阴影盖到 r≈1.3km：只罩城堡那 540m 时，森林和整片山坡是没有投影的，
     // 树全糊成一片均匀的绿——真实感一半来自「地面上有影子」。
     // 4096 摊到 2600m 宽是 0.63m/texel，十米宽的树冠还有十几像素，够用。
-    sun.shadow.mapSize.set(4096, 4096);
+    // 手机取 2048（1.27m/texel）：这张图每帧都要重画一遍全场景几何，而且是
+    // 纯填充开销，跟屏幕上画了多少东西无关；PCFSoft 的软边本来就会吃掉一半
+    // 硬边信息，减半在手机上基本看不出来，省下来的填充分给像素比更划算。
+    const SHADOW_SIZE = MOBILE ? 2048 : 4096;
+    sun.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 3600;
     sun.shadow.camera.left = -1300;
@@ -819,6 +869,38 @@ boot(
     // 太阳落点的固定抬升量。预分配是因为这颗向量现在每帧都要用（见 update 末尾）。
     const _SUN_OFFSET = new THREE.Vector3(0, 150, 0);
 
+    // ── 主角的季节色偏 ──
+    // 世界的四季是「换材质色」（leafMix / groundMix），主角原本没有任何对应钩子：
+    // 一年四季都由同一套夏天正午的固有色照着。秋天的世界整体压暗转暖，主角还是
+    // 那片奶白，就成了画面里最亮的东西——这就是「跟秋天融合度不够」。
+    // 试过两条错路：① 调暖 hemi/fill，几乎无效（toon 的暗档是 0.48×3.35≈1.6，
+    // 暗面也被太阳主导，环境光只占小头，主角色相 59°→58°）；
+    // ② 向秋季橙混色，皮肤和围巾被染成橙红，像晒伤而不是受光。
+    // 最后用乘性色偏：只改「光」不改固有色身份，皮肤还是皮肤、围巾还是红的。
+    // 材质在主角构建完之后才存在，所以这里先建空表，applyClimate 每帧调用时
+    // 若表为空直接返回；主角建完再补一次 applyCharTint。
+    const charTintMats = [];
+    const charTintLast = [NaN, NaN, NaN];
+    // ?cmul=1.05,0.95,0.85 现场覆盖季节色偏：调强度不用改 climate.js 再刷一遍。
+    const CHAR_MUL_OVERRIDE = (() => {
+      const v = new URLSearchParams(location.search).get('cmul');
+      if (!v) return null;
+      const a = v.split(',').map(Number);
+      return a.length === 3 && a.every((n) => Number.isFinite(n) && n > 0) ? a : null;
+    })();
+    function addCharTint(mat) {
+      charTintMats.push({ mat, base: mat.color.clone() });
+    }
+    function applyCharTint(mul) {
+      if (!charTintMats.length || !mul) return;
+      if (mul[0] === charTintLast[0] && mul[1] === charTintLast[1] && mul[2] === charTintLast[2]) return;
+      charTintLast[0] = mul[0]; charTintLast[1] = mul[1]; charTintLast[2] = mul[2];
+      for (const it of charTintMats) {
+        const b = it.base;
+        it.mat.color.setRGB(b.r * mul[0], b.g * mul[1], b.b * mul[2]);
+      }
+    }
+
     // 一帧的气候参数全部落到具体 uniform / 灯光上。每帧都写，代价是一串
     // 赋值——内部不要 new 任何对象，否则每帧都给 GC 添活。
     // 太阳位置不在这里写：update() 末尾那处是位置的单一真源，这里再写一次
@@ -867,6 +949,8 @@ boot(
       world.uniforms.uIce.value = p.ice;
       world.uniforms.uSkyLow.value.fromArray(p.waterSkyLow);
       world.uniforms.uSkyHigh.value.fromArray(p.waterSkyHigh);
+
+      applyCharTint(CHAR_MUL_OVERRIDE || p.charMul);
 
       // 四季云型：这里只写目标，缩放/显隐的缓动在 updateClouds 里
       cloudTargets(p);
@@ -1263,16 +1347,17 @@ boot(
     const birdLegs = []; // 落地时要把腿从「收起」扳到「撑地」
 
     const MB = {
-      body: toon(0xf0ddba),
-      wing: toon(0xe0c48e),
-      tip: toon(0x4b8d82),
-      bodyCol: new THREE.Color(0xf7e8ca),
-      backCol: new THREE.Color(0x4e8f7c),
-      beak: toon(0xe8a13f),
-      leg: toon(0xd89a52),
+      body: toonC(0xf0ddba),
+      wing: toonC(0xe0c48e),
+      tip: toonC(0x4b8d82),
+      // 身体顶点色渐变的两端（胸→背），同样按主角曝光压一档
+      bodyCol: new THREE.Color(charCol(0xf7e8ca)),
+      backCol: new THREE.Color(charCol(0x4e8f7c)),
+      beak: toonC(0xe8a13f),
+      leg: toonC(0xd89a52),
       eye: new THREE.MeshBasicMaterial({ color: 0x2a2233 }),
       white: new THREE.MeshBasicMaterial({ color: 0xfdfbf5 }),
-      crest: toon(0xd8564a),
+      crest: toonC(0xd8564a),
     };
 
     {
@@ -1613,7 +1698,7 @@ boot(
         g.computeVertexNormals();
         return g;
       })();
-      const primMat = toon(0x7db4a1);
+      const primMat = toonC(0x7db4a1);
 
 
       const makeWing = (side) => {
@@ -1638,20 +1723,20 @@ boot(
     const MR = {
       // 浅粉高领毛衣 + 蓝裙 + 红围巾。上下分开配色不是为了好看：
       // 整身一个浅色，飞在同样浅的田地上就只剩一圈描边。
-      sweater: toon(0xf2d4cb),
-      sweaterD: toon(0xe4c6ba),
-      skirt: toon(0x4d74ad),
-      skirtD: toon(0x3b5b8c),
-      skin: toon(0xf8d6b6),
-      hair: toon(0x2b2422),            // 近黑，不是纯黑：纯黑吃掉描边
-      tie: toon(0xc4553f),
+      sweater: toonC(0xf2d4cb),
+      sweaterD: toonC(0xe4c6ba),
+      skirt: toonC(0x4d74ad),
+      skirtD: toonC(0x3b5b8c),
+      skin: toonC(0xf8d6b6),
+      hair: toonC(0x2b2422),            // 近黑，不是纯黑：纯黑吃掉描边
+      tie: toonC(0xc4553f),
       bead: new THREE.MeshBasicMaterial({ color: 0x49b8b2 }),
       eye: new THREE.MeshBasicMaterial({ color: 0x2a2233 }),
       eyeHi: new THREE.MeshBasicMaterial({ color: 0xffffff }),
-      mouth: toon(0x93504a),
-      scarf: new THREE.MeshToonMaterial({ color: 0xd4563f, gradientMap: RAMP, side: THREE.DoubleSide }),
-      boot: toon(0x6b4a34),
-      bag: toon(0x8a5c3a),
+      mouth: toonC(0x93504a),
+      scarf: new THREE.MeshToonMaterial({ color: charCol(0xd4563f), gradientMap: RAMP, side: THREE.DoubleSide }),
+      boot: toonC(0x6b4a34),
+      bag: toonC(0x8a5c3a),
     };
 
     // 主角整体加逆光镶边。眼睛/白点这类 MeshBasic 不加：它们本就是纯色小块，
@@ -1879,6 +1964,26 @@ boot(
       updateScarf(0);
     }
 
+    // 季节色偏在这时候才登记：鸟和骑手的所有网格都已经挂到 bird 下面了。
+    // 用遍历而不是按名字列——身体和翅面的材质是「白色 + 顶点色」建的，名字藏在
+    // 内层作用域里取不到；描边是 MeshBasicMaterial，天然被 isMeshBasicMaterial 挡掉。
+    // 同一材质会被多个网格复用，用 Set 去重：重复登记虽然结果一样（每次都从 base
+    // 重算），但每帧会多写几遍。
+    {
+      const seen = new Set();
+      bird.traverse((o) => {
+        const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+        for (const m of mats) {
+          if (!m.color || m.isMeshBasicMaterial || seen.has(m)) continue;
+          seen.add(m);
+          addCharTint(m);
+        }
+      });
+      // applyClimate 在主角建好之前就跑过第一帧，那时表还是空的；补这一次，
+      // 首帧就是正确的季节颜色。
+      applyCharTint(CHAR_MUL_OVERRIDE || climate.params.charMul);
+    }
+
     // ── 飞行路径 ────────────────────────────────────────────────
     const LAP = 64;      // 一圈的秒数（三条环都一样：环越长，地速越快）
     // 航线的地面速度（m/s）：采样按弧长均匀，所以沿航线每秒走这么多米。
@@ -2088,7 +2193,7 @@ boot(
       { k: 'diveBoost', label: '俯冲提速', min: 0, max: 3, step: 0.1, unit: '×', g: '俯冲',
         d: '俯冲最深那一刻最多再快几倍。它同时管「视野张开」和「前冲距离」，是速度感的读数' },
       { k: 'walkSpeed', label: '走路速度', min: 1.5, max: 20, step: 0.5, unit: ' m/s', g: '走路',
-        d: '落地后按方向键走多快（⇧ 快走 ×2）；起飞后不起作用。5 以下像散步，10 以上是快步跑' },
+        d: `${MOBILE ? '落地后左指拖走多快（拖得越远越快，右手长按再 ×2）' : '落地后按方向键走多快（⇧ 快走 ×2）'}；起飞后不起作用。5 以下像散步，10 以上是快步跑` },
       { k: 'walkRange', label: '草地可走', min: 10, max: 600, step: 25, unit: ' m', g: '走路',
         d: '就地落脚后，以落点为圆心能走多远；走路速度调高时把它一起放大才跑得开。落在台面上走的是城堡院子里的环形空地（不受这一项管）' },
       { k: 'landSpeed', label: '降落速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
@@ -2096,7 +2201,7 @@ boot(
       { k: 'takeoffSpeed', label: '起飞速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
         d: '起飞时长 ≈ 航程 ÷ (0.4 × 这个值)：默认 80 约 10 秒缓缓爬回航线，调大 = 蹿上去，调小 = 更慢' },
       { k: 'fovMin', label: '最近变焦', min: 2, max: 30, step: 1, unit: '°', g: '镜头',
-        d: '捏合 / 滚轮能拉到多近；数值是视角，越小越近' },
+        d: `${MOBILE ? '双指捏合' : '捏合 / 滚轮'}能拉到多近；数值是视角，越小越近` },
       { k: 'fovMax', label: '最广视角', min: 55, max: 120, step: 2, unit: '°', g: '镜头',
         d: '捏合 / 滚轮平时能撑到多广；加速时的额外张角见下一行' },
       { k: 'fovThr', label: '加速张角', min: 0, max: 40, step: 1, unit: '°', g: '镜头',
@@ -2295,6 +2400,8 @@ boot(
       const rows = {};
       const lastG = {};
       for (const spec of TUNE_SPEC) {
+        // 手机上没有景深这个 pass，光圈滑杆就是一根拖了没反应的假滑杆。
+        if (spec.k === 'aperture' && MOBILE) continue;
         const cat = TUNE_CAT_OF[spec.g] || 'air';
         const body = bodies[cat];
         if (spec.g !== lastG[cat]) {
@@ -4620,7 +4727,10 @@ boot(
           groundManual = false; groundWalkInit = false;
           groundStride = 0; groundStrideW = 0;
           setRest('ground', 1);
-          toast('休息中 · 方向键走路 · 点它叫它起飞');
+          // 手机上只有左手摇杆：说「方向键」等于没说，还让人去找键盘
+          toast(MOBILE
+            ? '休息中 · 左指拖走路 · 点它叫它起飞'
+            : '休息中 · 方向键走路 · 点它叫它起飞');
         }
       } else if (restPhase === 'ground') {
         // 落地相机的基向是「架好的摄影机」：不跟鸟的朝向走，永远对着主堡。
