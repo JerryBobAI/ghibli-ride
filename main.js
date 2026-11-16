@@ -1987,7 +1987,7 @@ boot(
       const head = part(new THREE.SphereGeometry(0.92, 24, 18), MB.body, 0.05);
       headPivot.add(head);
 
-      // 头部羽片壳：只在颅顶和脑后撒，避开正脸（眼窝、喙根）和冠羽的根
+      // 头部羽片壳：整颗头都铺，只抠出眼窝、喙根和脖子接口三处
       {
         const HR = 0.92;
         // 950 撒完再去掉正脸/下侧/冠羽根，只剩三百来片，颅顶在近景是一块
@@ -1996,21 +1996,41 @@ boot(
         const samples = [];
         const n = new THREE.Vector3(), dir = new THREE.Vector3(0, 0, 1);
         const col = new THREE.Color(charCol(0xf0ddba));
+        // 脖子从下方偏后插进头球（头枢轴下 0.30、后 0.07），管半径 0.44，
+        // 在半径 0.92 的球面上约占 29° 的圆。下侧只抠这一小块——早先一刀切
+        // yn<-0.42，把头底整片剃光，侧面近景就是一块光滑的奶油色下巴。
+        const NECK_PLUG = new THREE.Vector3(0, -0.30, 0.07).normalize();
         for (let i = 0; i < HN; i++) {
           const yn = 1 - (i + 0.5) * 2 / HN;
           const rr = Math.sqrt(Math.max(0, 1 - yn * yn));
           const th = GA * i;
           const xn = Math.cos(th) * rr, zn = Math.sin(th) * rr;
-          // 正脸只避「眼窝和喙根」那一圈（zn 偏前且不高）；n=(xn,yn,zn)
-          // 是单位球坐标，早先不分高低一律 zn<-0.40，把整个额顶也剃光了——
-          // 追尾机位看的正是额顶，头顶才读成一块黑色秃皮。
-          if (zn < -0.40 && yn < 0.42) continue;
-          if (yn < -0.42) continue;               // 下侧：脖子的管从这里接进来
+          n.set(xn, yn, zn);
+          if (n.dot(NECK_PLUG) > 0.87) continue;  // 脖子接口的那一小块
+          const px = n.x * HR, py = n.y * HR, pz = n.z * HR;
+          // 正脸整片都铺（脸颊、眼下、下巴）。早先一律剃掉 zn<-0.40 的前半张
+          // 脸，近景就是一块光溜溜的奶油色头皮，眼睛和喙像贴在光板上。
+          // 现在只抠真正的「非羽毛区」：眼珠和嘴。
+          // 眼窝：眼珠中心在局部 (±0.40, 0.20, -0.70)，球面点离它 0.34 以外
+          // 才收，留一圈窄边，羽片侧缘不会扎进黑色眼珠。
+          let eyeHit = false;
+          for (const s of [-1, 1]) {
+            const dx = px - 0.40 * s, dy = py - 0.20, dz = pz + 0.70;
+            if (dx * dx + dy * dy + dz * dz < 0.34 * 0.34) { eyeHit = true; break; }
+          }
+          if (eyeHit) continue;
+          // 嘴：上喙是从 z=-0.315、半径 0.40 的根往前收的锥，下颌再窄一档。
+          // 羽片可以一直长到喙根边上，但不能盖住锥面——否则嘴边糊一圈白毛。
+          if (pz < -0.28) {
+            const rBeak = 0.40 * (1 - THREE.MathUtils.clamp((-0.315 - pz) / 1.85, 0, 1));
+            if (Math.hypot(px, py - 0.10) < rBeak + 0.05) continue;
+            const rJaw = 0.26 * (1 - THREE.MathUtils.clamp((-0.55 - pz) / 0.739, 0, 1));
+            if (Math.hypot(px, py + 0.15) < rJaw + 0.03) continue;
+          }
           // 冠羽根不避了。三根红翎在球面内的那一段本来就埋着，真正的
           // 穿出点只有一个点（y≈0.48, z≈0.74）；任何「方向夹角」留口子
           // 都会在颅顶剃出一块比冠羽宽十倍的光板，近景就是一块秃皮。
           // 羽片围着翎根长反而更像一撮从绒里冒出来的呆毛。
-          n.set(xn, yn, zn);
           // 头部是小球，羽片一长就从轮廓上支棱出去，头顶变成一颗毛球。
           // 长度压到身体羽片的三分之一，但**宽度按身体的比例给**（宽≈长）：
           // 早先又短又窄，片与片之间露着黑色底球，近景读成一块秃皮。
