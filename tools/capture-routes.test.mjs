@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { sanitize } from '../climate.js';
 import {
   CAPTURE_ROUTES, CINE_PRE_SEC, CINE_DUR_SEC,
-  routeById, climateLabel,
+  routeById, climateLabel, routeDur, speedAt, shapeAt, shapeMean, flightSecAt,
 } from '../src/lib/capture-routes.js';
 
 test('精选路线不超过 10 条，且 id 唯一', () => {
@@ -19,10 +19,45 @@ test('每条路线的字段都在合法范围内', () => {
     assert.ok(r.name && r.blurb, `${r.id} 缺少名称或亮点说明`);
     assert.ok(Number.isInteger(r.ring) && r.ring >= 0 && r.ring <= 2, `${r.id} ring 越界`);
     assert.ok(Number.isFinite(r.u) && r.u >= 0 && r.u < 1, `${r.id} u 越界`);
-    assert.ok(Number.isFinite(r.hero) && r.hero > 0 && r.hero < CINE_DUR_SEC,
+    assert.ok(Number.isFinite(r.hero) && r.hero > 0 && r.hero < routeDur(r),
       `${r.id} hero 必须落在成片时长内`);
     assert.ok(Number.isFinite(r.yaw) && r.yaw >= -Math.PI && r.yaw <= Math.PI,
       `${r.id} yaw 越界`);
+  }
+});
+
+test('每条路线自带时长与节奏，曲线合法', () => {
+  for (const r of CAPTURE_ROUTES) {
+    const dur = routeDur(r);
+    assert.ok(Number.isFinite(dur) && dur >= 8 && dur <= 16, `${r.id} dur 越界`);
+    assert.ok(Number.isFinite(r.pace) && r.pace >= 0.5 && r.pace <= 2, `${r.id} pace 越界`);
+    assert.ok(Array.isArray(r.speed) && r.speed.length >= 2, `${r.id} 速度曲线太短`);
+    assert.equal(r.speed[0][0], 0, `${r.id} 曲线必须从 t=0 起`);
+    assert.equal(r.speed[r.speed.length - 1][0], 1, `${r.id} 曲线必须收在 t=1`);
+    for (let i = 0; i < r.speed.length; i++) {
+      const [t, k] = r.speed[i];
+      assert.ok(Number.isFinite(t) && Number.isFinite(k), `${r.id} 曲线含非数值`);
+      assert.ok(k >= 0.3 && k <= 2, `${r.id} 曲线倍率越界`);
+      if (i) assert.ok(t > r.speed[i - 1][0], `${r.id} 曲线关键帧必须递增`);
+    }
+  }
+});
+
+test('speedAt：端点连续、均值等于 pace、越界不炸', () => {
+  for (const r of CAPTURE_ROUTES) {
+    const mean = shapeMean(r.speed);
+    assert.ok(mean > 0.85 && mean < 1.2, `${r.id} 曲线形状均值离谱（${mean.toFixed(3)}）`);
+    // 归一化之后，整段平均倍率必须正好等于 pace——里程才可预测。
+    const N = 512;
+    let sum = 0;
+    for (let i = 0; i < N; i++) sum += speedAt(r, (i + 0.5) / N * routeDur(r));
+    assert.ok(Math.abs(sum / N - r.pace) < 1e-9, `${r.id} 平均倍率不等于 pace`);
+    // 端点：曲线在 t=0 / t=dur 处正好取到首尾关键帧的值。
+    assert.ok(Math.abs(speedAt(r, 0) / r.pace - shapeAt(r.speed, 0) / mean) < 1e-9);
+    assert.ok(Math.abs(speedAt(r, routeDur(r)) / r.pace - shapeAt(r.speed, 1) / mean) < 1e-9);
+    for (const t of [-5, 0, 0.5, routeDur(r) / 2, routeDur(r), routeDur(r) + 8, NaN]) {
+      assert.ok(Number.isFinite(speedAt(r, t)) && speedAt(r, t) > 0, `${r.id} t=${t} 输出非法`);
+    }
   }
 });
 
@@ -55,6 +90,26 @@ test('routeById 只认自有键', () => {
 test('预滚与成片时长是设计值', () => {
   assert.equal(CINE_PRE_SEC, 3);
   assert.equal(CINE_DUR_SEC, 10);
+});
+
+test('flightSecAt：起点为 0、单调、整段积分等于 pace×dur', () => {
+  for (const r of CAPTURE_ROUTES) {
+    const dur = routeDur(r);
+    assert.equal(flightSecAt(r, 0), 0);
+    let prev = 0;
+    for (let t = 0.5; t <= dur + 0.001; t += 0.5) {
+      const cur = flightSecAt(r, t);
+      assert.ok(cur > prev, `${r.id} 航线时钟不单调（t=${t}）`);
+      prev = cur;
+    }
+    assert.ok(Math.abs(flightSecAt(r, dur) - r.pace * dur) < r.pace * dur * 0.01,
+      `${r.id} 整段积分应约等于 pace×dur`);
+    // hero 帧必须落在成片之内
+    const atHero = flightSecAt(r, r.hero);
+    assert.ok(atHero > 0 && atHero < r.pace * dur, `${r.id} hero 超出成片`);
+    // 尾部外推：超过时长后仍按尾速前进，不冻结
+    assert.ok(flightSecAt(r, dur + 5) > flightSecAt(r, dur) + 1, `${r.id} 尾速外推失效`);
+  }
 });
 
 test('气候标签给 UI 用', () => {

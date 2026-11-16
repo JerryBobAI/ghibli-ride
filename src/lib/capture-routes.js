@@ -1,12 +1,91 @@
-// 精选巡航路线：每条是「环 + 起点弧长 + 机位预设 + 气候」打包成的一段
-// 10 秒成片。数据是纯常量，不依赖 THREE，也不读页面状态——单测和 QA 都能
+// 精选巡航路线：每条是「环 + 起点弧长 + 机位预设 + 气候 + 节奏」打包成的
+// 一段成片。数据是纯常量，不依赖 THREE，也不读页面状态——单测和 QA 都能
 // 直接 import。
 //
-// u 是等弧长比例，0 = 环的第一个控制点。录制取 [u, u + 10/LAP] 这一段，
-// LAP = 64 秒，所以一程约占整圈的 15.6%。hero 是海报帧在成片里的秒数。
+// u 是等弧长比例，0 = 环的第一个控制点。录制从 u 开始，飞过的弧长由
+// dur（秒）与 pace（相对该环巡航地速的倍率）决定，形状由 speed 曲线给。
+// hero 是海报帧在成片里的秒数。
 
 export const CINE_PRE_SEC = 3;   // 点击路线后的倒计时 / 预滚
-export const CINE_DUR_SEC = 10;  // 成片固定时长
+export const CINE_DUR_SEC = 10;  // 成片默认时长（每条路线可用 dur 覆盖）
+
+// 速度曲线的形状：[[t01, k], …]，t01 是成片内的归一化时间，k 是相对倍率。
+// 形状只决定「这十几秒里哪里慢、哪里快」，整体快慢由 pace 负责——所以
+// 调形状不会改总里程，只会改里程的分布。段内用 smoothstep 插值，速度在
+// 关键帧处导数为零，画面不会在拐点上「顿一下」。
+export const SHAPE_EASE = Object.freeze([
+  Object.freeze([0, 1.0]), Object.freeze([0.32, 0.78]),
+  Object.freeze([0.72, 0.95]), Object.freeze([1, 1.28]),
+]);
+// 湖水路线：开场压得很慢，中段慢慢提起来，收尾再松一口。
+export const SHAPE_HOVER = Object.freeze([
+  Object.freeze([0, 0.88]), Object.freeze([0.4, 0.72]),
+  Object.freeze([0.78, 1.02]), Object.freeze([1, 1.28]),
+]);
+// 大圈路线：本来地速就高，曲线压平一些，免得起手就冲太猛。
+export const SHAPE_GLIDE = Object.freeze([
+  Object.freeze([0, 1.05]), Object.freeze([0.34, 0.88]),
+  Object.freeze([0.74, 0.98]), Object.freeze([1, 1.15]),
+]);
+
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+
+// 形状在归一化时间 x 上的取值（纯函数，无副作用）。
+export function shapeAt(speed, x) {
+  const keys = speed && speed.length >= 2 ? speed : SHAPE_EASE;
+  const f = clamp01(x);
+  for (let i = 1; i < keys.length; i++) {
+    const a = keys[i - 1], b = keys[i];
+    if (f <= b[0] || i === keys.length - 1) {
+      const span = b[0] - a[0] || 1;
+      const k = clamp01((f - a[0]) / span);
+      return a[1] + (b[1] - a[1]) * (k * k * (3 - 2 * k));
+    }
+  }
+  return 1;
+}
+
+// 形状的平均值（积分）：512 点中点法，曲线平滑，误差在 1e-6 量级。
+export function shapeMean(speed) {
+  const N = 512;
+  let sum = 0;
+  for (let i = 0; i < N; i++) sum += shapeAt(speed, (i + 0.5) / N);
+  return sum / N;
+}
+
+const MEAN_CACHE = new WeakMap();
+const meanOf = (speed) => {
+  const key = speed && speed.length >= 2 ? speed : SHAPE_EASE;
+  let m = MEAN_CACHE.get(key);
+  if (m === undefined) { m = shapeMean(key); MEAN_CACHE.set(key, m); }
+  return m;
+};
+
+export const routeDur = (entry) => entry?.dur || CINE_DUR_SEC;
+
+// 成片第 tSec 秒的「航线倍率」：吃 pace 的整体快慢与形状的局部节奏。
+// k=1 就是该环在 1× 航线速度下的巡航地速。
+export function speedAt(entry, tSec) {
+  const dur = routeDur(entry);
+  const shape = shapeAt(entry?.speed, (Number(tSec) || 0) / dur);
+  return (entry?.pace || 1) * shape / meanOf(entry?.speed);
+}
+
+// 成片第 tSec 秒时，航线时钟累计走过多少秒——速度曲线的定积分。QA 的
+// ?route= 定格路径用它，才能和实际录制落在同一帧；超出成片时长后按尾速
+// 线性外推（截图可以多飞一点，但不能再跳）。
+export function flightSecAt(entry, tSec) {
+  const dur = routeDur(entry);
+  const t = Math.max(0, Number(tSec) || 0);
+  const tEnd = Math.min(t, dur);
+  const N = 64;
+  let sum = 0;
+  for (let i = 0; i < N; i++) {
+    const a = tEnd * i / N, b = tEnd * (i + 1) / N;
+    sum += (speedAt(entry, a) + speedAt(entry, b)) * 0.5 * (b - a);
+  }
+  return t > dur ? sum + (t - dur) * speedAt(entry, dur) : sum;
+}
 
 // 气候标签的唯一来源：主界面胶囊 / toast 与路线卡角标共用，避免两处文案
 // 各改各的。main.js 直接从本模块 import。
@@ -15,12 +94,16 @@ export const WEATHER_LABEL = Object.freeze({ clear: '晴', overcast: '阴', rain
 export const LIGHT_LABEL = Object.freeze({ afternoon: '午后', golden: '黄金时刻' });
 
 const route = (def) => Object.freeze({
+  dur: CINE_DUR_SEC,
+  pace: 1,
+  speed: SHAPE_EASE,
   ...def,
   climate: Object.freeze(def.climate),
 });
 
 // 八条首发路线，覆盖三条环与四季。u / yaw / hero 会按 headless 截图验收
-// 再微调——这里先给一组能开机的估计值。
+// 再微调。dur 是成片秒数：慢镜 12~14 秒，常规 10 秒；pace 是相对该环
+// 巡航地速的倍率（<1 更慢更从容，>1 补回被压慢的观感）。
 export const CAPTURE_ROUTES = Object.freeze([
   route({
     id: 'castle-lift',
@@ -30,6 +113,9 @@ export const CAPTURE_ROUTES = Object.freeze([
     u: 0.808,
     hero: 5.0,
     yaw: -0.197,
+    dur: 11,
+    pace: 0.86,
+    speed: SHAPE_EASE,
     climate: { season: 'autumn', weather: 'clear', light: 'golden' },
   }),
   route({
@@ -40,6 +126,9 @@ export const CAPTURE_ROUTES = Object.freeze([
     u: 0.965,
     hero: 4.8,
     yaw: 0,
+    dur: 10,
+    pace: 1,
+    speed: SHAPE_EASE,
     climate: { season: 'summer', weather: 'clear', light: 'afternoon' },
   }),
   route({
@@ -48,8 +137,11 @@ export const CAPTURE_ROUTES = Object.freeze([
     blurb: '压着湖圈西侧低飞，水面反光从机腹下掠过',
     ring: 1,
     u: 0.52,
-    hero: 5.2,
+    hero: 5.4,
     yaw: 0,
+    dur: 13,
+    pace: 1.2,
+    speed: SHAPE_HOVER,
     climate: { season: 'summer', weather: 'clear', light: 'afternoon' },
   }),
   route({
@@ -58,8 +150,11 @@ export const CAPTURE_ROUTES = Object.freeze([
     blurb: '右侧机位看湖，黄昏把水面染成金色',
     ring: 1,
     u: 0.19,
-    hero: 4.6,
+    hero: 5.0,
     yaw: 1.374,
+    dur: 12,
+    pace: 1.15,
+    speed: SHAPE_HOVER,
     climate: { season: 'autumn', weather: 'clear', light: 'golden' },
   }),
   route({
@@ -70,6 +165,9 @@ export const CAPTURE_ROUTES = Object.freeze([
     u: 0.95,
     hero: 4.4,
     yaw: 0,
+    dur: 10,
+    pace: 0.95,
+    speed: SHAPE_EASE,
     climate: { season: 'spring', weather: 'rain', light: 'afternoon' },
   }),
   route({
@@ -80,6 +178,9 @@ export const CAPTURE_ROUTES = Object.freeze([
     u: 0.06,
     hero: 5.0,
     yaw: 0,
+    dur: 10,
+    pace: 0.8,
+    speed: SHAPE_GLIDE,
     climate: { season: 'summer', weather: 'overcast', light: 'afternoon' },
   }),
   route({
@@ -90,6 +191,9 @@ export const CAPTURE_ROUTES = Object.freeze([
     u: 0.44,
     hero: 5.4,
     yaw: 1.374,
+    dur: 10,
+    pace: 0.84,
+    speed: SHAPE_GLIDE,
     climate: { season: 'summer', weather: 'clear', light: 'afternoon' },
   }),
   route({
@@ -100,6 +204,9 @@ export const CAPTURE_ROUTES = Object.freeze([
     u: 0.25,
     hero: 4.8,
     yaw: 1.374,
+    dur: 11,
+    pace: 0.9,
+    speed: SHAPE_EASE,
     climate: { season: 'winter', weather: 'clear', light: 'afternoon' },
   }),
 ]);

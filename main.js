@@ -3,14 +3,14 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js?v=20261122a';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261124a';
+import { buildWorld } from './world.js?v=20261124j';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 import {
-  CAPTURE_ROUTES, CINE_PRE_SEC, CINE_DUR_SEC,
+  CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
   routeById, climateLabel,
-} from './src/lib/capture-routes.js?v=20261124c';
+} from './src/lib/capture-routes.js?v=20261124l';
 
 // 场景意图：吉卜力式卡通渲染。照片级那套（PBR + 间接光 + 浅景深）在这里全部关掉，
 // 换成另一套「假」：平涂色阶 + 背面外扩描边 + 有形的体积云 + 强逆光。
@@ -2247,22 +2247,31 @@ boot(
     }
 
     // ── 飞行路径 ────────────────────────────────────────────────
-    const LAP = 64;      // 一圈的秒数（三条环都一样：环越长，地速越快）
-    // 航线的地面速度（m/s）：采样按弧长均匀，所以沿航线每秒走这么多米。
+    // 一圈的基准秒数（三条环都一样：环越长，地速越快）。设置·速度里的
+    // 「航线速度」倍率就在这个基准上做除法：2× → 一圈 32 秒。
+    const LAP_BASE = 64;
+    // 实际的一圈秒数，**可变**。倍率一改就要换，而且必须同时把 flightT 按
+    // 比例重标（applyTune），否则 u = flightT / lapSec 会跳变、鸟瞬移。
+    let lapSec = LAP_BASE;
+    // 环 0 的地面速度（m/s）：采样按弧长均匀，所以沿航线每秒走这么多米。
     // 驾驶位移的速度必须用它，否则航向和速度方向对不上——点鸟加速（boost）
     // 时航线走 2.7 倍，偏移速度还按原速算就偏了 35°。
-    const LAP_SPEED = rings[0].len / LAP;
+    const lapSpeedBase = () => rings[0].len / lapSec;
+    // 三条环的现时速（km/h）：「1×」这个倍率本身没有直觉，442 / 202 / 705
+    // 才是能看懂的读数。面板的说明行里跟着滑杆实时刷新。
+    const lapInfo = () => rings.map((r) => Math.round(r.len / lapSec * 3.6)).join(' / ') + ' km/h';
     // 相位偏置：让 t=0（演示打开的第一帧）就是封面。没人会先看第 4 秒。
     // 三条环共用同一个相位比例；0.136 是在城堡草地圈上重新挑过的——
     // 原来那个值对应的是老内圈（掠过主堡塔尖），换环之后必须重新看一眼封面。
     const PHASE = 0.136;
     // 航线相位（0~1）：所有采样都从这一个数取，避免几处各算一遍走偏。
-    const phaseU = () => ((flightT / LAP + PHASE) % 1 + 1) % 1;
+    const phaseU = () => ((flightT / lapSec + PHASE) % 1 + 1) % 1;
     // 弧长比例 u 对应的 flightT：精选路线的瞬移与 ?route QA 共用这一条换算。
-    const flightTForU = (u) => ((((u - PHASE) % 1) + 1) % 1) * LAP;
+    const flightTForU = (u) => ((((u - PHASE) % 1) + 1) % 1) * lapSec;
     // ?shot&t=N 的截图路径里 flightT 直接等于 t；带 ?route 时把 t 解释成
     // 「路线开始后的第 N 秒」，所以加一个固定偏移。
-    const qaRouteOffset = qpRoute ? flightTForU(qpRoute.u) : 0;
+    // 它要等 tuningLoad 之后才能算：一圈秒数取决于存档里的「航线速度」倍率。
+    let qaRouteOffset = 0;
 
     // ── 三条环之间随机游走的状态 ────────────────────────────────
     // routeRing 是**当前所在的环**（过渡中 = 出发环），routeTarget 是这段的
@@ -2285,7 +2294,7 @@ boot(
     let routeMorphing = false;
     let routeMorphSec = 18;     // 这一段过渡的时长（按两环间距算）
     let routePending = -1;      // 过渡中又收到选圈：等这段走完再执行
-    let routeLegEnd = -1;       // 本段结束时的圈序号（flightT / LAP，可带小数）
+    let routeLegEnd = -1;       // 本段结束时的圈序号（flightT / lapSec，可带小数）
     let routePickArmed = false; // 握过舵、还没按位置选过圈
     // 相位偏移：三条环的 u=0 起点在各自环上的位置完全不同（城堡圈起在东侧
     // 草地，湖圈起在湖西南），所以**同一个 u 落在环上的点能差一公里多**。
@@ -2304,9 +2313,9 @@ boot(
       const r = routeRng.next();
       return r < 0.5 ? 1 : r < 0.82 ? 2 : 3;   // 1~3 圈，长的那几圈让它「记住」一条环
     };
-    // 当前混合环的地面速度：一圈还是 LAP 秒，所以大圈飞得快一点。
+    // 当前混合环的地面速度：一圈还是 lapSec 秒，所以大圈飞得快一点。
     // 驾驶位移、空速、风声都从这里取，三者不会各说各的。
-    const lapSpeed = () => routeLength() / LAP;
+    const lapSpeed = () => routeLength() / lapSec;
 
     const _pickP = new THREE.Vector3();
     // 松手接环：按「离哪条环最近」加权随机。这个距离就是换过去要横着漂
@@ -2500,6 +2509,12 @@ boot(
         d: '右手双击「收翅」的最低倍率；中间还有两档，三档从巡航均分到这个值（默认 0.85 / 0.70 / 0.55）。双击逐档减速，最低档再双击一次就展翅回到巡航' },
       { k: 'boostMul', label: '点鸟加速', min: 0, max: 4, step: 0.1, unit: '×', g: '速度',
         d: '点一下 / 按住鸟身那阵子的临时加速幅度' },
+      // 总倍率：一圈秒数 = 64 ÷ 它，三条环同比缩放，「长环快、短环慢」的关系不动。
+      // 倍率本身太抽象，说明行里挂三条环的现时速（见 lapInfo）。
+      { k: 'lapScale', label: '航线速度', min: 0.5, max: 2, step: 0.05, unit: '×', g: '速度',
+        fmt: (v) => `×${(+v).toFixed(2)}`,
+        live: () => lapInfo(),
+        d: '三条环一起缩放，长环仍快；改完立刻生效' },
       { k: 'bank', label: '转向坡度', min: 0.2, max: 1.2, step: 0.02, unit: 'rad', g: '转向',
         d: '满舵时鸟身侧倾多少；倾得越多，转弯越像滑翔' },
       { k: 'yawRate', label: '转向速率', min: 0.3, max: 2.5, step: 0.05, unit: 'rad/s', g: '转向',
@@ -2571,6 +2586,8 @@ boot(
     const TUNE_DEF = {
       liftUp: 230, liftClear: 55, castleCap: 260,
       throttleMax: 2.2, throttleHold: 1.6, boostMul: 1.7,
+      // 「航线速度」总倍率：一圈秒数 = 64 ÷ 它。默认 1×（442 / 202 / 705 km/h）。
+      lapScale: 1,
       // 松油回落半衰期（秒）：旧版写死 λ=3.2（半衰 0.22s），满油门一松手
       // 不到半秒就掉回巡航，读作「急刹」。默认 1.0s，滑翔感明显长一截。
       throttleDrop: 1.0,
@@ -2632,6 +2649,10 @@ boot(
       try { localStorage.setItem(TUNE_KEY, JSON.stringify(TUNING)); } catch { }
     };
     tuningLoad();
+    // 存档里可能存着非 1× 的航线速度：上面那几行是按基准 64 秒算的，
+    // 这里把一圈秒数补正，顺带把 ?route 的偏移按真实 lapSec 重算一遍。
+    lapSec = LAP_BASE / THREE.MathUtils.clamp(TUNING.lapScale, 0.5, 2);
+    if (qpRoute) qaRouteOffset = flightTForU(qpRoute.u);
     // 面板：内容挂在设置面板的「手感」页里。改一下 = 立刻生效 + 记住；
     // 重置 = 回到实测默认值。行是首次打开设置时建一次，之后只同步读数。
     let tuneBuilt = false;
@@ -2643,12 +2664,12 @@ boot(
     // 前冲 ≈ 速度 × 时长 × (1 + 提速 × 0.5)：包络对 diveK 的积分正好是 0.5。
     const DIVE_SPLIT = 0.5;          // 前一半扎下去，后一半拉回来
     // 俯冲时的平均地面速度（提速包络的积分也是 0.5），逐帧和读数共用同一个数。
-    const diveSpeed = () => LAP_SPEED * (1 + TUNING.diveBoost * 0.5);
+    const diveSpeed = () => lapSpeedBase() * (1 + TUNING.diveBoost * 0.5);
     const diveDropWanted = () => Math.tan(THREE.MathUtils.degToRad(TUNING.diveAngle))
       * diveSpeed() * TUNING.diveDur * DIVE_SPLIT;
     const diveInfo = () => '这一段：下扎 '
       + `${TUNING.diveAngle.toFixed(0)}° · 掉 ${diveDropWanted().toFixed(0)}m · 前冲约 `
-      + `${Math.round(LAP_SPEED * TUNING.diveDur * (1 + TUNING.diveBoost * 0.5))}m`;
+      + `${Math.round(lapSpeedBase() * TUNING.diveDur * (1 + TUNING.diveBoost * 0.5))}m`;
     const syncTuneRow = (row, spec) => {
       const v = TUNING[spec.k];
       row.input.value = String(v);
@@ -2668,6 +2689,18 @@ boot(
     let tuneRows = {};
     const applyTune = (k, v) => {
       if (!(k in TUNE_DEF)) return;
+      // 航线速度是唯一会动到时钟本身的参数。u = flightT / lapSec 的分子分母
+      // 必须同时改：只换分母会让相位跳一下（0.5× ↔ 2× 是 4 倍），鸟瞬移。
+      // 先按比例重标 flightT，位置纹丝不动，变的是「下一秒走多快」。
+      if (k === 'lapScale') {
+        const nextLap = LAP_BASE / THREE.MathUtils.clamp(+v || 1, 0.5, 2);
+        const ratio = nextLap / lapSec;
+        if (Number.isFinite(ratio) && ratio > 0) {
+          flightT *= ratio;
+          qaRouteOffset *= ratio;
+        }
+        lapSec = nextLap;
+      }
       TUNING[k] = v;
       const rec = tuneRows[k];
       if (rec) syncTuneRow(rec, rec.spec);
@@ -2758,7 +2791,9 @@ boot(
         // 拖哪一根都要能一眼读出「这一下会掉多深、飞多远」。
         const showNote = () => {
           if (!spec.d) return;
-          note.textContent = spec.d + (spec.g === '俯冲' ? ' · ' + diveInfo() : '');
+          note.textContent = spec.d
+            + (spec.g === '俯冲' ? ' · ' + diveInfo() : '')
+            + (spec.live ? ' · ' + spec.live() : '');
         };
         row.addEventListener('pointerenter', showNote);
         row.addEventListener('pointerdown', showNote);
@@ -3286,7 +3321,7 @@ boot(
       // 是同一点、同一朝向，否则交接那一下鸟会被拽回去 160m。
       const adv = TAKEOFF_JOIN_M / routeLength();
       const uJ = (((bestU + adv) % 1) + 1) % 1;
-      flightT = (((uJ - PHASE) % 1) + 1) % 1 * LAP;
+      flightT = (((uJ - PHASE) % 1) + 1) % 1 * lapSec;
       const u0 = phaseU();
       routePointAt(u0, _airPos);
       routeTangentAt(u0, _airT);
@@ -3636,7 +3671,7 @@ boot(
       }
       const res = `${w}×${h}`;
       toast(opts.route
-        ? `${opts.route.name} · 录制中 ${res} · ${CINE_DUR_SEC} 秒后自动结束`
+        ? `${opts.route.name} · 录制中 ${res} · ${routeDur(opts.route)} 秒后自动结束`
         : `录屏开始 ${res} · ${isMp4 ? 'MP4' : 'WebM'}${hasAudio ? ' · 含声音' : ''} · 点右上红方块结束`);
       return true;
     };
@@ -3663,10 +3698,13 @@ boot(
     document.getElementById('rec-stop')?.addEventListener('click', () => stopRec());
 
     // ── 精选路线成片 ────────────────────────────────────────────
-    // 点击路线 = 瞬移到「起点前 3 秒」→ 倒计时 → 对准起点开录 10 秒。
+    // 点击路线 = 瞬移到「起点前 3 秒」→ 倒计时 → 对准起点开录一条成片。
     // 倒计时与录制期间 cineLock 关闭所有驾驶 / 视角输入，保证成片可复现。
     let cineLock = false;
     let cine = null;   // { route, phase: 'countdown'|'recording', t0, saved, timer }
+    // 成片钉死 1× 航线速度：进片场前记下用户的倍率，收工按比例把 flightT
+    // 搬回去。0 表示没钉（不在成片里）。
+    let cineLapPinned = 0;
 
     const cineOverlay = document.getElementById('cine-overlay');
     const cineCount = document.getElementById('cine-count');
@@ -3696,7 +3734,7 @@ boot(
       routePickArmed = false;
       flightT = flightTForU(u);
       // 录制期间禁止自动换圈：把「本段结束」推到一千万圈之后。
-      routeLegEnd = flightT / LAP + 1e6;
+      routeLegEnd = flightT / lapSec + 1e6;
       driveOff.set(0, 0, 0);
       driveYaw = 0; driveLift = 0; liftV = 0; liftRate = 0; liftPrevFrame = 0;
       liftBounce = 0; liftBounceV = 0; liftAtLim = false;
@@ -3705,7 +3743,7 @@ boot(
       wheelSteer = 0; touchSteer = 0; touchLift = 0;
       holdLift = 0; holdThr = 0; thrWheel = 0; autoLandT = 0;
       // 油门也要归位：driveThr 同时缩放航线时钟（dtw）和视野，带着上一段的
-      // 2 倍油门录，10 秒会多飞出一大截，hero 帧和构图全都对不上。
+      // 2 倍油门录，整段会多飞出一大截，hero 帧和构图全都对不上。
       driveThr = 1; thrTopShown = false;
       glideGear = 0; glideK = 1; diveAge = 99; diveK = 0;
       terrLift = 0; terrLiftV = 0;
@@ -3733,6 +3771,8 @@ boot(
 
     const showCineOverlay = (route) => {
       if (!cineOverlay) return;
+      const k = document.getElementById('cine-k');
+      if (k) k.textContent = `${routeDur(route)} 秒成片 · 准备中`;
       cineName.textContent = route.name;
       cineBlurb.textContent = route.blurb;
       cineCount.textContent = String(CINE_PRE_SEC);
@@ -3849,7 +3889,7 @@ boot(
 
     // 录制期间 routeLegEnd 被推到 1e6 圈之后（禁止自动换圈）。解锁时按正常
     // 换圈节奏重新武装，否则这条会话剩下的时间里鸟永远只绕同一条环。
-    const rearmRouteLeg = () => { routeLegEnd = flightT / LAP + nextRouteSpan(); };
+    const rearmRouteLeg = () => { routeLegEnd = flightT / lapSec + nextRouteSpan(); };
 
     // 解锁之后必须再广播一次：recorder.onstop 里的 recSync() 发生在 cineLock
     // 还是 true 的时候，设置页据此把路线卡全部禁用；不补这一下，录完一次
@@ -3860,6 +3900,7 @@ boot(
       cineLock = false;
       if (cine) restoreRouteLook(cine.saved);
       cine = null;
+      unclipLapAfterCine();
       rearmRouteLeg();
       showCaptureResult();
       recSync();
@@ -3874,6 +3915,7 @@ boot(
       restoreRouteLook(cine.saved);
       const wasRecording = cine.phase === 'recording';
       cine = null;
+      unclipLapAfterCine();
       rearmRouteLeg();
       if (wasRecording && recorder) {
         // silent 来自「切后台自动取消」：录到一半的帧要作废，别在下载目录里
@@ -3891,13 +3933,36 @@ boot(
       if (cineCount) cineCount.textContent = String(Math.max(1, Math.ceil(left)));
     };
 
+    // 成片钉死 1×：倍率滑杆只影响自由飞行，不该让「同一条路线」录出两种
+    // 构图。改 lapSec 必须同步按比例重标 flightT，否则 u = flightT / lapSec
+    // 会跳变、鸟瞬移——和 applyTune 里那条铁律是同一件事。
+    const pinLapForCine = () => {
+      unclipLapAfterCine();
+      cineLapPinned = lapSec || LAP_BASE;
+      if (lapSec !== LAP_BASE) {
+        const ratio = LAP_BASE / lapSec;
+        flightT *= ratio; qaRouteOffset *= ratio;
+        lapSec = LAP_BASE;
+      }
+    };
+    const unclipLapAfterCine = () => {
+      if (!cineLapPinned) return;
+      const back = cineLapPinned;
+      cineLapPinned = 0;
+      if (lapSec !== back) {
+        const ratio = back / lapSec;
+        flightT *= ratio; qaRouteOffset *= ratio;
+        lapSec = back;
+      }
+    };
+
     const beginRouteRecording = () => {
       if (!cine || cine.phase !== 'countdown') return;
       clearInterval(cine.timer);
       const route = cine.route;
       // 精确对齐：倒计时期间掉帧会让 flightT 落后一小截，录制第一帧必须是 u0。
       flightT = flightTForU(route.u);
-      routeLegEnd = flightT / LAP + 1e6;
+      routeLegEnd = flightT / lapSec + 1e6;
       driveOff.set(0, 0, 0);
       driveYaw = 0; driveLift = 0; bankNow = 0; boost = 0;
       cine.phase = 'recording';
@@ -3905,7 +3970,7 @@ boot(
       const base = `${TAG}-${stamp()}-${route.id}`;
       const ok = startRec({
         base,
-        durationMs: Math.round(CINE_DUR_SEC * 1000),
+        durationMs: Math.round(routeDur(route) * 1000),
         heroAt: route.hero,
         route,
         onDone: endRouteCapture,
@@ -3945,7 +4010,8 @@ boot(
       // 那张 PNG 会顶掉成片的 lastCapture（结果卡上尺寸变成 undefined）。
       if (pTapTimer) { clearTimeout(pTapTimer); pTapTimer = 0; }
       shotPending = false;
-      const uPre = ((((route.u - CINE_PRE_SEC / LAP) % 1) + 1) % 1);
+      pinLapForCine();
+      const uPre = ((((route.u - CINE_PRE_SEC / lapSec) % 1) + 1) % 1);
       enterAirAt(uPre, route.ring);
       applyRouteLook(route);
       cine = {
@@ -4996,7 +5062,7 @@ boot(
     // 巡航选圈：三件事，顺序不能反——先按玩家松手的位置接环，再按圈数换环，
     // 最后才让 routeW 朝目标平滑过去。
     function stepRoute(u, dt, driving, kYaw) {
-      const lapPos = flightT / LAP;
+      const lapPos = flightT / lapSec;
       // ① 松手接环：握过舵就重新武装。松手并稳定 hold 秒后，按「离哪条环
       //    最近（全环取最近点）」加权随机接环——在很远的地方松手，大概率接大圈继续
       //    绕；在湖边松手就接湖圈。飞出去多远直接变成「接下来绕哪一圈」的
@@ -5186,7 +5252,7 @@ boot(
     function update(t, dt = 0) {
       // 起降/落地段的速度由航线独占，这里只给环境音一个「慢下来了」的近似值；
       // 空中每帧由下面的 vDrv 覆盖。
-      if (restPhase !== 'air') speedMps = LAP_SPEED * 0.22;
+      if (restPhase !== 'air') speedMps = lapSpeedBase() * 0.22;
       // 交互时钟：点鸟之后 dt 被放大，路径 u 就跟着走得快——
       // 「飞得更快」不靠改曲线，只靠改喂给曲线的时间。
       // 截图路径（dt=0）必须是「状态 = t 的纯函数」，所以那时不做累积，
@@ -5379,6 +5445,11 @@ boot(
         // 收翅滑翔：右手双击逐档减速，档与档之间 ~0.6s 缓动——不是一口气掉下去。
         // 它乘在油门和 boost 之外：哪怕正鼓着翼，收翅这一档也照样把速度压下来。
         glideK += (glideGears()[glideGear] - glideK) * (1 - Math.exp(-4.0 * dt));
+        // 成片速度曲线：录制期间每条路线有自己的节奏（湖面压慢、大圈压平）。
+        // 只乘在**航线时钟与地速**上——世界时钟 elapsed 仍按真实秒走，云影、
+        // 镜头缓动、羽翼摆动都不该跟着片子快慢变。
+        const cineK = cine && cine.phase === 'recording'
+          ? speedAt(cine.route, (performance.now() - recT0) / 1000) : 1;
         const dtw = dt * (1 + boost * TUNING.boostMul) * driveThr * glideK
           * (1 + TUNING.diveBoost * diveK);
         elapsed += dtw;
@@ -5386,7 +5457,7 @@ boot(
         // 航线时钟只在空中走：落地期间冻结，起飞时鸟回到的还是刚才那段航线。
         // 世界时钟（t）不停——云影和旗子跟着一起冻住的话，整片天像按了空格键。
         // 盘旋期间也冻结：位置由彩蛋接管，航线不该在下面偷偷往前走。
-        if (restPhase === 'air' && !orbit) flightT += dtw;
+        if (restPhase === 'air' && !orbit) flightT += dtw * cineK;
         const uNow = phaseU();
         // 先在三条环里决定这一帧走哪条（或混到哪），再取切线：位移积分、
         // 机头、姿态必须用的是**同一帧、同一条混合环**的切线。
@@ -5399,7 +5470,7 @@ boot(
         // 速度用航线自己的地面速度（含 boost 与油门），不是常数 140：
         // 两路速度不一致时，合速度方向就不是 dir，机头又和航迹分家了。
         const vDrv = lapSpeed() * (1 + boost * TUNING.boostMul) * driveThr * glideK
-          * (1 + TUNING.diveBoost * diveK);
+          * (1 + TUNING.diveBoost * diveK) * cineK;
         speedMps = vDrv;
         _dirV.copy(_t0).normalize().applyAxisAngle(_up, -driveYaw);
         // t̂ 绕 Y 转θ 的 y 分量不变，所以 dir−t̂ 天然是水平的，不会给
@@ -5437,8 +5508,9 @@ boot(
       } else {
         elapsed = t;
         // 截图路径：两个时钟对齐，状态仍是 t 的纯函数。带 ?route 时 t 从
-        // 路线起点算起，加固定偏移落到该路线的弧段上。
-        flightT = t + qaRouteOffset;
+        // 路线起点算起，加固定偏移落到该路线的弧段上；航线时钟要过一遍
+        // 速度曲线的积分，定格帧才和实际录制落在同一格。
+        flightT = qaRouteOffset + (qpRoute ? flightSecAt(qpRoute, t) : t);
       }
 
       // 云影与水面涟漪共用同一个时钟。必须是 t 而不是 performance.now()，
@@ -6497,7 +6569,7 @@ boot(
       state: () => ({
         boost, diveK, steer, steerV, elapsed, fov: camera.fov,
         followCam, freeYaw, freePitch, viewYaw, viewYawOff, viewPitch,
-        restPhase, restK, restW, foldW, legW, flightT, restLen, restDur,
+        restPhase, restK, restW, foldW, legW, flightT, lapSec, restLen, restDur,
         restBoost, ascendOrigin, boostHold,
         turnDir, turnAge,
         driveYaw, driveLat, driveLatV, driveFwd, driveLift, liftV, liftRate, driveThr,
@@ -6688,7 +6760,7 @@ boot(
       name.textContent = r.name;
       const badge = document.createElement('span');
       badge.className = 'cap-route-badge';
-      badge.textContent = `${CINE_DUR_SEC}s`;
+      badge.textContent = `${routeDur(r)}s`;
       const blurb = document.createElement('span');
       blurb.className = 'cap-route-blurb';
       blurb.textContent = r.blurb;
