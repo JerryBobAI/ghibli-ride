@@ -1990,7 +1990,9 @@ boot(
       // 头部羽片壳：只在颅顶和脑后撒，避开正脸（眼窝、喙根）和冠羽的根
       {
         const HR = 0.92;
-        const HN = 950;
+        // 950 撒完再去掉正脸/下侧/冠羽根，只剩三百来片，颅顶在近景是一块
+        // 秃皮（黑色底球直接露出来）。加密到 2.6 倍才够一层「绒毯」。
+        const HN = 2600;
         const samples = [];
         const n = new THREE.Vector3(), dir = new THREE.Vector3(0, 0, 1);
         const col = new THREE.Color(charCol(0xf0ddba));
@@ -1999,21 +2001,29 @@ boot(
           const rr = Math.sqrt(Math.max(0, 1 - yn * yn));
           const th = GA * i;
           const xn = Math.cos(th) * rr, zn = Math.sin(th) * rr;
-          if (zn < -0.40) continue;               // 正脸：眼窝和喙根
+          // 正脸只避「眼窝和喙根」那一圈（zn 偏前且不高）；n=(xn,yn,zn)
+          // 是单位球坐标，早先不分高低一律 zn<-0.40，把整个额顶也剃光了——
+          // 追尾机位看的正是额顶，头顶才读成一块黑色秃皮。
+          if (zn < -0.40 && yn < 0.42) continue;
           if (yn < -0.42) continue;               // 下侧：脖子的管从这里接进来
-          if (yn > 0.22 && zn > 0.18) continue;   // 冠羽根部：三根红翎从这里起
+          // 冠羽根部只避开「红翎穿出球面」的那一小片。早先是
+          // yn>0.22 && zn>0.18 的整个上后象限——追尾机位看到的天灵盖
+          // 正好全落在里面，撒再多羽片头顶也始终是光板。三根冠羽的
+          // 直径合起来才 0.3，按「到穿出方向的夹角」留 24° 的口子就够。
+          if (yn * 0.85 + zn * 0.53 > 0.92) continue;
           n.set(xn, yn, zn);
           // 头部是小球，羽片一长就从轮廓上支棱出去，头顶变成一颗毛球。
-          // 长度压到身体羽片的四分之一、浮起量也减半，只留一层绒毛的起伏。
-          const len = 0.10 + h1(i * 1.7) * 0.05;
+          // 长度压到身体羽片的三分之一，但**宽度按身体的比例给**（宽≈长）：
+          // 早先又短又窄，片与片之间露着黑色底球，近景读成一块秃皮。
+          const len = 0.13 + h1(i * 1.7) * 0.07;
           samples.push({
             p: n.clone().multiplyScalar(HR),
             n: n.clone(),
             dir: dir.clone(),
-            len, wid: len * (0.52 + h1(i * 2.3) * 0.14),
+            len, wid: len * (0.78 + h1(i * 2.3) * 0.16),
             // 颅顶向后过渡时掺一点背脊青绿，和身体那头呼应
             col: col.clone().lerp(MB.backCol, THREE.MathUtils.smoothstep(yn, 0.35, 0.95) * 0.20),
-            lift: 0.004, liftJitter: 0.005, twist: 0.8,
+            lift: 0.005, liftJitter: 0.005, twist: 0.8,
           });
         }
         headPivot.add(buildFeatherShell(samples));
@@ -2494,10 +2504,74 @@ boot(
       // 翻色，和蜂鸟「指尖闪一下」的读法一致。整根都染，不套遮罩。
       const primMat = addSheen(toonC(0x7db4a1), 1.0, '1.0');
 
-      // 翼面不再叠几何羽片。试过两层（上下表面各撒一遍 3 排中覆羽）：
-      // 翼面是平板，羽片只浮 2~3cm，和贴图上的长羽几乎共面，实拍里要么
-      // 被深度吃掉、要么把画好的羽枝洗成一片米色；远看没有任何增益。
-      // 翼面的羽感交给贴图（羽轴、羽缘、叠压感）+ 后缘那排齿就够了。
+      // ── 翼面羽片壳 ────────────────────────────────────────────
+      // 铺满翼面试过两版，都不行，原因不是「平板做不了羽片」：
+      //  · 采样按 y=±0.24 的平板给，忘了翼面沿展向有 1.35 内凹弧 → 整片
+      //    埋进板下面；
+      //  · y 改对之后，内凹弧的斜面上羽片和板面共面，而追尾机位是掠着
+      //    翼面看的——品红探针里每片只剩一条几像素的细划痕，叠四排也只是
+      //    把翼面磨毛，出不了层次。
+      // 能立住的是**后缘**：羽片沿法线后倾、羽尖抬离板面，从任何角度都在
+      // 轮廓外多出一圈真正的绒边；翼面前 2/3 只留一排低伏覆羽，细羽交给贴图。
+      const wingShellSamples = (() => {
+        const pts = shape.getPoints();
+        const inside = (px, py) => {
+          let hit = false;
+          for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+            const xi = pts[i].x, yi = pts[i].y, xj = pts[j].x, yj = pts[j].y;
+            if ((yi > py) !== (yj > py)
+              && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) hit = !hit;
+          }
+          return hit;
+        };
+        const arc = (x) => Math.pow(Math.max(0, x) / 6.95, 1.9) * 1.35;
+        const slope = (x) => (x <= 0 ? 0
+          : 1.35 * 1.9 / 6.95 * Math.pow(x / 6.95, 0.9));
+        // [弦向比例 0=前缘 1=后缘, 根数, 基准长度, 宽/长, 浮起, 法线后倾]
+        // 后倾 = 法线往 -z 侧倒：羽片平面就沿 +z 翘起，羽尖离板面，
+        // 掠射角下才不会被压成划痕。浮起要够抵消半片羽被压下去的量。
+        // 后缘用两排错开：单排时羽片根部在板上虽然重叠，羽尖各飞各的，
+        // 剪影上就成了一排等距的锯齿缺口。内排短一档、错半格填缝，
+        // 外面那排才是真正的轮廓，合起来是连续的绒边而不是梳子。
+        const ROWS = [
+          [0.52, 24, 0.44, 0.54, 0.050, 0.12],
+          [0.90, 30, 0.60, 0.46, 0.072, 0.26],
+          [0.99, 34, 0.84, 0.38, 0.088, 0.34],
+        ];
+        const samples = [];
+        const P = new THREE.Vector3(), N = new THREE.Vector3(), D = new THREE.Vector3(0, 0, 1);
+        const cc = new THREE.Color();
+        let seed = 0;
+        for (const [k, nRow, len0, wRat, lift0, tilt] of ROWS) {
+          for (let i = 0; i < nRow; i++) {
+            // 展向 0.45 → 6.72 均布；每片再错开一点，相邻排不会排成竖线
+            const x = 0.45 + ((i + 0.5 + (h1(seed * 1.3) - 0.5) * 0.6) / nRow) * 6.27;
+            // 弦向：前缘固定 z=-1.90，后缘跟着锯齿曲线走
+            const zFront = -1.90, zBack = -baseAt(x);
+            const z = zFront + (zBack - zFront) * k + (h1(seed * 2.7) - 0.5) * 0.20;
+            if (!inside(x, -z)) { seed++; continue; }
+            const s = slope(x), y = 0.24 + arc(x);
+            N.set(-s, 1, -tilt).normalize();   // 顶面法线 + 后倾
+            P.set(x, y, z);
+            // 和翼板顶点色同一条「根 tan → 尖青绿」+「后缘压一档」
+            // 比翼板的顶点色晚一点、少一点地掺青：羽片浮在板面上，跟着
+            // 板面在 4.4 就转青会先于底下的贴图变绿，翼尖读成一条苔痕。
+            cc.copy(MB.wing.color).lerp(MB.tip.color, THREE.MathUtils.smoothstep(x, 5.0, 6.9) * 0.85);
+            cc.multiplyScalar(1.0 - THREE.MathUtils.smoothstep(z, 0.1, 2.4) * 0.26);
+            const len = len0 * (0.88 + h1(seed * 1.7) * 0.24);
+            samples.push({
+              p: P.clone(), n: N.clone(), dir: D.clone(),
+              len, wid: len * (wRat + h1(seed * 2.3) * 0.10),
+              col: cc.clone(),
+              lift: lift0, liftJitter: 0.010, twist: 0.30,
+            });
+            seed++;
+          }
+        }
+        // 翼腹不加壳：底面羽片和板面共面，掠射角下只能做成一条条细划痕，
+        // 远看像翼腹沾了草屑，撤掉反而干净。翼腹本来就只在侧滚时露一眼。
+        return samples;
+      })();
 
       const makeWing = (side) => {
         const g = new THREE.Group();
@@ -2509,6 +2583,8 @@ boot(
         // 翼面描边加粗：白翼压在白云上时，靠色差救不回来，只有墨线能保住剪影
         g.add(part(wingGeo, wingMat, 0.05));
         g.add(part(primGeo, primMat, 0.04));
+        // 羽片壳挂在翼组里：扇翅时跟着翼面一起转，不会和板面脱开。
+        g.add(buildFeatherShell(wingShellSamples));
         bird.add(g);
         return g;
       };
