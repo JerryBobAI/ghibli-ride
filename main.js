@@ -3931,11 +3931,40 @@ boot(
           && performance.now() - recT0 >= heroAt) grabHero();
     };
 
+    // 录屏期间把上屏分辨率钉住：治理器在录制那十几秒里会被「渲染 + 编码」的
+    // 双重负载推着连续降档（iPhone 实测 3 → 2.5 → 2.1 → 1.8 → 1.5 四次降满
+    // 并锁死），而 captureStream 抓的就是绘制缓冲本身——文件分辨率跟着掉到
+    // 一半（实测 588×1042，原生该是 1176×2084）。录制是非交互的十几秒，
+    // 宁可掉点帧也要文件清楚，所以钉在 min(DPR, 2) 并暂停治理器；录完还原。
+    let recQualitySave = 0;
+    const pinRecQuality = () => {
+      const gov = window.__demo?.governor;
+      recQualitySave = gov?.dpr || renderer.getPixelRatio();
+      gov?.lock?.();
+      const want = Math.min(DPR, 2);
+      if (Math.abs(renderer.getPixelRatio() - want) > 1e-3) {
+        renderer.setPixelRatio(want);
+        renderer.__onPixelRatioChange?.();
+      }
+    };
+    const unpinRecQuality = () => {
+      if (!recQualitySave) return;
+      const want = recQualitySave;
+      recQualitySave = 0;
+      if (Math.abs(renderer.getPixelRatio() - want) > 1e-3) {
+        renderer.setPixelRatio(want);
+        renderer.__onPixelRatioChange?.();
+      }
+      window.__demo?.governor?.unlock?.();
+    };
+
     const startRec = (opts = {}) => {
       if (recorder) return false;
       if (!dom.captureStream || !window.MediaRecorder) { toast('这台设备不支持录屏'); return false; }
+      // 必须在 captureStream 之前定分辨率：捕获流的分辨率在轨道建立时就定了
+      pinRecQuality();
       let stream;
-      try { stream = dom.captureStream(60); } catch { toast('录屏不可用'); return false; }
+      try { stream = dom.captureStream(60); } catch { toast('录屏不可用'); unpinRecQuality(); return false; }
       recOpts = opts;
       recBase = opts.base || null;
       heroDataUrl = null;
@@ -4009,7 +4038,7 @@ boot(
         // 一条都不声明也要录：让浏览器自己挑默认容器
         try { recorder = new MediaRecorder(recStream); } catch {
           recOpts = null; recBase = null; heroAt = 0;
-          toast('录屏不可用'); return false;
+          toast('录屏不可用'); unpinRecQuality(); return false;
         }
       }
       const isMp4 = (mime || recorder.mimeType || '').startsWith('video/mp4');
@@ -4066,6 +4095,7 @@ boot(
           // 轨道——所有录制共用一个对象，第一段录完 stop() 就把它 ended 了，
           // 第二段再塞进 MediaRecorder 就是一条死轨：文件里没有声音。
           stream.getTracks().forEach((t) => { if (t.kind === 'video') t.stop(); });
+          unpinRecQuality();
           recorder = null; recChunks = [];
           clearTimeout(recAutoTimer); recAutoTimer = 0;
           recOpts = null; recBase = null; heroAt = 0; heroDataUrl = null;
