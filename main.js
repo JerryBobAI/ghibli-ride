@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261121r';
+import { buildWorld } from './world.js?v=20261121s';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -688,7 +688,9 @@ boot(
     });
     // 山腰云的材质变体：不吃雾。SDF 扁云在 3km 外被场景雾压成蓝紫胶囊，
     // 「山腰白云」的读感全靠它**比雾亮**——保持本色，远看才是一朵白。
-    // clone 连 rim/grade 补丁一起带走：山腰云同样吃天气色和边缘暖光。
+    // 坑：clone 不复制 onBeforeCompile（three 的 Material.copy 不拷它），
+    // rim/grade 补丁必须在下面抽成函数后**显式**挂到 beltMat 上，
+    // 否则山腰云无声地丢掉暖边与天气染色。
     const beltMat = cloudMat.clone();
     beltMat.fog = false;
     // 云只吃顶点色，所以脸的明暗是烤死的——但**剪影边缘**必须随视角变：
@@ -710,7 +712,9 @@ boot(
     // 挂一份引用，方便运行时 A/B（onBeforeCompile 的 uniforms 不在 material 上）
     cloudMat.userData.rim = cloudRim;
     cloudMat.userData.grade = cloudGrade;
-    cloudMat.onBeforeCompile = (shader) => {
+    // 补丁体只写一份：cloudMat 与 beltMat 各挂一次。weather uniform 是
+    // 共享对象（applyClimate 改 cloudGrade 一处，两套 shader 同时生效）。
+    const patchCloud = (shader) => {
       Object.assign(shader.uniforms, cloudRim, cloudGrade);
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>
@@ -748,6 +752,8 @@ boot(
             outgoingLight += uRimColor * back * (0.06 + 0.10 * rim);
           }`);
     };
+    cloudMat.onBeforeCompile = patchCloud;
+    beltMat.onBeforeCompile = patchCloud;
 
     // ── 四季云型 ───────────────────────────────────────────────
     // 云只在启动时建一次（SDF 几何掏一次要几百毫秒），季节差异只能靠

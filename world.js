@@ -7,7 +7,7 @@
 // 城堡/民居/树用「模板几何 + 实例变换」合批。
 import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
-import { buildYardGrass, buildShoreGrass } from './yardGrass.js?v=20261121u';
+import { buildYardGrass, buildShoreGrass } from './yardGrass.js?v=20261121v';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -1467,18 +1467,17 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
       roadA: Math.PI * 0.25,        // 城门石路的方位角（与 §7 石路同一角度）
       sun,                          // 透传给草材质采样 shadowmap
       uHero: WU.uHero,              // 主角位置（引用共享），草坪「拨草」用
+      uHeroTrail: WU.uHeroTrail,    // 拨草拖尾（heroTick 推进权重衰减）
     });
     group.add(grass);
-    // 岸带草：湖岸 + 河谷两岸贴水一圈，与院子共用草叶材质（同一份
-    // shader/uniform，省一次编译）。岸线由 traceShoreline 沿等高线
-    // 追踪——heightAt 过 0.45 的上穿点，湖按湖心射线、河按折线法向
+    // 岸带草：湖岸贴水一圈（河岸草已移除——岸坡陡、无落地玩法），与
+    // 院子共用草叶材质（同一份 shader/uniform，省一次编译）。岸线由
+    // traceShoreline 沿等高线追踪：湖按湖心射线二分找 heightAt 过 0.45
+    // 的上穿点，再在切向铺撮。
     group.add(buildShoreGrass({
       rng: rng.fork(7708),
-      uTime: WU.uTime,
-      uSnow: WU.uSnow,
       heightAt,
       sun,
-      uHero: WU.uHero,
       mat: grassMat,
       lake: LAKE,
     }));
