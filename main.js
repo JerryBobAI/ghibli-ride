@@ -311,34 +311,108 @@ boot(
       }
     }, 3, 2);
 
-    // 毛衣：竖向罗纹 + 横向针脚。
-    const knitTex = makeCharTex(128, 128, (g, W, H) => {
-      g.fillStyle = '#fffcfa';
+    // 毛衣：V 字罗纹。128 时一行针脚只有两三个像素，近景读成竖条纹；
+    // 256 才画得出「下压的暗边 + 上挑的亮边」这一对，贴图本身有体积感，
+    // 再当 bumpMap 用一遍，针脚就真的吃光。均值仍在 0.95 以上，远看是暖白。
+    const knitTex = makeCharTex(256, 256, (g, W, H) => {
+      const h1 = (n) => { const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
+      g.fillStyle = '#fffaf5';
       g.fillRect(0, 0, W, H);
-      for (let i = 0; i < W; i += 8) {
-        g.fillStyle = 'rgba(118,92,80,0.055)';
-        g.fillRect(i, 0, 4, H);
-        g.fillStyle = 'rgba(255,255,255,0.07)';
-        g.fillRect(i + 4, 0, 2, H);
+      // 针脚比宽高：真实的平针一针是竖长的小 V，画成正方会读成雪佛龙花纹
+      const CW = 12, CH = 14, cols = W / CW, rows = H / CH;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const i = r * cols + c;
+          const cx = c * CW + CW * 0.5 + (h1(i) - 0.5) * 1.2;
+          const cy = r * CH + CH * 0.5;
+          const warm = 1 + (h1(i + 5) - 0.5) * 0.02;
+          // 一针两道斜线，交于下方：下压的暗边
+          g.strokeStyle = `rgba(${Math.round(168 * warm)},${Math.round(138 * warm)},${Math.round(122 * warm)},0.11)`;
+          g.lineWidth = 2.0;
+          g.beginPath();
+          g.moveTo(cx - CW * 0.42, cy - CH * 0.42);
+          g.quadraticCurveTo(cx - CW * 0.16, cy + CH * 0.04, cx, cy + CH * 0.36);
+          g.moveTo(cx + CW * 0.42, cy - CH * 0.42);
+          g.quadraticCurveTo(cx + CW * 0.16, cy + CH * 0.04, cx, cy + CH * 0.36);
+          g.stroke();
+          // 往上一像素的亮边：纱线受光的那一面
+          g.strokeStyle = 'rgba(255,255,255,0.15)';
+          g.lineWidth = 1.0;
+          g.beginPath();
+          g.moveTo(cx - CW * 0.40, cy - CH * 0.46);
+          g.quadraticCurveTo(cx - CW * 0.14, cy + CH * 0.00, cx + 0.5, cy + CH * 0.32);
+          g.stroke();
+          // 两针之间压一道浅浅的竖沟，读成罗纹的柱
+          g.strokeStyle = 'rgba(150,120,108,0.05)';
+          g.lineWidth = 1;
+          g.beginPath();
+          g.moveTo(cx + CW * 0.5, cy - CH * 0.5);
+          g.lineTo(cx + CW * 0.5, cy + CH * 0.5);
+          g.stroke();
+        }
       }
-      for (let y = 0; y < H; y += 6) {
-        g.fillStyle = 'rgba(118,92,80,0.030)';
-        g.fillRect(0, y, W, 1);
-      }
-    }, 6, 3);
+    }, 4, 3);
 
-    // 裙子：细斜纹布。
-    const weaveTex = makeCharTex(128, 128, (g, W, H) => {
+    // 裙子：斜纹布。两道一组（一深一浅）的 45° 斜线 + 极淡的横纬线 +
+    // 稀疏纱结；256 下单根纱线才分得开，近景不再是一块蓝色渐变。
+    const weaveTex = makeCharTex(256, 256, (g, W, H) => {
+      const h1 = (n) => { const x = Math.sin(n * 7.113 + 21.37) * 43758.5453; return x - Math.floor(x); };
       g.fillStyle = '#fdfcfa';
       g.fillRect(0, 0, W, H);
-      g.lineWidth = 1.4;
-      for (let i = -H; i < W + H; i += 7) {
-        g.strokeStyle = 'rgba(58,72,110,0.06)';
-        g.beginPath(); g.moveTo(i, 0); g.lineTo(i + H, H); g.stroke();
-        g.strokeStyle = 'rgba(255,255,255,0.06)';
-        g.beginPath(); g.moveTo(i + 3.5, 0); g.lineTo(i + H + 3.5, H); g.stroke();
+      for (let k = -H; k < W + H; k += 6) {
+        g.strokeStyle = 'rgba(62,78,116,0.085)';
+        g.lineWidth = 2.0;
+        g.beginPath(); g.moveTo(k, 0); g.lineTo(k + H, H); g.stroke();
+        g.strokeStyle = 'rgba(255,255,255,0.10)';
+        g.lineWidth = 1.0;
+        g.beginPath(); g.moveTo(k + 3, 0); g.lineTo(k + 3 + H, H); g.stroke();
       }
-    }, 5, 2);
+      for (let y = 0; y < H; y += 4) {
+        g.fillStyle = 'rgba(255,255,255,0.05)';
+        g.fillRect(0, y, W, 1);
+      }
+      for (let i = 0; i < 90; i++) {
+        const x = h1(i * 3.1) * W, y = h1(i * 7.7) * H;
+        g.fillStyle = h1(i * 5.3) > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(60,76,112,0.06)';
+        g.fillRect(x, y, 2, 1);
+      }
+    }, 4, 2);
+
+    // 围巾：粗棒针。围巾是飘带，UV 拉得很长，横向的短针脚会被拉成
+    // 织纹的横向节奏，正好对上布料受风时的褶皱方向。
+    // repeat 压到 2×1：UV 自己也铺了三段，再乘 4×3 会碎成细沙，失了粗针的读感。
+    const scarfTex = makeCharTex(128, 128, (g, W, H) => {
+      g.fillStyle = '#fff9f7';
+      g.fillRect(0, 0, W, H);
+      for (let r = 0; r < 16; r++) {
+        for (let c = 0; c < 16; c++) {
+          const x = c * 8 + (r % 2) * 4, y = r * 8;
+          g.strokeStyle = 'rgba(140,80,60,0.10)';
+          g.lineWidth = 2;
+          g.beginPath(); g.moveTo(x + 1, y + 3); g.quadraticCurveTo(x + 4, y + 7, x + 7, y + 3); g.stroke();
+          g.strokeStyle = 'rgba(255,255,255,0.10)';
+          g.lineWidth = 1;
+          g.beginPath(); g.moveTo(x + 1, y + 2); g.quadraticCurveTo(x + 4, y + 6, x + 7, y + 2); g.stroke();
+        }
+      }
+    }, 2, 1);
+
+    // 靴子：粗皮革。细颗粒 + 一圈虚线缝边，近景里皮面和布面才分得开。
+    const leatherTex = makeCharTex(128, 128, (g, W, H) => {
+      const h1 = (n) => { const x = Math.sin(n * 9.71 + 55.19) * 43758.5453; return x - Math.floor(x); };
+      g.fillStyle = '#fffdfb';
+      g.fillRect(0, 0, W, H);
+      for (let i = 0; i < 1400; i++) {
+        const x = h1(i * 2.3) * W, y = h1(i * 4.7) * H;
+        g.fillStyle = h1(i * 6.1) > 0.5 ? 'rgba(120,90,70,0.05)' : 'rgba(255,255,255,0.06)';
+        g.fillRect(x, y, 1.5, 1.5);
+      }
+      g.strokeStyle = 'rgba(120,90,70,0.10)';
+      g.lineWidth = 1;
+      for (let x = 2; x < W; x += 8) {
+        g.beginPath(); g.moveTo(x, 10); g.lineTo(x + 4, 10); g.stroke();
+      }
+    }, 3, 2);
 
     // ── 天空 ────────────────────────────────────────────────────
     // 不用 createSky：那是写实天空（雾霾/浑浊/星空）。这里要的是动画背景美术——
@@ -2995,10 +3069,12 @@ boot(
       // 整身一个浅色，飞在同样浅的田地上就只剩一圈描边。
       // 毛衣/裙子挂一层近白纹理：这两个面占了骑手的六成体积，纯色时
       // 近景就是两根塑料管。纹理均值在 0.95 以上，远看等于没加。
-      sweater: toonC(0xf2d4cb, { map: knitTex }),
-      sweaterD: toonC(0xe4c6ba, { map: knitTex }),
-      skirt: toonC(0x4d74ad, { map: weaveTex }),
-      skirtD: toonC(0x3b5b8c, { map: weaveTex }),
+      // 同一张图再当 bumpMap 用一遍（scale 压得很小）：toon 只在两档
+      // 色阶间跳，光靠贴图亮度分不出针脚的起伏，得让法线也动一点。
+      sweater: toonC(0xf2d4cb, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
+      sweaterD: toonC(0xe4c6ba, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
+      skirt: toonC(0x4d74ad, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
+      skirtD: toonC(0x3b5b8c, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
       skin: toonC(0xf8d6b6),
       hair: toonC(0x2b2422),            // 近黑，不是纯黑：纯黑吃掉描边
       tie: toonC(0xc4553f),
@@ -3007,8 +3083,8 @@ boot(
       eyeHi: new THREE.MeshBasicMaterial({ color: 0xffffff }),
       mouth: toonC(0x93504a),
       blush: toonC(0xeda28c),
-      scarf: new THREE.MeshToonMaterial({ color: charCol(0xd4563f), gradientMap: RAMP, side: THREE.DoubleSide }),
-      boot: toonC(0x6b4a34),
+      scarf: toonC(0xd4563f, { map: scarfTex, bumpMap: scarfTex, bumpScale: 0.024, side: THREE.DoubleSide }),
+      boot: toonC(0x6b4a34, { map: leatherTex, bumpMap: leatherTex, bumpScale: 0.018 }),
     };
 
     // 主角整体加逆光镶边。眼睛/白点这类 MeshBasic 不加：它们本就是纯色小块，
@@ -3248,6 +3324,16 @@ boot(
       }
       scarfGeo.setIndex(idx);
       scarfGeo.setAttribute('position', new THREE.BufferAttribute(scarfArr, 3));
+      // 围巾挂了针织贴图，UV 得自己给：u 沿飘带长度铺 3 段（贴图自身 repeat 4×3，
+      // 合起来从头到尾十来段），v 只分左右两列。缺 UV 时 WebGL 给 (0,0)，
+      // 整条围巾会采样同一个纹素——等于又退回纯色。
+      const scarfUv = new Float32Array((SEG + 1) * 2 * 2);
+      for (let i = 0; i <= SEG; i++) {
+        const f = i / SEG, o = i * 4;
+        scarfUv[o] = f * 3; scarfUv[o + 1] = 0;
+        scarfUv[o + 2] = f * 3; scarfUv[o + 3] = 1;
+      }
+      scarfGeo.setAttribute('uv', new THREE.BufferAttribute(scarfUv, 2));
       // 手搓几何必须自己补 normal。缺了它，MeshToonMaterial 对光照做 normalize(0) 得 NaN，
       // 这个 NaN 会被 bloom 的模糊核从一个小点扩散成整屏黑——画面全黑但控制台一声不响。
       scarfGeo.computeVertexNormals();
