@@ -1839,6 +1839,12 @@ boot(
       updateScarf(0);
     }
 
+    // 主角不吃 shadowmap：4096² 盖 ±1300 ≈ 63cm/texel，对 ~2m 高的主角
+    // 只有 3 个 texel，PCF 半影糊满全身——整只泡在自己的自阴影半影里
+    // 读成冷灰（「草地有太阳、主角没有」的根因）。castShadow 保留：
+    // 草地 shader 自己采样 shadowmap，主角的影子还落在草上。
+    bird.traverse((o) => { if (o.isMesh) o.receiveShadow = false; });
+
     // ── 飞行路径 ────────────────────────────────────────────────
     const LAP = 64;      // 一圈的秒数
     // 航线的地面速度（m/s）：getPointAt 按弧长均匀采样，所以沿航线每秒走
@@ -4067,20 +4073,23 @@ boot(
             }
           }
           bird.position.copy(groundPos);
-          bird.position.y += Math.abs(Math.sin(t * 2.1)) * 0.16 * er
+          // 呼吸 bob：abs(sin) 在过零处速度不连续（坠-弹），16cm 幅度站
+          // 草地上读成「海浪颠簸」。平滑正弦 + 5cm 才是站着喘气；走路
+          // 的 stride 起伏保留（那是步伐，不是呼吸）
+          bird.position.y += (Math.sin(t * 2.1) * 0.5 + 0.5) * 0.05 * er
             + Math.abs(Math.sin(groundStride)) * 0.1 * groundStrideW;
           _restE.set(0.05, groundWalkYaw, Math.sin(t * 0.9) * 0.03);
         } else if (groundFree) {
           // 就地落脚不散步：山是斜的，4.2×2.9 的椭圆一步就踩进土里。
           // 钉在落点上原地呼吸，朝向保持落地机头。
           bird.position.set(groundAnchor.x,
-            groundAnchor.y + Math.abs(Math.sin(t * 2.1)) * 0.16 * er, groundAnchor.z);
+            groundAnchor.y + (Math.sin(t * 2.1) * 0.5 + 0.5) * 0.05 * er, groundAnchor.z);
           _restE.set(0.05, groundYaw, Math.sin(t * 0.9) * 0.03);
         } else {
           const w = t * 0.24;
           const wx = Math.cos(w) * 4.2 * er, wz = Math.sin(w) * 2.9 * er;
           bird.position.set(PAD_POS.x + wx,
-            PAD_STAND + Math.abs(Math.sin(t * 2.1)) * 0.16 * er, PAD_POS.z + wz);
+            PAD_STAND + (Math.sin(t * 2.1) * 0.5 + 0.5) * 0.05 * er, PAD_POS.z + wz);
           // 本地 -Z 是机头：朝向取速度方向，它才像在「走」而不是在原地转
           _walkV.set(-Math.sin(w) * 4.2, 0, Math.cos(w) * 2.9).normalize();
           _restE.set(0.05, Math.atan2(-_walkV.x, -_walkV.z), Math.sin(t * 0.9) * 0.03);
