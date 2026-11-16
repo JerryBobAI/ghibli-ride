@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture } from './src/lib/boot.js';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261121a';
+import { buildWorld } from './world.js?v=20261121b';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
@@ -14,8 +14,8 @@ import { createWeatherFX } from './weather-fx.js?v=20261119b';
 const INK = 0x3a3050; // 描边色。纯黑太脏，吉卜力的线一直是暖紫褐
 
 // 进页那一下点击常常是「放行被自动播放策略拦下的配乐」——用户以为只是让
-// 页面出声，这一下却漏进画布，变成「点空白 = 脱离跟随」，镜头莫名从鸟身上
-// 摘下来了。配乐那边手势一起就给这里打个标记，画布把这一次按压整段吃掉。
+// 页面出声，这一下却漏进画布，被当成「点鸟 = 加速/转弯」。配乐那边手势
+// 一起就给这里打个标记，画布把这一次按压整段吃掉。
 // 模块级而不是闭包级：起播在音效块、吃事件在机位控制器，两个不同的闭包。
 let audioWakeGate = false;
 
@@ -2022,12 +2022,12 @@ boot(
 
     // ── 两种机位 ────────────────────────────────────────────────
     // 跟随（默认）：追尾机位挂在鸟身后，构图由航线决定。
-    // 自由：点空白处脱离鸟——机位**停在原地**，拖拽环顾、右键拖平移、
-    //   滚轮变焦。点鸟或按「↩ 跟回大鸟」回去。
+    // 自由：机位**停在原地**，拖拽环顾、右键拖平移、滚轮变焦。
+    //   切换只认右上角「跟随 / 自由」按钮与 I / O 键——点图面不再切（防误触）。
     //
     // 键盘不飞自由机位，但驾驶键**照样驾驶鸟**：跟不跟随是「看」的选择，
     // 不是「开」的选择。自由视野里按 W 是鸟加速，机位留在原地看它飞走——
-    // 想回到鸟身上按 I 或右上角那颗「跟回大鸟」，不靠按驾驶键顺手触发。
+    // 想回到鸟身上按 I 或右上角那颗「跟随」按钮，不靠按驾驶键顺手触发。
     let followCam = true;
     let freeYaw = 0;
     let freePitch = 0;
@@ -2113,9 +2113,9 @@ boot(
       { k: 'castleClear', label: '建筑净空', min: 4, max: 60, step: 2, unit: 'm', g: '范围',
         d: '飞过城堡（主堡/角塔/城墙）时至少留多高；压到 4m 就是贴着塔尖掠过（鸟不会穿模，只是贴得近）' },
       { k: 'freeMaxY', label: '机位最高', min: 200, max: 10000, step: 100, unit: 'm', g: '范围',
-        d: '点空白脱离跟随后，自由相机能升到多高。高空看云海时可以拉到几千；太大不会自动用，得自己推' },
+        d: '切到自由视野后，自由相机能升到多高。高空看云海时可以拉到几千；太大不会自动用，得自己推' },
       { k: 'freeMaxR', label: '机位最远', min: 500, max: 3800, step: 50, unit: 'm', g: '范围',
-        d: '点空白脱离跟随后，自由相机能离世界中心多远' },
+        d: '切到自由视野后，自由相机能离世界中心多远' },
     ];
     // 手感页分三个子页，按「多久会去改一次」排：空中操控（最常用）在前，
     // 起降走路、镜头范围在后。滑杆自己的 g 只在页内做小标题，不兼任分页——
@@ -3292,17 +3292,27 @@ boot(
       else if (e.code === 'Digit6') cycleClimate('light');
     });
 
-    // 自由视野里鸟会飞出画框，那时「点鸟跟回」就点不到了——给一个常驻按钮兜底
+    // 右上角常驻「跟随 / 自由」：这是视角切换的唯一图形入口，点图面不再切换
+    // （tap 想加速/转弯时太容易碰到空白，一下就把跟随丢了）。
     const followBtn = document.getElementById('follow-btn');
+    const followLbl = document.getElementById('follow-lbl');
+    const syncFollowBtn = () => {
+      if (!followBtn) return;
+      followBtn.setAttribute('aria-pressed', String(followCam));
+      followBtn.setAttribute('aria-label', followCam
+        ? '视角：跟随大鸟（点按切到自由视野）'
+        : '视角：自由视野（点按回到跟随）');
+      if (followLbl) followLbl.textContent = followCam ? '跟随' : '自由';
+    };
     const setFollow = (on) => {
       // 跟回 = 收回默认取景。自由视野里捏合/滚轮留下的 fov 会一直带着，
       // 跟回时要么贴脸要么像航拍远景——那一下的构图必须是「最好看的那一档」。
       // 只在真正切回来的那一次复位；跟随中自己捏合变焦不受影响。
       if (on && !followCam) fovTarget = TUNING.fovBase;
       followCam = on;
-      if (followBtn) followBtn.hidden = on;
+      syncFollowBtn();
     };
-    // 脱离跟随 = 机位就地冻结，之后的拖动变成环顾。点空白和按 O 走同一条路：
+    // 脱离跟随 = 机位就地冻结，之后的拖动变成环顾。右上按钮和按 O 走同一条路：
     // 不把相机钉到一个固定锚点上转——鸟飞走之后那锚点就是一块天，
     // 而「站在原地扭头看」既符合直觉，也永远不会转到地形里。
     const enterFree = () => {
@@ -3316,9 +3326,14 @@ boot(
       toast('自由视野 · 拖拽环顾 · WASD 前后左右 · QE 升降 · I 回大鸟');
     };
     followBtn?.addEventListener('click', () => {
-      setFollow(true);
-      toast('跟随镜头');
+      if (followCam) {
+        enterFree();
+      } else {
+        setFollow(true);
+        toast('跟随镜头 · 大鸟视角');
+      }
     });
+    syncFollowBtn();
     // 设置页「视角」那页的入口：和 I / O / R / 跟回按钮走同一套函数，
     // 不另存一份「当前用哪种视角」——两份状态早晚会打架。
     addEventListener('ride:view', (e) => {
@@ -3504,23 +3519,16 @@ boot(
       // 右键永远不是「点击」：那是平移手势的起点
       if (e.button === 2) return;
       const part = hitPart(e);
-      if (!part) {
-        enterFree();     // 点空白 = 脱离跟随（和按 O 同一条路）
-        return;
-      }
+      // 点空白不再进自由视野（2026-11-16 用户裁决：单击图面不切换视角）。
+      // 视角只由右上「跟随 / 自由」按钮、I / O 键和设置页的视角入口改。
+      if (!part) return;
       // 落地时点鸟 = 叫它起飞。加速/侧飞只对空中的鸟有意义。
       if (restPhase !== 'air') {
-        if (restPhase === 'ground') {
-          setFollow(true);
-          startTakeoff();
-        }
+        if (restPhase === 'ground') startTakeoff();
         return;   // 降落/起飞途中点鸟不加速：这一段只讲一件事
       }
-      // 点鸟的任何部位都重新挂上跟随，同一个手势顺手就给了加速/侧飞
-      if (!followCam) {
-        setFollow(true);
-        toast('跟随镜头 · WASD 驾驶');
-      }
+      // 自由视野里点鸟也不切回跟随：同一个手势不该既改视角又给加速
+      if (!followCam) return;
       if (part === 'body') boost = 1;            // 点身体：加速
       else {                                     // 点翼：压坡转弯（左右各一边）
         turnDir = part === 'left' ? -1 : 1;
@@ -3682,7 +3690,7 @@ boot(
           liftV = kLift * (kLift > 0 ? 45 + 95 * _s01(holdLift / 1.4)
                                      : 45 + 65 * _s01(holdLift / 1.4));
         } else if (restPhase === 'air') {
-          // 判据用「在飞」而不是「在驾驶」：中途点空白进自由机位再跟回来，
+          // 判据用「在飞」而不是「在驾驶」：中途切到自由机位再跟回来，
           // 高度不该被悄悄收回巡航。
           // 触控板那一路不在这里积分——它在 wheel 事件里按增量直接改 driveLift。
           liftV = 0;
@@ -5007,8 +5015,8 @@ boot(
     }
   };
   btn?.addEventListener('click', () => toggle());
-  // 点面板外面 = 只收面板，这一下不准漏到画布上：漏下去就是「点空白 =
-  // 脱离跟随」，用户只是想把面板收起来，镜头却被顺带摘走了。
+  // 点面板外面 = 只收面板，这一下不准漏到画布上：漏下去可能点到鸟身，
+  // 用户只是想把面板收起来，鸟却被顺手加了速。
   // 只吞落在画布上的那一下；点别的 HUD 按钮照常干活——它们本来就是一个
   // 点击一个动作，不需要再点第二次。
   let outsideSwallow = false;
@@ -5170,8 +5178,8 @@ boot(
       // contains 会直接抛 TypeError。真事件不会走到这条，但一条判断的事。
       if (btn && e.target instanceof Node && btn.contains(e.target)) return;   // 按钮有自己的一套，别抢
       // 落在画布上的这一下只有一个意思：让页面出声。给机位控制器打个标记，
-      // 让它把整段按压（down+up）吃掉——否则同一下点击读到「点空白」
-      // 就顺手切成了自由视野。HUD 上的按钮不算，它们有自己的动作。
+      // 让它把整段按压（down+up）吃掉——否则同一下点击可能读到鸟身，
+      // 顺手就给了加速。HUD 上的按钮不算，它们有自己的动作。
       // 800ms 兜底：事件没配成对（拖出画布、指针被取消）时标记不会留到
       // 下一次真正的操作上。
       if (e.target instanceof HTMLCanvasElement) {
