@@ -732,7 +732,6 @@ boot(
     const M = {
       stone: toon(0xe8dabb),
       stoneDark: toon(0xcbb896),
-      trim: toon(0xf7eeda),
       roof: toon(0xc04c3d),
       roofDark: toon(0x9a3930),
       grass: toon(0x8fbd6a),
@@ -745,7 +744,6 @@ boot(
       blade: toon(0xe9dcc2),
       water: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: true }),
       mist: toon(0xf2f8fb),
-      saddle: toon(0xbf5a44),
     };
 
     // ── 世界 ────────────────────────────────────────────────────
@@ -2280,16 +2278,41 @@ boot(
       }
     }
 
-    // 鞍布：鸟背上一块暖色的布，把骑手和鸟「绑」在一起。
+    // 鞍毯：鸟背上的一块软垫，把骑手和鸟「绑」在一起。
     // 少了它，人是浮在鸟背上的。
+    // 第一版是一块 BoxGeometry——六条硬边、一个纯色，近景就是一截红木头。
+    // 现在拆两层：赭红羊毛厚垫 + 深一档的下缘；形状用超椭球压出来，
+    // 四条边是软的，球面 UV 正好还能接着用织纹。
     {
-      const blanket = part(new THREE.BoxGeometry(2.05, 0.24, 2.15), M.saddle, 0.05);
-      blanket.position.set(0, 0.98, -0.45);
-      bird.add(blanket);
-      // 前沿一道浅色滚边，让它读成「布」而不是「一块红砖」
-      const hem = part(new THREE.BoxGeometry(2.12, 0.20, 0.26), M.trim, 0.04);
-      hem.position.set(0, 0.95, -1.48);
-      bird.add(hem);
+      // 把球压成「有厚度的圆角方」：指数 < 1 把中间的面顶出去，
+      // 上下变平、四周留一圈软倒角。极点落在垫子正中，正好被骑手盖住。
+      const pillowGeo = (rx, ry, rz, segX, segY, ex, ey) => {
+        const geo = new THREE.SphereGeometry(1, segX, segY);
+        const p = geo.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+          p.setXYZ(i,
+            Math.sign(x) * Math.pow(Math.abs(x), ex) * rx,
+            Math.sign(y) * Math.pow(Math.abs(y), ey) * ry,
+            Math.sign(z) * Math.pow(Math.abs(z), ex) * rz);
+        }
+        geo.computeVertexNormals();
+        return geo;
+      };
+      const padMat = toon(0x8c4633, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 });
+      // 垫子：赭红羊毛。ex 取 0.5 是圆角方，取 0.3 就是砖头——这半档差在近景里差很多
+      const pad = part(pillowGeo(1.00, 0.130, 1.05, 40, 16, 0.50, 0.62), padMat, 0.05);
+      pad.position.set(0, 0.985, -0.45);
+      bird.add(pad);
+      // 底层：同剖面、深一档的薄垫，只比羊毛垫大一圈、矮一截。
+      // 试过米色——2 米宽的垫子下面压一圈米白，读成托盘和轮胎；
+      // 压深之后就是「厚垫子的下缘」，不抢戏。
+      const under = part(pillowGeo(1.032, 0.075, 1.085, 40, 14, 0.50, 0.62),
+        toon(0x6f3a2c), 0.035);
+      under.position.set(0, 0.972, -0.45);
+      bird.add(under);
+      // 试过在后沿加一道「卷起的布边」：圆柱半悬在垫子轮廓外，
+      // 从侧面看就是一根躺着的香蕉。垫子自己的圆角边已经够读了，删掉。
 
       // 骑手压在马鞍上的接触暗环。人坐得住、布压得下去，全靠接触处那一条暗带；
       // 没有它，人和鞍就是两张叠起来的纸。
@@ -3065,25 +3088,31 @@ boot(
     // ── 骑手 ────────────────────────────────────────────────────
     // 尺寸故意不写实：卡通里「人」相对坐骑偏大，读起来才像在骑而不是被驮着。
     const MR = {
-      // 浅粉高领毛衣 + 蓝裙 + 红围巾。上下分开配色不是为了好看：
-      // 整身一个浅色，飞在同样浅的田地上就只剩一圈描边。
+      // 配色是一组「赭黄 + 靛蓝 + 皮革棕」：赭黄毛衣在最上、靛蓝裙子
+      // 在下、深棕腰带把两件分开，围巾和鞍毯是同一档砖红。
+      // 之前是粉毛衣 + 亮蓝裙 + 朱红围巾，三块各说各话，近看像塑料玩具。
       // 毛衣/裙子挂一层近白纹理：这两个面占了骑手的六成体积，纯色时
       // 近景就是两根塑料管。纹理均值在 0.95 以上，远看等于没加。
       // 同一张图再当 bumpMap 用一遍（scale 压得很小）：toon 只在两档
       // 色阶间跳，光靠贴图亮度分不出针脚的起伏，得让法线也动一点。
-      sweater: toonC(0xf2d4cb, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
-      sweaterD: toonC(0xe4c6ba, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
-      skirt: toonC(0x4d74ad, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
-      skirtD: toonC(0x3b5b8c, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
+      // 芥末黄压深一档：杏色/灰玫瑰贴肤色，松石绿和大鸟后颈的青羽粘住，
+      // 全蓝又冷得像制服。哑光赭黄是唯一两边都拉得开的暖色。
+      sweater: toonC(0xc4923f, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
+      // 袖子只深一档，深多了胳膊就成另一件衣服
+      sweaterD: toonC(0xb4832f, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
+      skirt: toonC(0x3f5f8c, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
+      skirtD: toonC(0x2e466b, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
       skin: toonC(0xf8d6b6),
       hair: toonC(0x2b2422),            // 近黑，不是纯黑：纯黑吃掉描边
-      tie: toonC(0xc4553f),
+      tie: toonC(0xb5503a),
       bead: new THREE.MeshBasicMaterial({ color: 0x49b8b2 }),
       eye: new THREE.MeshBasicMaterial({ color: 0x2a2233 }),
       eyeHi: new THREE.MeshBasicMaterial({ color: 0xffffff }),
       mouth: toonC(0x93504a),
-      blush: toonC(0xeda28c),
-      scarf: toonC(0xd4563f, { map: scarfTex, bumpMap: scarfTex, bumpScale: 0.024, side: THREE.DoubleSide }),
+      blush: toonC(0xe89b86),
+      // 围巾压深到砖红：赭黄毛衣也在这条暖色带上，围巾不压深就粘在一起，
+      // 飘带是整身唯一的大块动态，必须自己跳出来
+      scarf: toonC(0xb04a36, { map: scarfTex, bumpMap: scarfTex, bumpScale: 0.024, side: THREE.DoubleSide }),
       boot: toonC(0x6b4a34, { map: leatherTex, bumpMap: leatherTex, bumpScale: 0.018 }),
     };
 
@@ -3111,10 +3140,15 @@ boot(
       torso.rotation.x = 0.20;
       rider.add(torso);
 
-      // 毛衣下摆的罗纹边：深一档的短筒，把上身和裙子的交界收住。
-      // 没有它，毛衣和裙子就是一整块布直接换了颜色。
-      const hem = part(new THREE.CylinderGeometry(0.785, 0.805, 0.16, 28), MR.sweaterD, 0.03);
-      hem.position.set(0, 0.80, 0.0);
+      // 腰带：深色皮革短筒，把上身和裙子的交界收住。
+      // 没有它，毛衣和裙子就是一整块布直接换了颜色；一条深腰带
+      // 把赭黄上身和蓝裙子分成两件，人和裙子才各有形状。
+      // 半径要压在躯干外面、位置要落在躯干自身的轴线上：躯干绕 y=1.02
+      // 的圆心斜了 0.20，在 y=0.80 处轴线已经前移 0.044。腰带照旧绕自己
+      // 的圆心倾斜、半径又只比毛衣大一丁点，就会一段埋进去一段冒出来，
+      // 冒出那几段在画面里就是几块突兀的红方块。
+      const hem = part(new THREE.CylinderGeometry(0.820, 0.840, 0.18, 28), MR.boot, 0.03);
+      hem.position.set(0, 0.80, -0.044);
       hem.rotation.x = 0.20;
       rider.add(hem);
 
@@ -3288,7 +3322,7 @@ boot(
         armG.rotation.z = 0.24 * s;
         const arm = part(new THREE.CapsuleGeometry(0.17, 1.21, 6, 14), MR.sweaterD, 0.04);
         armG.add(arm);
-        const cuff = part(new THREE.CylinderGeometry(0.185, 0.165, 0.16, 16), MR.sweater, 0.03);
+        const cuff = part(new THREE.CylinderGeometry(0.185, 0.165, 0.16, 16), MR.sweaterD, 0.03);
         cuff.position.y = 0.62;
         armG.add(cuff);
         // 手在 +y 那头：也就是伸到鸟背上的那一端。
