@@ -2006,11 +2006,10 @@ boot(
           // 追尾机位看的正是额顶，头顶才读成一块黑色秃皮。
           if (zn < -0.40 && yn < 0.42) continue;
           if (yn < -0.42) continue;               // 下侧：脖子的管从这里接进来
-          // 冠羽根部只避开「红翎穿出球面」的那一小片。早先是
-          // yn>0.22 && zn>0.18 的整个上后象限——追尾机位看到的天灵盖
-          // 正好全落在里面，撒再多羽片头顶也始终是光板。三根冠羽的
-          // 直径合起来才 0.3，按「到穿出方向的夹角」留 24° 的口子就够。
-          if (yn * 0.85 + zn * 0.53 > 0.92) continue;
+          // 冠羽根不避了。三根红翎在球面内的那一段本来就埋着，真正的
+          // 穿出点只有一个点（y≈0.48, z≈0.74）；任何「方向夹角」留口子
+          // 都会在颅顶剃出一块比冠羽宽十倍的光板，近景就是一块秃皮。
+          // 羽片围着翎根长反而更像一撮从绒里冒出来的呆毛。
           n.set(xn, yn, zn);
           // 头部是小球，羽片一长就从轮廓上支棱出去，头顶变成一颗毛球。
           // 长度压到身体羽片的三分之一，但**宽度按身体的比例给**（宽≈长）：
@@ -2527,6 +2526,46 @@ boot(
         const arc = (x) => Math.pow(Math.max(0, x) / 6.95, 1.9) * 1.35;
         const slope = (x) => (x <= 0 ? 0
           : 1.35 * 1.9 / 6.95 * Math.pow(x / 6.95, 0.9));
+        // 顶面的真实高度。翼面是 Shape 挤出的粗三角剖分：阵向弧只写在
+        // 三个角顶点上，一个三角面能从翼根一直铺到翼尖——面内是**平面**，
+        // 中段比解析的 0.24+arc(x) 能高出 0.2。按解析高度锚羽片，整片
+        // 埋进板下面（品红探针只剩两条边漏出来的几撮）。这里把顶面三角形
+        // 收出来，按 (x,z) 重心插值取真实 y，羽根才贴在看得见的那层面上。
+        const topTris = (() => {
+          const gp = wingGeo.attributes.position, ix = wingGeo.index;
+          const out = [];
+          const triN = (ix ? ix.count : gp.count) / 3;
+          for (let t = 0; t < triN; t++) {
+            const a = ix ? ix.getX(t * 3) : t * 3;
+            const b = ix ? ix.getX(t * 3 + 1) : t * 3 + 1;
+            const c = ix ? ix.getX(t * 3 + 2) : t * 3 + 2;
+            const ax = gp.getX(a), ay = gp.getY(a), az = gp.getZ(a);
+            const bx = gp.getX(b), by = gp.getY(b), bz = gp.getZ(b);
+            const cx = gp.getX(c), cy = gp.getY(c), cz = gp.getZ(c);
+            const ux = bx - ax, uy = by - ay, uz = bz - az;
+            const vx = cx - ax, vy = cy - ay, vz = cz - az;
+            const ny = uz * vx - ux * vz;
+            const nl = Math.hypot(uy * vz - uz * vy, ny, ux * vy - uy * vx) || 1;
+            if (ny / nl < 0.5) continue;      // 只要朝上的那一面
+            out.push([ax, ay, az, bx, by, bz, cx, cy, cz]);
+          }
+          return out;
+        })();
+        const surfaceY = (x, z) => {
+          for (let i = 0; i < topTris.length; i++) {
+            const t = topTris[i];
+            const ax = t[0], az = t[2], bx = t[3], bz = t[5], cx = t[6], cz = t[8];
+            const d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+            if (Math.abs(d) < 1e-6) continue;
+            const l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d;
+            const l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d;
+            const l3 = 1 - l1 - l2;
+            if (l1 >= -1e-4 && l2 >= -1e-4 && l3 >= -1e-4) {
+              return l1 * t[1] + l2 * t[4] + l3 * t[7];
+            }
+          }
+          return 0.24 + arc(x);              // 兜底：剖分边界漏点
+        };
         // [弦向比例 0=前缘 1=后缘, 根数, 基准长度, 宽/长, 浮起, 法线后倾]
         // 后倾 = 法线往 -z 侧倒：羽片平面就沿 +z 翘起，羽尖离板面，
         // 掠射角下才不会被压成划痕。浮起要够抵消半片羽被压下去的量。
@@ -2534,6 +2573,10 @@ boot(
         // 剪影上就成了一排等距的锯齿缺口。内排短一档、错半格填缝，
         // 外面那排才是真正的轮廓，合起来是连续的绒边而不是梳子。
         const ROWS = [
+          // 前缘一排短绒：覆羽的撒点锚点被「沿羽向推半片」了，前缘那一条
+          // 只有羽根侧面擦过，俯视时先露出一道板色。这里补一排贴着前缘的
+          // 短羽，羽片朝后伏，前缘才有连续的轮廓。
+          [0.06, 28, 0.30, 0.52, 0.040, 0.10],
           [0.52, 24, 0.44, 0.54, 0.050, 0.12],
           [0.90, 30, 0.60, 0.46, 0.072, 0.26],
           [0.99, 34, 0.84, 0.38, 0.088, 0.34],
@@ -2550,7 +2593,7 @@ boot(
             const zFront = -1.90, zBack = -baseAt(x);
             const z = zFront + (zBack - zFront) * k + (h1(seed * 2.7) - 0.5) * 0.20;
             if (!inside(x, -z)) { seed++; continue; }
-            const s = slope(x), y = 0.24 + arc(x);
+            const s = slope(x), y = surfaceY(x, z);
             N.set(-s, 1, -tilt).normalize();   // 顶面法线 + 后倾
             P.set(x, y, z);
             // 和翼板顶点色同一条「根 tan → 尖青绿」+「后缘压一档」
@@ -2567,6 +2610,49 @@ boot(
             });
             seed++;
           }
+        }
+        // ── 覆羽层：铺满翼背 ──────────────────────────────────────
+        // 上面那几排只管轮廓。翼面本身是一块平板，贴图上的羽枝在中近景
+        // 还是读成「一块画了花纹的木板」——身体是一层叠一层的短羽，翼面
+        // 一马平川，俯视时最扎眼的就是这层落差。这里整片铺满。
+        //
+        // 点位用**随机撒**，不打格子：按行排（哪怕隔行错半格）在俯视
+        // 下会连成一张规整的菱形网，像压花皮革而不像毛。白噪声撒 1200
+        // 片、片长 0.34 时覆盖率达到 4 倍，看不出洞，也看不出格。
+        //
+        // 羽片必须斜着立在板上：平铺的羽片和板面共面，深度测试里九成
+        // 被吃掉（品红探针只剩零星划痕），法线给多少抖动都没用。每片
+        // 绕前缘翘 0.28~0.58，前半片压进板里、后半片像瓦一样浮起，
+        // 羽尖离板 0.1 上下——掠射角下也有厚度。
+        const COVER = { n: 3400, tries: 18000, x0: 0.12, x1: 6.84, len: 0.32 };
+        let cover = 0;
+        for (let i = 0; i < COVER.tries && cover < COVER.n; i++) {
+          const x = COVER.x0 + h1(i * 3.1 + 11) * (COVER.x1 - COVER.x0);
+          const zFront = -1.90, zBack = -baseAt(x);
+          const z = zFront + h1(i * 7.7 + 23) * (zBack - zFront);
+          if (!inside(x, -z)) continue;
+          const s = slope(x);
+          const t = 0.24 + h1(i * 3.7 + 5) * 0.26;
+          N.set(-s + (h1(i * 4.3 + 7) - 0.5) * 0.26, 1, -t).normalize();
+          // 比翼板底色亮一档：同色系的平面羽片叠在平面上等于没叠，
+          // 只有明度差能把「片」从「板」里拉出来。亮一点也正合羽面的读法
+          // （贴图里画的长羽本来就是近白的）。
+          cc.copy(MB.wing.color).lerp(MB.tip.color, THREE.MathUtils.smoothstep(x, 5.0, 6.9) * 0.85);
+          cc.multiplyScalar(1.30);
+          const len = COVER.len * (0.78 + h1(i * 1.7 + 3) * 0.44);
+          // 羽尖略有散开（不是一排排平行线），远看才像绒
+          const dv = new THREE.Vector3((h1(i * 5.1 + 9) - 0.5) * 0.40, 0, 1).normalize();
+          // 羽片几何是**以中心为锚**的：把锚点沿羽向推半个羽长，羽根才落在
+          // 撒点上、整根朝后上方翘出去。不推的话锚点在撒点上，斜立之后只剩
+          // 羽尖一截露在板外，近看是一排排锯齿状的碎点，根本不像毛。
+          P.set(x, surfaceY(x, z), z).addScaledVector(dv, len * 0.5);
+          samples.push({
+            p: P.clone(), n: N.clone(), dir: dv,
+            len, wid: len * (0.58 + h1(i * 2.3 + 13) * 0.14),
+            col: cc.clone(),
+            lift: 0.050, liftJitter: 0.012, twist: 0.22,
+          });
+          cover++;
         }
         // 翼腹不加壳：底面羽片和板面共面，掠射角下只能做成一条条细划痕，
         // 远看像翼腹沾了草屑，撤掉反而干净。翼腹本来就只在侧滚时露一眼。
