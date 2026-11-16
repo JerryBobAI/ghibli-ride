@@ -1727,15 +1727,17 @@ boot(
       });
       bird.add(part(bodyGeo, bodyMat, 0.05));
 
-      // ── 身体羽片壳 ─────────────────────────────────────────────
-      // 平滑蛋形 + 贴图只能画出「有羽毛」，画不出「一片压一片」的立体层次。
-      // 这里沿身体曲面撒一层朝后倒的 alpha-test 羽片：每片浮在体表外
-      // 3~7cm，羽尖再往外翘，叠出真正的厚度和毛边剪影。
-      // 颜色走 instanceColor，复用身体那套「前胸奶油 → 背脊青绿」渐变，
-      // 两层接缝处看不出色差。
-      {
-        // 羽片剪影：白底 + alpha，颜色由 instanceColor 乘进来。
-        // 基部压暗、羽尖提亮：一排压一排时靠这个读出上下层，别全靠光照。
+      // ── 羽片壳（身体 / 脖子 / 头共用）──────────────────────────
+      // 平滑曲面 + 贴图只能画出「有羽毛」，画不出「一片压一片」的立体层次。
+      // 这里沿体表撒一层朝后倒的 alpha-test 羽片：每片浮在表面外一两厘米，
+      // 羽尖再往外翘，叠出真正的厚度和毛边剪影。
+      // 三个部位共用同一套羽片几何与材质，采样和配色各自给一份——颜色走
+      // instanceColor，材质保持白底，接缝处才看不出色差。
+      const h1 = (n) => { const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
+      const GA = Math.PI * (3 - Math.sqrt(5)); // 黄金角：点距均匀、天然错位
+      // 羽片剪影：白底 + alpha，颜色由 instanceColor 乘进来。
+      // 基部压暗、羽尖提亮：一排压一排时靠这个读出上下层，别全靠光照。
+      const featherTex = (() => {
         const fCv = document.createElement('canvas');
         fCv.width = 128; fCv.height = 256;
         const fg = fCv.getContext('2d');
@@ -1773,38 +1775,80 @@ boot(
           fg.lineTo(64 + half, yy);
           fg.stroke();
         }
-        const featherTex = new THREE.CanvasTexture(fCv);
-        featherTex.colorSpace = THREE.SRGBColorSpace;
-        featherTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        const tex = new THREE.CanvasTexture(fCv);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        return tex;
+      })();
 
-        // 羽片平面：局部 +y 是羽尖、+z 是体表法线。整片沿 +z 弯一点，
-        // 羽尖自然离开身体；4 段高度够了，再多也只是沉在 alpha 里。
-        const featherGeo = new THREE.PlaneGeometry(1, 1, 1, 4);
-        {
-          const fp = featherGeo.attributes.position;
-          for (let i = 0; i < fp.count; i++) {
-            const yy = fp.getY(i) + 0.5; // 0 = 基部，1 = 羽尖
-            fp.setZ(i, 0.12 * yy * yy);
-          }
-          fp.needsUpdate = true;
-          featherGeo.computeVertexNormals();
-          // instanceColor 只在材质 vertexColors 打开时才进片元；几何缺 color
-          // 属性时 WebGL 会拿到全零属性、整片变黑，所以补一份纯白。
-          featherGeo.setAttribute(
-            'color',
-            new THREE.BufferAttribute(new Float32Array(fp.count * 3).fill(1), 3),
-          );
+      // 羽片平面：局部 +y 是羽尖、+z 是体表法线。整片沿 +z 弯一点，
+      // 羽尖自然离开身体；4 段高度够了，再多也只是沉在 alpha 里。
+      const featherGeo = new THREE.PlaneGeometry(1, 1, 1, 4);
+      {
+        const fp = featherGeo.attributes.position;
+        for (let i = 0; i < fp.count; i++) {
+          const yy = fp.getY(i) + 0.5; // 0 = 基部，1 = 羽尖
+          fp.setZ(i, 0.12 * yy * yy);
         }
-        const featherMat = new THREE.MeshToonMaterial({
-          color: 0xffffff,
-          vertexColors: true,
-          gradientMap: RAMP,
-          map: featherTex,
-          alphaTest: 0.45,
-          side: THREE.DoubleSide,
-        });
+        fp.needsUpdate = true;
+        featherGeo.computeVertexNormals();
+        // instanceColor 只在材质 vertexColors 打开时才进片元；几何缺 color
+        // 属性时 WebGL 会拿到全零属性、整片变黑，所以补一份纯白。
+        featherGeo.setAttribute(
+          'color',
+          new THREE.BufferAttribute(new Float32Array(fp.count * 3).fill(1), 3),
+        );
+      }
+      const featherMat = new THREE.MeshToonMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        gradientMap: RAMP,
+        map: featherTex,
+        alphaTest: 0.45,
+        side: THREE.DoubleSide,
+      });
 
-        // 与身体同一套整形公式：羽片必须贴在真实体表上，不能按理想椭球撒
+      // 采样 → 实例矩阵。调用方只给贴体位置、法线、羽流方向和配色，
+      // 「浮起量 + 绕法线随机歪」在这里统一加，三个部位的手感才一致。
+      // samples: [{ p, n, dir, len, wid, col, lift?, liftJitter?, twist? }]
+      const _M4 = new THREE.Matrix4();
+      const _SCL = new THREE.Vector3();
+      const _N = new THREE.Vector3(), _Dir = new THREE.Vector3();
+      const _Right = new THREE.Vector3(), _P = new THREE.Vector3();
+      const _Col = new THREE.Color();
+      const buildFeatherShell = (samples) => {
+        const mesh = new THREE.InstancedMesh(featherGeo, featherMat, samples.length);
+        mesh.frustumCulled = false;
+        // 不投影：阴影贴图没有 alpha-test 深度材质，羽片实心四边形会在
+        // 地上叠出一块比本体还大的影子。各部位本体已经投影。
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        for (let i = 0; i < samples.length; i++) {
+          const s = samples[i];
+          _N.copy(s.n).normalize();
+          // 羽流方向投影到切平面；极点处退化时退化成朝下
+          _Dir.copy(s.dir).addScaledVector(_N, -s.dir.dot(_N));
+          if (_Dir.lengthSq() < 1e-5) _Dir.set(0, -1, 0).addScaledVector(_N, _N.y);
+          _Dir.normalize();
+          _Dir.applyAxisAngle(_N, (h1(i * 3.1) - 0.5) * (s.twist ?? 0.5));
+          _Right.crossVectors(_Dir, _N).normalize();
+          _P.copy(s.p).addScaledVector(
+            _N, (s.lift ?? 0.028) + (h1(i * 5.1) - 0.5) * (s.liftJitter ?? 0.020),
+          );
+          _M4.makeBasis(_Right, _Dir, _N);
+          _M4.scale(_SCL.set(s.wid, s.len, 1));
+          _M4.setPosition(_P);
+          mesh.setMatrixAt(i, _M4);
+          _Col.copy(s.col).multiplyScalar(0.94 + h1(i * 7.7) * 0.12);
+          mesh.setColorAt(i, _Col);
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        return mesh;
+      };
+
+      // 身体：与顶点整形同一套公式，羽片必须贴在真实体表上，不能按理想椭球撒
+      {
         const deform = (xn, yn, zn, out) => {
           const front = Math.max(0, -zn), back = Math.max(0, zn);
           const w = 0.92 + front * 0.24 - back * 0.46;
@@ -1813,17 +1857,13 @@ boot(
         };
 
         const N0 = 1150;                   // 采样数，扣掉鞍布区域后约 900 片
-        const GA = Math.PI * (3 - Math.sqrt(5)); // 黄金角：点距均匀、天然错位
         const P0 = new THREE.Vector3(), Pa = new THREE.Vector3(), Pb = new THREE.Vector3();
         const T1 = new THREE.Vector3(), T2 = new THREE.Vector3();
-        const Na = new THREE.Vector3(), Tv = new THREE.Vector3(), Rv = new THREE.Vector3();
+        const Na = new THREE.Vector3();
         const nA = new THREE.Vector3(), nB = new THREE.Vector3(), nC = new THREE.Vector3();
         const BACK = new THREE.Vector3(0, 0, 1);
-        const M4 = new THREE.Matrix4();
-        const SCL = new THREE.Vector3();
         const COL = new THREE.Color();
-        const mats = [], cols = [];
-        const h1 = (n) => { const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
+        const samples = [];
         const EPS = 0.02;
 
         for (let i = 0; i < N0; i++) {
@@ -1849,47 +1889,20 @@ boot(
           Na.crossVectors(Pa, Pb).normalize();
           if (Na.dot(P0) < 0) Na.negate();
 
-          // 羽流方向：身体局部 +z（朝尾）投影到切平面。前端极点退化时改朝下
-          Tv.copy(BACK).addScaledVector(Na, -BACK.dot(Na));
-          if (Tv.lengthSq() < 1e-5) {
-            Tv.set(0, -1, 0).addScaledVector(Na, Na.y);
-          }
-          Tv.normalize();
-          // 每片绕法线随机歪一点，避免整齐得像瓦片
-          Tv.applyAxisAngle(Na, (h1(i * 3.1) - 0.5) * 0.5);
-          Rv.crossVectors(Tv, Na).normalize();
-
-          const len = 0.42 + h1(i * 1.7) * 0.16;
-          const wid = len * (0.78 + h1(i * 2.3) * 0.16);
-          P0.addScaledVector(Na, 0.018 + h1(i * 5.1) * 0.020);
-
-          M4.makeBasis(Rv, Tv, Na);
-          M4.scale(SCL.set(wid, len, 1));
-          M4.setPosition(P0);
-          mats.push(M4.clone());
-
-          // 颜色：和身体顶点色同一个渐变 + 同一套鞍座 AO，再叠 ±6% 抖动
+          // 颜色：和身体顶点色同一个渐变 + 同一套鞍座 AO
           const tc = THREE.MathUtils.smoothstep(yn, 0.02, 0.62);
           COL.copy(MB.bodyCol).lerp(MB.backCol, tc);
           const ao = 1 - 0.16 * (1 - THREE.MathUtils.smoothstep(
             Math.hypot(P0.x, (P0.y - 0.95) * 0.9, P0.z + 0.45), 0.7, 2.0));
-          COL.multiplyScalar(ao * (0.94 + h1(i * 7.7) * 0.12));
-          cols.push(COL.clone());
-        }
+          COL.multiplyScalar(ao);
 
-        const shell = new THREE.InstancedMesh(featherGeo, featherMat, mats.length);
-        shell.frustumCulled = false;
-        // 不投影：阴影贴图没有 alpha-test 深度材质，900 片实心四边形会在地上
-        // 叠出一块比身体还大的实心影子。身体本体已经投影，壳不补这一份。
-        shell.castShadow = false;
-        shell.receiveShadow = false;
-        for (let k = 0; k < mats.length; k++) {
-          shell.setMatrixAt(k, mats[k]);
-          shell.setColorAt(k, cols[k]);
+          const len = 0.42 + h1(i * 1.7) * 0.16;
+          samples.push({
+            p: P0.clone(), n: Na.clone(), dir: BACK,
+            len, wid: len * (0.78 + h1(i * 2.3) * 0.16), col: COL.clone(),
+          });
         }
-        shell.instanceMatrix.needsUpdate = true;
-        if (shell.instanceColor) shell.instanceColor.needsUpdate = true;
-        bird.add(shell);
+        bird.add(buildFeatherShell(samples));
       }
 
       // 脖子：沿曲线扫出的管。直筒脖子会让整只鸟读成企鹅
@@ -1923,6 +1936,45 @@ boot(
       }
       bird.add(part(neckGeo, MB.neck, 0.05));
 
+      // 脖子羽片壳：脖子刻意不挂羽鳞贴图（管子的 UV 会把鳞片压成竖条纹），
+      // 但整根光滑的管又太平。补一层短羽，羽尖朝身体那头倒。
+      {
+        const SEG = 20;
+        const frames = neckCurve.computeFrenetFrames(SEG, false);
+        const NK = 1200;
+        const samples = [];
+        const pN = new THREE.Vector3(), pB = new THREE.Vector3();
+        const dn = new THREE.Vector3(), dir = new THREE.Vector3();
+        const pos = new THREE.Vector3();
+        const col = new THREE.Color(charCol(0xf0ddba));
+        for (let i = 0; i < NK; i++) {
+          const t = (i + 0.5) / NK;
+          // 沿管插值 Frenet 帧；环上采样角走黄金角，相邻羽片绕颈错开，
+          // 不会排成一条竖缝。
+          const fi = t * SEG;
+          const i0 = Math.min(SEG - 1, Math.floor(fi));
+          const fk = fi - i0;
+          pN.copy(frames.normals[i0]).lerp(frames.normals[i0 + 1], fk).normalize();
+          pB.copy(frames.binormals[i0]).lerp(frames.binormals[i0 + 1], fk).normalize();
+          const ang = GA * i;
+          dn.copy(pN).multiplyScalar(Math.cos(ang)).addScaledVector(pB, Math.sin(ang)).normalize();
+          // 管半径在顶点整形时按 t 从 1.25 倍收到 0.88 倍
+          const R = 0.50 * THREE.MathUtils.lerp(1.25, 0.88, t);
+          neckCurve.getPoint(t, pos).addScaledVector(dn, R);
+          // 切线从身体指向头，取反 = 羽片朝身体那头倒
+          neckCurve.getTangent(t, dir).negate();
+          const len = 0.17 + h1(i * 1.7) * 0.08;
+          samples.push({
+            p: pos.clone(), n: dn.clone(), dir: dir.clone(),
+            len, wid: len * (0.50 + h1(i * 2.3) * 0.14),
+            // 根部（贴近身体）压暗一点，读作压进身上的阴影
+            col: col.clone().multiplyScalar(0.92 + t * 0.08),
+            lift: 0.008, liftJitter: 0.010, twist: 0.9,
+          });
+        }
+        bird.add(buildFeatherShell(samples));
+      }
+
       // 头整体挂在一个枢轴上，好做「转头」。
       // 主镜头在鸟的正后方，喙和眼全都朝前 = 完全看不见，头就只剩一个白球。
       // 让头偏航 40°~60° 侧过去，喙在剪影上支棱出来——这一下才读得成「鸟」。
@@ -1932,6 +1984,36 @@ boot(
 
       const head = part(new THREE.SphereGeometry(0.92, 24, 18), MB.body, 0.05);
       headPivot.add(head);
+
+      // 头部羽片壳：只在颅顶和脑后撒，避开正脸（眼窝、喙根）和冠羽的根
+      {
+        const HR = 0.92;
+        const HN = 820;
+        const samples = [];
+        const n = new THREE.Vector3(), dir = new THREE.Vector3(0, 0, 1);
+        const col = new THREE.Color(charCol(0xf0ddba));
+        for (let i = 0; i < HN; i++) {
+          const yn = 1 - (i + 0.5) * 2 / HN;
+          const rr = Math.sqrt(Math.max(0, 1 - yn * yn));
+          const th = GA * i;
+          const xn = Math.cos(th) * rr, zn = Math.sin(th) * rr;
+          if (zn < -0.40) continue;               // 正脸：眼窝和喙根
+          if (yn < -0.42) continue;               // 下侧：脖子的管从这里接进来
+          if (yn > 0.22 && zn > 0.18) continue;   // 冠羽根部：三根红翎从这里起
+          n.set(xn, yn, zn);
+          const len = 0.16 + h1(i * 1.7) * 0.09;
+          samples.push({
+            p: n.clone().multiplyScalar(HR),
+            n: n.clone(),
+            dir: dir.clone(),
+            len, wid: len * (0.52 + h1(i * 2.3) * 0.14),
+            // 颅顶向后过渡时掺一点背脊青绿，和身体那头呼应
+            col: col.clone().lerp(MB.backCol, THREE.MathUtils.smoothstep(yn, 0.35, 0.95) * 0.20),
+            lift: 0.008, liftJitter: 0.008, twist: 0.8,
+          });
+        }
+        headPivot.add(buildFeatherShell(samples));
+      }
 
       // 喙：上下两瓣，中间留一道缝。锥尖朝 -z（前），锥体默认朝 +y，转 -90°。
       // 8 棱锥在近景是几个硬邦邦的三角面；顶点色沿「根→尖」和「底→顶」各给
