@@ -101,3 +101,26 @@ test('driver 过渡与瞬时设置', () => {
   d.set('weather', 'snow', { instant: true });
   near(d.params.snowfall, 1);
 });
+
+test('夏季晴空午后分级恒等：成片一个像素都不该变', () => {
+  const p = compose('summer', 'clear', 'afternoon');
+  assert.deepEqual(p.gradeShadow, [1, 1, 1]);
+  assert.deepEqual(p.gradeHigh, [1, 1, 1]);
+  near(p.gradeSplit, 0);
+  near(p.gradeSat, 1);
+  near(p.gradeLift, 0);
+  near(p.gradeExposure, 1);
+});
+
+test('分级方向：秋暖亮部/冬冷暗部，黄金时刻分离最强', () => {
+  const a = compose('autumn', 'clear', 'afternoon');
+  const w = compose('winter', 'clear', 'afternoon');
+  const g = compose('summer', 'clear', 'golden');
+  assert.ok(a.gradeHigh[0] > a.gradeHigh[2], `秋季亮部应偏暖，实得 ${a.gradeHigh}`);
+  assert.ok(w.gradeShadow[2] > w.gradeShadow[0], `冬季暗部应偏蓝，实得 ${w.gradeShadow}`);
+  assert.ok(g.gradeSplit > compose('summer', 'clear', 'afternoon').gradeSplit);
+  assert.ok(g.gradeHigh[0] > g.gradeHigh[2], '黄金时刻亮部应偏琥珀');
+  // 雨天要降饱和、抬黑
+  const r = compose('summer', 'rain', 'afternoon');
+  assert.ok(r.gradeSat < 1 && r.gradeLift > 0);
+});

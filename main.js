@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture } from './src/lib/boot.js?v=20261121b';
+import { boot, isCapture } from './src/lib/boot.js?v=20261122a';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261122a';
-import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261119e';
+import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261119b';
 
 // 场景意图：吉卜力式卡通渲染。照片级那套（PBR + 间接光 + 浅景深）在这里全部关掉，
@@ -51,6 +51,14 @@ const MOBILE = Q_OVERRIDE
   ? Q_OVERRIDE === 'mobile'
   : (matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints || 0) > 0);
 
+// 成片调色的基准值。气候给的 grade* 全都是**相对这一组**的倍率/增量，
+// 所以 summer / clear / afternoon（grade 全恒等）的像素与加分级之前完全一致，
+// 基线截图回归靠这条。
+const FILM_BASE = {
+  uExposure: 1.04, uContrast: 1.03, uSaturation: 1.05,
+  uVignette: 0.30, uGrain: 0.006, uChroma: 0.0006,
+};
+
 boot(
   {
     // seed 决定云/山的排布，也决定三圈换圈的节奏（见 stepRoute 的 routeRng）。
@@ -83,7 +91,7 @@ boot(
       // grain 必须低：颗粒会直接吃掉色阶边界，卡通感就没了。
       // 对比与饱和都要压：吉卜力是**低对比、高明度**的平涂。
       // 1.14 的饱和会把 0x8bbb5f 的草地推到荧光绿，1.07 的对比把阴影压成黑块。
-      film: { uExposure: 1.04, uContrast: 1.03, uSaturation: 1.05, uVignette: 0.30, uGrain: 0.006, uChroma: 0.0006 },
+      film: FILM_BASE,
       // 薄景深：焦点跟着鸟，地面 200m 处只有 1~2 像素的软化，
       // 远山（3km）压到 maxblur。不是「糖水虚化」——是让眼睛知道
       // 画面有前后：鸟是主体、远山是背景。
@@ -110,6 +118,8 @@ boot(
     let afterRender = null;
     const _pipeRender = ctx.pipeline.render.bind(ctx.pipeline);
     ctx.pipeline.render = (dt) => { _pipeRender(dt); afterRender?.(); };
+    // 成片调色的入口（applyClimate 每帧往里写）
+    const filmU = ctx.pipeline.uniforms;
 
     // 暗部抬到 0.48：吉卜力的阴影是「同色的冷版」，不是把颜色乘 0.4 压成黑块。
     // 0.42 时草地背光面已经黑到读不出绿，城堡石墙的接缝也糊成一条脏线。
@@ -1067,6 +1077,19 @@ boot(
       world.uniforms.uIce.value = p.ice;
       world.uniforms.uSkyLow.value.fromArray(p.waterSkyLow);
       world.uniforms.uSkyHigh.value.fromArray(p.waterSkyHigh);
+
+      // 成片调色。写的是**相对 FILM_BASE 的倍率/增量**：夏季晴空午后所有
+      // grade 都是恒等，这几个赋值合起来就是原样写回，像素不变。
+      // uFade 的语义是「朝抬黑后的颜色混多少」，0.35 是公式里的满档系数，
+      // 这里只把 gradeLift 当强度传，钳在 0~0.5 免得雨雪天把画面洗白。
+      if (filmU) {
+        filmU.uExposure.value = FILM_BASE.uExposure * p.gradeExposure;
+        filmU.uSaturation.value = FILM_BASE.uSaturation * p.gradeSat;
+        filmU.uFade.value = THREE.MathUtils.clamp(p.gradeLift, 0, 0.5);
+        filmU.uShadowTint.value.fromArray(p.gradeShadow);
+        filmU.uHighTint.value.fromArray(p.gradeHigh);
+        filmU.uSplitK.value = p.gradeSplit;
+      }
 
       applyCharTint(CHAR_MUL_OVERRIDE || p.charMul);
 
