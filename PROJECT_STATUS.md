@@ -1,13 +1,38 @@
 # 项目状态
 
-更新时间：2026-11-16（build `20261121g`）
+更新时间：2026-11-16（build `20261124e`）
 
-## 当前阶段：触屏操控（build `20261121g`）
+## 当前阶段：美术打磨 + 精选路线成片（build `20261124e`）
 
 下一阶段顺序见 `GAME.md` §6：美术 → 触屏 + 暂停 + 存档 → 一局状态机 → 收集结算 → 发布。
 美术基线与待修清单见 `ART.md`（8 帧基线、6 项问题、修复顺序：树影 → 远山 → 云）。
 
-## 本轮（build `20261121g`）：触屏 V3——拇指手势全链路
+## 本轮（build `20261121o`）：山体色带 + 山腰云带 + 雪帽地形化 + 河岸草带
+
+| 项 | 位置 | 状态 |
+|---|---|---|
+| 山体 shader 高度色带：山脚绿（顶点色林线不动）→ 山腰碎石灰（暖棕灰+冲沟扇纹，窗 200~440）→ 雪白硬边（y≈500+噪声扰动，过渡 18m≈3px）；`patchWorld` 新增 `mountain` 模式只打 `MAT.mountain`，丘陵/城堡山不受影响；雪线固定世界高，近山约一半峰戴帽 | `world.js` `patchWorld` / §3 | ✅ 封面近山三段读出「背景画层次」；冬季 `GRADE` 雪接管后色带自然退场，无冲突 |
+| 碎石带两轮修正：①色从浅灰改暖棕（岩体冷灰蓝 vs 碎石暖棕，冷暖拉开矮山才有中段层次）②窗 340~540 压到 200~440（极近肩峰露出段 y<340 整段罩不到，读成灰板） | 同上 | ✅ |
+| 雪帽地形化（v2 收敛后参数）：雪线 = 500 − 低频起伏（167m 波长 ±45m）− 冲沟条纹（33m 波长 ±12m），雪帽边界读作锯齿状且各峰形状不同；陡壁（`vWNrm.y`<0.42 起算）断雪 75%、碎石渗入增强 0.32（v1 的 ±18m 细锯齿读作碎渣、陡壁残雪 0.82 读作裂纹，均收敛） | 同上 | ✅ 「雪挂在地形上」读感成立：左坡雪下探、右脊断开的不对称雪帽 |
+| 山腰云带（cloudItems 新 ly=4 层）：apex 最大的 6 座近山各一朵横扁云卡在山腰坡面；长轴沿等高线对齐（rotY=−(a+π/2)±0.18）；材质 clone 关雾（3km 雾会把 SDF 扁云压成蓝紫胶囊，白云要比雾亮）；四季常驻、雨天更浓 | `main.js` 云段 / `CLOUD_PROFILE` / `CLOUD_WX` | ✅ 「积云横在山腰」读感成立；封面右上角一朵横云 |
+| 山腰云不参与 `pathGap` 航线过滤（keep 标记）：近山 3km 外不占航线 | `main.js` | ✅ |
+| 河岸草**整体移除**（用户裁决：河岸坡陡难降落，草没有落地玩法价值；14m/28m 两版都试过，飞行中距离读不出或读成碎屑）：`traceShoreline` 删河段追踪，岸带只剩湖岸 14m×5.5 撮/m²，草叶 161.5 万（湖+河）→ 95.5 万（湖岸-only）| `yardGrass.js` / `world.js` §7.5 | ✅ 封面 60.7fps 顶格；测试 10/10 |
+| 服务器端口冲突排查：8893 上遗留另一 worktree（capture-routes）的 python http.server（bind 127.0.0.1），本 worktree 的 serve.mjs（IPv6 wildcard）被抢流量——`127.0.0.1` 打旧分支、`localhost` 打新分支，「改了没生效」第二个坑；`shot.mjs` 默认 BASE 改 localhost；`serve.mjs` 默认端口对齐 8900 并显式绑 127.0.0.1（`HOST=0.0.0.0` 可放开） | `tools/shot.mjs` / `tools/serve.mjs` | ✅ |
+| 合并前深度审查修复（build `20261121q`）：① beltMat 在 onBeforeCompile 赋值前 clone，three 的 `Material.copy` 不拷 onBeforeCompile → 山腰云无声丢 rim/天气色；补丁抽 `patchCloud` 双挂 ② `uHeroTrail` shader 声明但材质 uniforms 未绑定（GLSL 未绑定默认 0）→ 拨草拖尾恒 0；world.js 透传 + yardGrass uniforms 接通 ③ 机械清理：死参数 6 个、死常量 `WIND`、垫面重复 onBeforeRender 块、texel 从 mapSize 派生、yard 撒点容量兜底、过时注释 | `main.js` / `world.js` / `yardGrass.js` / `tools/serve.mjs` | ✅ 探针复验：belt 双补丁在、blade uniforms 含 uHeroTrail、无 console 错误 |
+
+## 上轮（build `20261121g`）：院子草坪三轮打磨 + 湖岸带草
+
+草坪在 worktree `courtyard-grass` 上迭代了三轮（提交 `8c7ddd3`~`fa00bf0`），本轮把同一套
+草推广到湖岸 + 河谷两岸。山体色带分层排下一轮。
+
+| 项 | 位置 | 状态 |
+|---|---|---|
+| 草坪三轮（已提交）：麦浪去海水感（倒伏 1.45→0.75，动明暗+浅倒伏不动地面）、拨草 uHero 径向倒伏+12 点拖尾、影子层次/草缘羽化/俯瞰团块、主角不吃 shadowmap 自阴影（63cm/texel 糊满身）、站立呼吸 bob 换平滑正弦（abs(sin) 过零速度不连续） | `yardGrass.js` / `main.js` | ✅ `98d660e` `1e0ea81` 等 14 提交 |
+| 草材质公共化：`makeGrassMaterial` + `feedShadowMap` 从 `buildYardGrass` 抽出，岸带与院子共享同一材质实例（一次编译）；`buildYardGrass` 改返回 `{ group, mat }` | `yardGrass.js` | ✅ |
+| 岸线追踪：`marchShore` 射线步进+二分找 `heightAt≥0.45` 上穿点；`traceShoreline` 湖 2048 方向 + 河折线两侧法向（湖盆段 distLake<1200 跳过避免与湖岸重复） | `yardGrass.js` | ✅ 湖岸主带距湖心 600~1500（湖盆噪声扭曲大，东北岸 ~1500） |
+| 岸带撒草 `buildShoreGrass`：BAND=14m 贴水带，湖 5.5 / 河 2.2 撮/m²，撮高 26~60cm，外缘 6→14m 羽化，subarray 截断省显存，共用院子材质 | `yardGrass.js` / `world.js` §7.5 | ✅ 撒出 161.5 万根（~27 万撮）；湖岸掠视/河谷/飞行中景三机位读出「水边草坡」 |
+| 验证 | — | ✅ 飞行中景 60.8fps（vsync 顶格）；封面 t0/t4 构图不变（t4 湖对岸多一圈暗绿包边）；`npm test` 10/10 |
+## 上轮（build `20261121g`）：触屏 V3——拇指手势全链路
 
 用户裁决 V3：只用拇指、不做同手多指。左手管「飞」（升降 + 侧翼），右手管「看 + 加减速」，
 双手组合项只保留俯冲和盘旋彩蛋；右手双击是**逐档**收翅，不是一口气掉速。

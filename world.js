@@ -7,6 +7,7 @@
 // 城堡/民居/树用「模板几何 + 实例变换」合批。
 import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
+import { buildYardGrass, buildShoreGrass } from './yardGrass.js?v=20261121v';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -392,7 +393,7 @@ function template(parts) {
   return g;
 }
 
-export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
+export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
   const toon = (c, extra = {}) =>
     new THREE.MeshToonMaterial({ color: c, gradientMap: RAMP, ...extra });
   const vmat = () =>
@@ -421,11 +422,22 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
   //   3) 水面：菲涅尔天空反射 + 涟漪 + 太阳碎光
   // 共用同一个函数的理由很实际——云影在地面、房子、树上的位置必须严丝合缝，
   // 各写各的就会在接缝处裂开一条「云影没盖到树」的亮线。
+  // 上次拖尾落点：heroTick 用它判「移动够远才记新点」
+  const heroLast = new THREE.Vector3(0, -9999, 0);
   const WU = {
     uTime: { value: 0 },
     // 直接引用天空的太阳方向，不再 clone：光柱、天空、世界三方必须是同一个
     // Vector3，否则任何一方改动光照方向，三处会各走各的。
     uSunDir: { value: sunDir },
+    // 主角世界坐标：main.js 每帧 copy(bird.position)，草坪用它做「拨草」。
+    // 初始丢到 1 万米外——没接线时推开逻辑天然不激活。
+    uHero: { value: new THREE.Vector3(0, -9999, 0) },
+    // 拨草拖尾：主角走过的最近 12 个落点，w=权重随龄期衰减——
+    // 痕迹停留 ~2s 缓慢弹回，不是瞬时消失。由 buildWorld 返回的
+    // heroTick(pos, dt) 每帧推进（替代裸 copy）。
+    uHeroTrail: {
+      value: Array.from({ length: 12 }, () => new THREE.Vector4(0, -9999, 0, 0)),
+    },
     uCloud: { value: 0.76 },   // 云影最深压到这一档
     uDebugClass: { value: 0 },
     // 季节分级：默认全 0，夏天基线一个像素都不动。
@@ -635,6 +647,52 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
             float nz2 = vn2(vWPos.xz * 0.115 + 23.0);
             diffuseColor.rgb *= mix(1.0, 1.0 + (nz - 0.5) * 0.30 + (nz2 - 0.5) * 0.12, fade);
           }`;
+        if (mode === 'mountain') {
+          // 高山色带（只打在 MAT.mountain 上，丘陵/城堡山是 terrain 材质不受影响）：
+          // 山脚绿（顶点色林线，不动）→ 山腰碎石灰 → 雪白硬边。
+          // 边线不是水平的：低频噪声沿世界 xz 扰动 ±38m，水平直边一眼程序生成。
+          // 过渡带 18m 在 3km 外 ≈ 3px，读成硬边——「雪白硬边」要的就是这个脆度。
+          // 距离门 800~1400m：近山的肩峰圈最近可以伸到 1.3km（baseR 700 大山脚
+          // + rad-380），门太高会让同画面里的山「近的灰平、远的分层」。
+          // 雪线固定在世界 y≈500：近山峰顶 260~720，约一半戴帽——「有的山戴雪
+          // 有的不戴」比全员雪帽更像背景画。
+          body += `
+          {
+            float mBand = smoothstep(800.0, 1400.0, vWDist);
+            if (mBand > 0.001) {
+              float mEdge = vn2(vWPos.xz * 0.011 + vec2(7.7, 2.3)) - 0.5;
+              float my = vWPos.y + mEdge * 76.0;
+              // 碎石灰带：比岩体**更亮更暖**——岩体是冷灰蓝（cRock+雾），碎石带
+              // 暖棕灰，冷暖一拉开矮山（无雪帽）才有中段层次。0.68 的强度在
+              // 蓝灰岩上读作「露了一条碎石坡」，在浅灰岩上也至少动一档明度。
+              // 冲沟扇纹：噪声横坐标取「坡向切向」（33m 波长的等高线向条纹）、
+              // 纵坐标取高度（250m 波长，纵向近乎恒定）——出来的是沿坡向走的
+              // 竖向沟纹，碎石坡的辨识度全在这几道扇面上。
+              vec3 nrmXZ = vec3(vWNrm.x, 0.0, vWNrm.z);
+              float sl = max(length(nrmXZ), 1e-3);
+              vec2 tang = vec2(-nrmXZ.z, nrmXZ.x) / sl;
+              float gul = vn2(vec2(dot(vWPos.xz, tang) * 0.03, my * 0.004)) - 0.5;
+              // 窗 200~440：矮近山（rad 圈最近的肩峰，距相机 <1km）露出段只有
+              // y 0~340——窗太高时这些山整段罩不到，读成一块灰平板。压到 200
+              // 起，近矮山露出的上半截进碎石带，远山的三段交界也随之更紧。
+              float scree = smoothstep(200.0, 280.0, my) * (1.0 - smoothstep(400.0, 470.0, my))
+                          * (0.78 + gul * 0.5);
+              // 陡壁裸岩：坡度 >~60°（vWNrm.y<0.42 起算）草挂不住，碎石灰从
+              // y≈150 渗入——只作增强不作覆盖，矮山的上段层次不能被抹平。
+              float steep = 1.0 - smoothstep(0.42, 0.62, vWNrm.y);
+              scree = max(scree, steep * 0.32 * smoothstep(150.0, 240.0, my));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.66, 0.64, 0.59), clamp(scree, 0.0, 1.0) * 0.68 * mBand);
+              // 雪帽地形化：真实雪山雪线不是水平环——沟谷里雪堆积下探、山脊上
+              // 雪线抬高。低频大起伏（167m 波长 ±45m）定大形状，冲沟条纹只给
+              // ±12m 细锯齿——大块雪帽 + 大锯齿才是背景画的雪山，高频碎边读作脏；
+              // 陡壁砍 75%（崖壁断雪要干脆，残雪太细碎像裂纹）。
+              float gv = vn2(vWPos.xz * 0.006 + vec2(3.1, 9.4)) - 0.5;
+              float sLine = 500.0 - gv * 90.0 - gul * 24.0;
+              float mSnow = smoothstep(sLine, sLine + 26.0, my) * (1.0 - steep * 0.75);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.98), mSnow * mBand);
+            }
+          }`;
+        }
       }
 
       body = DBG + body + DBG_END;
@@ -736,7 +794,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
   patchWorld(MAT.v, 'solid');
   // 和 MAT.v 共用一个程序（同一个 'solid' 模式、同一段 shader），
   // 只是 gradientMap 这个 uniform 不同——toon 的色阶是 uniform 采样，不是宏。
-  patchWorld(MAT.mountain, 'solid');
+  patchWorld(MAT.mountain, 'mountain');
   patchWorld(MAT.water, 'water');
 
   const group = new THREE.Group();
@@ -1393,6 +1451,36 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
 
     group.add(finish(B, MAT.v, 1.002, outlineMat));
     setClass(CLS.ground);
+  }
+
+  // ══ 7.5 院子草坪 ═════════════════════════════════════════════
+  // 城墙内的短草叶环带（72~141）。落地走路时镜头贴近地面，
+  // 顶点色的「草皮」再细也只是纹理——草在风里动，只有真草叶给得了。
+  // 巡航高度自动塌缩（yardGrass.js 里按相机距离收高度），飞行画面零开销。
+  {
+    const { group: grass, mat: grassMat } = buildYardGrass({
+      rng: rng.fork(7707),          // 子流：动它不动别的撒点
+      sunDir,
+      uTime: WU.uTime,              // 引用共享 uniform，main.js 每帧推进
+      uSnow: WU.uSnow,
+      heightAt,
+      roadA: Math.PI * 0.25,        // 城门石路的方位角（与 §7 石路同一角度）
+      sun,                          // 透传给草材质采样 shadowmap
+      uHero: WU.uHero,              // 主角位置（引用共享），草坪「拨草」用
+      uHeroTrail: WU.uHeroTrail,    // 拨草拖尾（heroTick 推进权重衰减）
+    });
+    group.add(grass);
+    // 岸带草：湖岸贴水一圈（河岸草已移除——岸坡陡、无落地玩法），与
+    // 院子共用草叶材质（同一份 shader/uniform，省一次编译）。岸线由
+    // traceShoreline 沿等高线追踪：湖按湖心射线二分找 heightAt 过 0.45
+    // 的上穿点，再在切向铺撮。
+    group.add(buildShoreGrass({
+      rng: rng.fork(7708),
+      heightAt,
+      sun,
+      mat: grassMat,
+      lake: LAKE,
+    }));
   }
 
   // ══ 8. 大城门 + 上山路 ═════════════════════════════════════════
@@ -2191,6 +2279,24 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir }) {
     windmills,
     flags,
     uniforms: WU,       // main.js 每帧推进 uTime：云影与涟漪都靠它
+    // 主角每帧推进（替代裸 copy）：uHero 跟随 + 拖尾落点记录/衰减。
+    // 移动 ≥0.45m 记一个新点（权重 1.0），所有点每帧按 1.8s 半衰——
+    // 走过的痕迹停留 ~2s 弹回；站立时不记新点，uHero 当前点单独
+    // 保证脚边草持续分开。
+    heroTick(pos, dt) {
+      WU.uHero.value.copy(pos);
+      const trail = WU.uHeroTrail.value;
+      const decay = Math.pow(0.5, Math.max(dt, 0) / 1.8);
+      for (let i = 0; i < trail.length; i++) trail[i].w *= decay;
+      if (heroLast.distanceTo(pos) >= 0.45) {
+        heroLast.copy(pos);
+        let bi = 0, bw = Infinity;
+        for (let i = 0; i < trail.length; i++) {
+          if (trail[i].w < bw) { bw = trail[i].w; bi = i; }
+        }
+        trail[bi].set(pos.x, pos.y, pos.z, 1.0);
+      }
+    },
     waterY: WATER_Y,
     heightAt,
     // 院子里挡路的地物（井 / 马厩 / 草垛）：落地后走路用，别让鸟穿过去。
