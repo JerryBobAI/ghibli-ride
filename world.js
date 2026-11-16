@@ -7,7 +7,7 @@
 // 城堡/民居/树用「模板几何 + 实例变换」合批。
 import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
-import { buildYardGrass } from './yardGrass.js?v=20261121p';
+import { buildYardGrass, buildShoreGrass } from './yardGrass.js?v=20261121s';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -1412,7 +1412,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
   // 顶点色的「草皮」再细也只是纹理——草在风里动，只有真草叶给得了。
   // 巡航高度自动塌缩（yardGrass.js 里按相机距离收高度），飞行画面零开销。
   {
-    const grass = buildYardGrass({
+    const { group: grass, mat: grassMat } = buildYardGrass({
       rng: rng.fork(7707),          // 子流：动它不动别的撒点
       sunDir,
       uTime: WU.uTime,              // 引用共享 uniform，main.js 每帧推进
@@ -1423,6 +1423,20 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
       uHero: WU.uHero,              // 主角位置（引用共享），草坪「拨草」用
     });
     group.add(grass);
+    // 岸带草：湖岸 + 河谷两岸贴水一圈，与院子共用草叶材质（同一份
+    // shader/uniform，省一次编译）。岸线由 traceShoreline 沿等高线
+    // 追踪——heightAt 过 0.45 的上穿点，湖按湖心射线、河按折线法向
+    group.add(buildShoreGrass({
+      rng: rng.fork(7708),
+      uTime: WU.uTime,
+      uSnow: WU.uSnow,
+      heightAt,
+      sun,
+      uHero: WU.uHero,
+      mat: grassMat,
+      lake: LAKE,
+      river: RIVER,
+    }));
   }
 
   // ══ 8. 大城门 + 上山路 ═════════════════════════════════════════
