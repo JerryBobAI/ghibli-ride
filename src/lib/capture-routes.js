@@ -159,31 +159,35 @@ export const CAPTURE_ROUTES = Object.freeze([
   route({
     id: 'castle-lift',
     name: '云隙光抬头',
-    blurb: '镜头抬向太阳，光扇和云隙铺满上半屏',
+    blurb: '镜头抬向太阳，主堡守在左侧，光扇铺满上半屏',
     ring: 0,
     u: 0.808,
     hero: 5.0,
-    yaw: -0.197,
+    // 横屏机位右转 29°：主堡从画外拉回左三分之一，太阳仍在右上
+    yaw: 0.309,
     dur: 11,
     pace: 0.86,
     speed: SHAPE_EASE,
     climate: { season: 'autumn', weather: 'clear', light: 'golden' },
+    // 竖屏机位：竖屏水平视角只有横屏的六成，再右转 16.8°
+    portrait: { yaw: 0.602 },
   }),
   route({
     id: 'lake-low',
     name: '湖面低飞',
-    blurb: '压着湖圈西侧低飞，水面反光从机腹下掠过',
+    blurb: '压着湖面低飞，水光从机腹下掠过，城堡在左前方地平线上',
     ring: 1,
     u: 0.52,
     hero: 5.4,
-    yaw: 0,
+    // 横屏机位右转 36°：原来整屏是湖对岸的山，现在湖在前、堡在后
+    yaw: 0.628,
     dur: 13,
     pace: 1.2,
     speed: SHAPE_HOVER,
     climate: { season: 'summer', weather: 'clear', light: 'afternoon' },
     // 竖屏机位：横屏那条水平岸线在竖屏里会把下半屏留成一片空水，
     // 压低 8° 让河道斜穿画面，两岸一起入框。
-    portrait: { pitch: -0.14 },
+    portrait: { yaw: 0.848, pitch: -0.14 },
   }),
   route({
     id: 'winter-loop',
@@ -203,15 +207,19 @@ export const CAPTURE_ROUTES = Object.freeze([
   route({
     id: 'lake-golden',
     name: '金湖回望',
-    blurb: '右侧机位看湖，黄昏把水面染成金色',
+    blurb: '黄昏里越过秋林回望主堡，湖光在右侧铺开',
     ring: 1,
     u: 0.19,
     hero: 5.0,
-    yaw: 1.374,
+    // 横屏机位左转 50°（1.374+50°）：原机位城堡在画外 2 个画幅，
+    // 转过来后主堡落左三分之一、秋林压满前景
+    yaw: 2.247,
     dur: 12,
     pace: 1.15,
     speed: SHAPE_HOVER,
     climate: { season: 'autumn', weather: 'clear', light: 'golden' },
+    // 竖屏机位：再右转 16.4°，主堡留在左三分之一
+    portrait: { yaw: 2.533 },
   }),
   route({
     id: 'castle-rain',
@@ -231,15 +239,19 @@ export const CAPTURE_ROUTES = Object.freeze([
   route({
     id: 'outer-ridge',
     name: '湖湾远山',
-    blurb: '大圈北段掠过湖湾，山脊和草甸在远处铺开',
+    blurb: '大圈北段掠过湖湾，草甸一路铺到城堡脚下',
     ring: 2,
     u: 0.06,
     hero: 5.0,
-    yaw: 0,
+    // 横屏机位右转 64°：原机位只有连绵山壁，转过来是河湾 + 主堡，
+    // 山脊退到左右两条边
+    yaw: 1.117,
     dur: 10,
     pace: 0.8,
     speed: SHAPE_GLIDE,
     climate: { season: 'summer', weather: 'overcast', light: 'afternoon' },
+    // 竖屏机位：再右转 14.7°，河湾与主堡一起进框
+    portrait: { yaw: 1.374 },
   }),
 ]);
 
