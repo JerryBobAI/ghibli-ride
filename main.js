@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture } from './src/lib/boot.js?v=20261125c';
+import { boot, isCapture } from './src/lib/boot.js?v=20261125e';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261124j';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
-import { createWeatherFX } from './weather-fx.js?v=20261119b';
+import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
   CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
@@ -610,7 +610,11 @@ boot(
 
     // 雨雪粒子挂在场景上、跟着相机走盒子，独立于 world 的合批；
     // seed 固定，粒子分布只由 t 决定，?shot 截图才可复现。
-    const fx = createWeatherFX({ scene, camera }, { seed: 991 });
+    // 粒子的近镜头虚化直接引用景深 uniform：光圈滑杆 / 长焦收光圈同一帧生效。
+    const fx = createWeatherFX(
+      { scene, camera },
+      { seed: 991, lens: ctx.pipeline?.dofPass?.uniforms ?? null },
+    );
 
     // ── 起降架 ──────────────────────────────────────────────────
     // 城堡庭院里有一扇 90° 的空草坪：world.js 的院中摆件全都避开了这一片
