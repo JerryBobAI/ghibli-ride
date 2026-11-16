@@ -173,6 +173,13 @@ function makeGrassMaterial({ uSnow, sun }) {
       uniform sampler2D uShadowMap;
       uniform vec2 uShadowTexel;
       uniform float uShadowOn;
+      // 垫面的接影和草叶是同一套：矩阵从 sun.shadow.matrix 引用进来，
+      // 深度是 RGBA 打包的，必须解包——漏了这两个声明这段 shader 直接编译失败，
+      // 整块草毯垫面不渲染（只在 console 里留一行 undeclared identifier）。
+      uniform mat4 uShadowMatrix;
+      float unpackDepth(vec4 rgba) {
+        return dot(rgba, vec4(1.0, 1.0 / 255.0, 1.0 / 65025.0, 1.0 / 16581375.0));
+      }
       varying vec3 vW;
       float phash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float pvnoise(vec2 p) {

@@ -228,7 +228,7 @@
       <div class="help-row help-kb"><span class="help-key">P P</span><span class="help-dsc">录屏开始 / 结束 · MP4</span></div>
       <div class="help-row help-touch"><span class="help-key">设置 · 录制 · 手动</span><span class="help-dsc">截一张图 / 录屏（存到「文件」或相册）</span></div>
       <div class="help-row"><span class="help-key">右上红方块</span><span class="help-dsc">录屏中随时结束</span></div>
-      <div class="help-row"><span class="help-key">设置 · 录制</span><span class="help-dsc">精选路线 · 10 秒成片</span></div>
+      <div class="help-row"><span class="help-key">设置 · 录制</span><span class="help-dsc">精选路线 · 8~13 秒成片</span></div>
     </div>
   </div>
 </div>
@@ -339,9 +339,9 @@
       <button class="view-opt" id="cap-shot" type="button">截一张图</button>
       <button class="view-opt" id="cap-rec" type="button">开始录屏</button>
     </div>
-    <div class="view-k">精选路线 · 10 秒成片</div>
+    <div class="view-k">精选路线 · 每条自带节奏</div>
     <div class="cap-routes" id="cap-routes"></div>
-    <div class="sound-note">点一条路线：3 秒倒计时后瞬移到起点，自动录 10 秒，并在预设高光时刻抓一张海报帧。录制期间驾驶与视角锁定，Esc 或右上红方块可提前结束。截库存 PNG、录屏存 MP4（设备不支持时退回 WebM），都落到「下载」目录。</div>
+    <div class="sound-note">点一条路线：3 秒倒计时后瞬移到起点，自动录 8~13 秒（每条时长与速度节奏不同），并在预设高光时刻抓一张海报帧。录制时航线速度固定 1×，不受设置里的倍率影响；录制期间驾驶与视角锁定，Esc 或右上红方块可提前结束。截库存 PNG、录屏存 MP4（设备不支持时退回 WebM），都落到「下载」目录。</div>
   </div>
   <!-- 配置页：把四组 localStorage 设置整包导出 / 导入。存在理由：换设备、
        换端口、重装主屏图标（删图标会清空这个 Web App 的本地数据）之后，
@@ -365,7 +365,7 @@
      录进成片。倒计时结束自动消失，录制期间只剩右上录屏条与 Esc。 -->
 <div class="cine-overlay" id="cine-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="cine-name">
   <div class="cine-card">
-    <div class="cine-k">10 秒成片 · 准备中</div>
+    <div class="cine-k" id="cine-k">成片 · 准备中</div>
     <div class="cine-count" id="cine-count">3</div>
     <div class="cine-name" id="cine-name">路线名</div>
     <div class="cine-blurb" id="cine-blurb">亮点说明</div>
@@ -906,8 +906,8 @@ input, textarea, [contenteditable] {
   line-height: 1.45;
   color: rgba(226,207,166,0.8);
 }
-/* 精选路线卡：名称 + 10s 角标一行，亮点说明与气候标签各占一整行。
-   角标放右上，和「这是一段固定 10 秒的产物」这件事绑定。 */
+/* 精选路线卡：名称 + 时长三角标一行，亮点说明与气候标签各占一整行。
+   角标放右上，标的就是这一段成片的秒数。 */
 .cap-routes { display: flex; flex-direction: column; gap: 6px; padding-bottom: 2px; }
 .cap-route {
   display: grid;
@@ -1460,6 +1460,6 @@ body.is-cine #scene { pointer-events: none; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261124e"></script>
+<script type="module" src="./main.js?v=20261124m"></script>
 </body>
 </html>
