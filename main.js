@@ -654,7 +654,12 @@ boot(
               // 底色都是同一个，模型就像贴在这片天地外面。按脚下地貌补一层，
               // 冷暖和色相才会跟着环境走。加色且只吃下半球，不会糊平明暗。
               float down = clamp(-N.y, 0.0, 1.0);
-              outgoingLight += uBounce * pow(down, 1.4) * 0.30 * uBounceK;
+              // 乘 diffuseColor：不乘 albedo 的加色，近黑的头发会被草地
+              // 反射直接染成橄榄绿（绿 × 黑本来该是几乎看不见的），
+              // 侧脸和后背一圈绿光就是这么来的。乘上反照率之后，亮面
+              // 基本不变（系数 0.30 → 0.45 抵回来），暗面只拿到自己
+              // 反照率那一点，绿光不会再从黑发里「发」出来。
+              outgoingLight += uBounce * diffuseColor.rgb * pow(down, 1.4) * 0.45 * uBounceK;
             }
             #include <opaque_fragment>`);
       };
