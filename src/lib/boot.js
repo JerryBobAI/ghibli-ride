@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { createPipeline } from './pipeline.js?v=20261125e';
 import { probeWebGL, showFallback } from './probe.js';
 import { createGovernor } from './quality.js';
-import { createPerfHud } from './perf.js?v=20261126u';
+import { createPerfHud } from './perf.js?v=20261130e';
 import { RNG } from './rng.js';
 import { createNoise } from './noise.js';
 
@@ -82,10 +82,13 @@ export async function boot(options, build) {
     .match(/v=([0-9a-z]+)/)?.[1] || '';
   const diagTag = [DIAG.shadow ? '' : '无阴影', DIAG.bloom ? '' : '无泛光', DIAG.grass ? '' : '无草'].filter(Boolean).join(' + ');
   const hudTag = [buildTag ? `build ${buildTag}` : '', diagTag].filter(Boolean).join(' · ');
-  const perfHud = params.has('perf') && !isCapture ? createPerfHud({ tag: hudTag }) : null;
+  // 角标常驻创建（截图模式除外）：真机上没法改地址栏加 `?perf`，所以开关
+  // 做成「点左上角标题」——`?perf` 只是让它在进场景时就亮着。
+  const perfHud = !isCapture ? createPerfHud({ tag: hudTag }) : null;
   if (perfHud) {
     document.body.appendChild(perfHud.el);
     window.__perf = perfHud.stats;
+    if (params.has('perf')) perfHud.setVisible(true);
   }
 
   const ctx = {
@@ -101,6 +104,7 @@ export async function boot(options, build) {
     height,
     isCapture,
     captureTime,
+    perfHud,
     // demo 可以注册额外资源释放
     disposables: [],
   };
@@ -285,6 +289,6 @@ export async function boot(options, build) {
     renderer.setAnimationLoop(frame);
   }
 
-  window.__demo = { ctx, controller, pipeline, renderer, camera, scene, governor };
+  window.__demo = { ctx, controller, pipeline, renderer, camera, scene, governor, perfHud };
   return window.__demo;
 }

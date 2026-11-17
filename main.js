@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130d';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130g';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261130d';
+import { buildWorld } from './world.js?v=20261130g';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -9315,5 +9315,19 @@ boot(
       swallow = false;
       e.stopPropagation();
     }, true);
+  }
+
+  // ── 性能角标：点左上标题开关 ──────────────────────────────
+  // 真机上改不了地址栏，`?perf` 那个入口只有桌面和自动化脚本能用。
+  // 角标本身在 boot.js 里常驻创建（默认隐藏），这里只负责那颗开关。
+  // 这里在 boot 的 build 回调之外，拿不到 ctx，所以从 window.__demo 取——
+  // 必须在点击时才读：模块体执行时 __demo 还没挂上。
+  {
+    const title = document.querySelector('.hud-title');
+    if (title) {
+      title.setAttribute('role', 'button');
+      title.setAttribute('aria-label', '性能角标');
+      title.addEventListener('click', () => window.__demo?.perfHud?.toggle());
+    }
   }
 }
