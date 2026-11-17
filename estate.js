@@ -6,7 +6,7 @@ import {
   TERRACES, ENTRY_STAIR, COURTYARD, WELL, PERGOLA, BENCHES,
   FRUIT_TREES, WATER_TOWER, estateBlocked,
   estateTopAtSite, estateContains,
-} from './estate-data.js?v=20261130u';
+} from './estate-data.js?v=20261130v';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 7, 5);
@@ -553,6 +553,153 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     }
   }
 
+  // ── 院子：井、棚架、长椅、果树、绿篱、花坛、路灯 ────────────────
+  // 院子整块在单标高平台上，家具一律贴 ESTATE_Y 摆；十字路（court-cross，
+  // y 61..65）与南北轴线（x 53..57）横穿院子，所有家具按「不压路」排布：
+  // 井与长椅在南半边，绿篱在四边留出轴线缺口。
+  function buildCourtyard() {
+    const base = ESTATE_Y;
+    const wx = WELL.x;
+    const wy = WELL.y;
+
+    // 井：铺石护圈（半径取 WELL.r，与 estateBlocked 的阻挡圆同口径）+
+    // 石砌井圈 + 水面 + 木架坡顶。井圈本身只有 2.2m，护圈是它周围那一圈
+    // 硬地——6.4m 直径的石圈读起来是喷泉不是井。
+    H.setClass(CLS.ground);
+    H.cyl(B, WELL.r, WELL.r, 0.08, 16, wx, base + 0.16, wy, P.stoneCool);
+    H.setClass(CLS.stone);
+    H.cyl(B, 2.2, 2.35, 1.0, 14, wx, base + 0.55, wy, P.stoneDeep);
+    H.setClass(CLS.accent);
+    H.cyl(B, 1.7, 1.7, 0.16, 14, wx, base + 1.0, wy, P.water);
+    H.setClass(CLS.wood);
+    for (const dx of [-1.5, 1.5]) {
+      boxL(0.18, 2.5, 0.18, wx + dx, base + 1.25, wy, P.bark);
+    }
+    // 卷筒横梁 + 垂下的绳与吊桶
+    boxL(3.2, 0.14, 0.14, wx, base + 2.45, wy, P.barkDark);
+    boxL(0.08, 0.95, 0.08, wx, base + 1.95, wy, P.barkDark);
+    H.setClass(CLS.wood);
+    H.cyl(B, 0.16, 0.2, 0.28, 6, wx, base + 1.42, wy, P.bark);
+    H.setClass(CLS.roof);
+    for (const s of [-1, 1]) {
+      boxL(4.8, 0.16, 1.7, wx, base + 3.0, wy + s * 0.66, P.roofAlt, s * 0.55);
+    }
+
+    // 棚架：4 柱 + 两道横梁 + 细椽 + 藤叶
+    H.setClass(CLS.wood);
+    for (const [x, y] of PERGOLA.posts) {
+      boxL(0.3, 2.8, 0.3, x, base + 1.4, y, P.barkDark);
+    }
+    for (const y of [PERGOLA.y0, PERGOLA.y1]) {
+      boxL(PERGOLA.x1 - PERGOLA.x0 + 0.6, 0.22, 0.22,
+        (PERGOLA.x0 + PERGOLA.x1) / 2, base + 2.9, y, P.barkDark);
+    }
+    for (let x = PERGOLA.x0; x <= PERGOLA.x1; x += 0.8) {
+      boxL(0.1, 0.1, PERGOLA.y1 - PERGOLA.y0 + 0.6, x, base + 3.05,
+        (PERGOLA.y0 + PERGOLA.y1) / 2, P.bark);
+    }
+    H.setClass(CLS.foliage);
+    for (let i = 0; i < 16; i++) {
+      const x = erng.range(PERGOLA.x0, PERGOLA.x1);
+      const y = erng.range(PERGOLA.y0, PERGOLA.y1);
+      H.addGeo(B, SPHERE, H.xf(x, base + 3.1, y, 0, 0, 0,
+        erng.range(0.18, 0.32)), P.leafC);
+    }
+
+    // 两条长椅：面朝北（主宅方向）
+    H.setClass(CLS.wood);
+    for (const b of BENCHES) {
+      boxL(2.4, 0.15, 0.55, b.x, base + 0.55, b.y, P.bark);
+      boxL(2.4, 0.5, 0.12, b.x, base + 0.85, b.y + 0.32, P.bark);
+      for (const dx of [-1.0, 1.0]) {
+        boxL(0.14, 0.55, 0.5, b.x + dx, base + 0.28, b.y, P.barkDark);
+      }
+    }
+
+    // 四棵果树
+    for (const [x, y] of FRUIT_TREES) {
+      const gy = groundAtSite(x, y);
+      const s = erng.range(0.9, 1.15);
+      H.setClass(CLS.wood);
+      H.cyl(B, 0.22 * s, 0.34 * s, 2.8 * s, 6, x, gy + 1.4 * s, y, P.bark);
+      H.setClass(CLS.foliage);
+      for (let i = 0; i < 3; i++) {
+        const a = erng.range(0, TAU);
+        const rr = erng.range(0.4, 1.1) * s;
+        H.addGeo(B, SPHERE, H.xf(x + Math.cos(a) * rr, gy + 3.2 * s + erng.range(0, 1.0) * s,
+          y + Math.sin(a) * rr, 0, 0, 0, erng.range(1.5, 2.1) * s), P.leafD);
+      }
+    }
+
+    // 院子四周绿篱：主轴线（x 51~59）与十字路（y 60~68）留缺口，
+    // 否则从后廊、主轴线看过去是一堵绿墙。
+    H.setClass(CLS.foliage);
+    const hedge = (x0, y0, x1, y1) => {
+      boxL(x1 - x0, 0.9, y1 - y0, (x0 + x1) / 2, base + 0.45,
+        (y0 + y1) / 2, jit(P.hedge, 0.08));
+    };
+    for (const x of [35, 75]) {
+      hedge(x - 0.5, 50, x + 0.5, 60);
+      hedge(x - 0.5, 68, x + 0.5, 76);
+    }
+    for (const y of [48, 78]) {
+      hedge(37, y - 0.5, 51, y + 0.5);
+      hedge(59, y - 0.5, 73, y + 0.5);
+    }
+
+    // 花坛 ×4：北半边两座、南半边两座，都避开棚架与井
+    H.setClass(CLS.foliage);
+    for (const [x, y, c] of [[43, 57, P.leafE], [67, 57, P.leafC],
+      [43, 71, P.leafA], [66, 71, P.leafB]]) {
+      boxL(2.4, 0.25, 1.4, x, base + 0.12, y, P.soilA);
+      for (let i = 0; i < 4; i++) {
+        H.addGeo(B, SPHERE, H.xf(x - 0.9 + i * 0.6, base + 0.35, y, 0, 0, 0, 0.22), c);
+      }
+    }
+
+    // 路灯：院子四角 + 南北轴线两侧
+    const lamp = (x, y) => {
+      const gy = groundAtSite(x, y);
+      H.setClass(CLS.wood);
+      H.cyl(B, 0.07, 0.11, 2.8, 6, x, gy + 1.4, y, P.barkDark);
+      H.setClass(CLS.accent);
+      H.addGeo(B, SPHERE, H.xf(x, gy + 2.95, y, 0, 0, 0, 0.2), P.gold);
+    };
+    for (const [x, y] of [[37, 50], [73, 50], [37, 76], [73, 76],
+      [52, 48], [58, 48], [52, 95], [58, 95]]) lamp(x, y);
+    H.setClass(CLS.stone);
+  }
+
+  // ── 庄园外围树 ────────────────────────────────────────────────
+  // 世界随机树在庄园轮廓 +12m 缓冲内被排除（world.js），院子／墙内这几排
+  // 由处自己种。落点先过 estateBlocked（建筑、院墙、井、棚架、长椅、果树），
+  // 免得树干戳进墙体；不出庄园轮廓，所以天然避开道路。
+  function buildEstateTrees() {
+    const spots = [
+      [4, 4], [106, 4], [4, 36], [106, 36], [20, 36], [90, 36],
+      [4, 46], [30, 46], [80, 46], [106, 46], [4, 90], [106, 90],
+      [4, 100], [106, 100], [4, 150], [106, 150], [30, 150], [80, 150],
+      [20, 68], [90, 68], [20, 82], [90, 82],
+    ];
+    for (const [x, y] of spots) {
+      const p = siteToWorld(x, y);
+      if (estateBlocked(p.x, p.z)) continue;
+      const gy = groundAtSite(x, y);
+      const s = erng.range(0.85, 1.25);
+      H.setClass(CLS.wood);
+      H.cyl(B, 0.25 * s, 0.4 * s, 3.4 * s, 6, x, gy + 1.7 * s, y, P.bark);
+      H.setClass(CLS.foliage);
+      for (let i = 0; i < 3; i++) {
+        const a = erng.range(0, TAU);
+        const rr = erng.range(0.5, 1.3) * s;
+        H.addGeo(B, SPHERE, H.xf(x + Math.cos(a) * rr, gy + 3.8 * s + erng.range(0, 1.2) * s,
+          y + Math.sin(a) * rr, 0, 0, 0, erng.range(1.6, 2.3) * s),
+        [P.leafA, P.leafB, P.leafC, P.leafD][erng.int(0, 3)]);
+      }
+    }
+    H.setClass(CLS.stone);
+  }
+
   buildPlatforms();
   buildRetainingWalls();
   buildGates();
@@ -560,6 +707,8 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
   buildApproach();
   buildMainHouse();
   buildOutbuildings();
+  buildCourtyard();
+  buildEstateTrees();
 
   H.setClass(CLS.stone);
   const mesh = H.finish(B, MAT.v, 1.0015, outlineMat);

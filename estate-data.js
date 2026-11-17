@@ -141,17 +141,22 @@ export const ROADS = Object.freeze([
 ]);
 
 export const COURTYARD = Object.freeze({ x: 35, y: 48, w: 40, d: 30 });
-export const WELL = Object.freeze({ x: 55, y: 65, r: 3.2 });
+// 井心从 (55,65) 南移到 (55,69)：十字路 court-cross 的路带是 y 61..65，
+// 原来井心正好压在路南沿，半个井圈埋进铺装里。r 是护圈半径，与步行阻挡一致。
+export const WELL = Object.freeze({ x: 55, y: 69, r: 3.2 });
 export const PERGOLA = Object.freeze({
   x0: 60, y0: 70, x1: 68, y1: 74,
   posts: Object.freeze([[60, 70], [68, 70], [60, 74], [68, 74]]),
 });
+// 长椅随井南移到 y=74：原位置 (49.5/57.5, 69.5) 与南移后的井圈重叠
+// （井护圈 r3.2，长椅半长 1.2，最近距离只剩 2.55m）。
 export const BENCHES = Object.freeze([
-  Object.freeze({ x: 49.5, y: 69.5 }),
-  Object.freeze({ x: 57.5, y: 69.5 }),
+  Object.freeze({ x: 49.5, y: 74 }),
+  Object.freeze({ x: 57.5, y: 74 }),
 ]);
+// 第四棵从 (74,74) 移到 (72,74)：东侧绿篱在 x=75，原位置树冠压在绿篱上。
 export const FRUIT_TREES = Object.freeze([
-  Object.freeze([39, 74]), Object.freeze([74, 74]),
+  Object.freeze([39, 74]), Object.freeze([72, 74]),
   Object.freeze([39, 51]), Object.freeze([71, 51]),
 ]);
 export const WATER_TOWER = Object.freeze({ x: 66, y: 110, r: 3, top: ESTATE_Y + 10.5 });
