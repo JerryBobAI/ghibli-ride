@@ -123,17 +123,38 @@ export function estateSkirtAt(x, z) {
   return 1 - t * t * (3 - 2 * t);
 }
 
-const building = (id, name, x, y, w, d, wallH, roofH, roof, top) => Object.freeze({
+// floor = 室内地坪的绝对标高（台基顶面）；ceil = 一层顶棚（扣掉层间石带的
+// 下表面）；open = 没有外墙的房间（开敞雨棚），整块可走。人下鸟之后要能走进
+// 房间，所以这三项必须和几何对得上。
+const building = (id, name, x, y, w, d, wallH, roofH, roof, top, floor, ceil,
+  open = false) => Object.freeze({
   id, name, x, y, w, d, wallH, roofH, roof, top,
+  floor: ESTATE_Y + floor, ceil: ESTATE_Y + ceil, open,
 });
 
 export const BUILDINGS = Object.freeze([
-  building('main', '主宅', 29, 6, 52, 28, 9.3, 5.2, 'slate', ESTATE_Y + 17.2),
-  building('music', '琴房', 12, 52, 14, 14, 4.2, 5.2, 'tile', ESTATE_Y + 10.1),
-  building('game', '游戏厅', 80, 52, 26, 12, 4.0, 2.2, 'blue', ESTATE_Y + 7.1),
-  building('workshop', '工坊', 18, 104, 20, 10, 3.8, 1.8, 'shed', ESTATE_Y + 6.0),
-  building('carwash', '洗车间', 46, 106, 14, 9, 4.2, 0, 'canopy', ESTATE_Y + 4.7),
+  building('main', '主宅', 29, 6, 52, 28, 9.3, 5.2, 'slate', ESTATE_Y + 17.2, 0.8, 4.9),
+  building('music', '琴房', 12, 52, 14, 14, 4.2, 5.2, 'tile', ESTATE_Y + 10.1, 0.6, 4.65),
+  building('game', '游戏厅', 80, 52, 26, 12, 4.0, 2.2, 'blue', ESTATE_Y + 7.1, 0.6, 4.45),
+  building('workshop', '工坊', 18, 104, 20, 10, 3.8, 1.8, 'shed', ESTATE_Y + 6.0, 0.6, 4.26),
+  building('carwash', '洗车间', 46, 106, 14, 9, 4.2, 0, 'canopy', ESTATE_Y + 4.7, 0.14, 4.2, true),
 ]);
+
+// 外墙厚：几何做成四片墙（原先是一整块实心盒子），碰撞也按这个厚度算墙带。
+export const WALL_T = 0.6;
+
+// 门洞（site 局部坐标）。side 给洞在哪面墙，at = 洞心沿墙的位置（局部坐标），
+// w/h = 洞口净宽净高。尺寸与几何里那几块门板的宽度对齐（门开在人能进的大小）。
+export const BUILDING_OPENINGS = Object.freeze({
+  main: Object.freeze([
+    Object.freeze({ side: 'y0', at: 26, w: 2.6, h: 3.3 }),
+    Object.freeze({ side: 'y1', at: 26, w: 3.2, h: 3.2 }),
+  ]),
+  music: Object.freeze([Object.freeze({ side: 'x1', at: 7, w: 1.8, h: 2.8 })]),
+  game: Object.freeze([Object.freeze({ side: 'x0', at: 6, w: 2.2, h: 2.8 })]),
+  workshop: Object.freeze([Object.freeze({ side: 'y0', at: 10, w: 4.4, h: 3.0 })]),
+  carwash: Object.freeze([]),
+});
 
 export const DOORS = Object.freeze([
   Object.freeze({
@@ -229,6 +250,53 @@ export function estateTopAtSite(lx, ly) {
   return top;
 }
 
+// 点是否落在某栋建筑的门洞里。洞横跨整面墙（墙厚 + 两侧各留一点余量），
+// 这样从室外到室内是一条连续的通道，不会在墙心那 0.6m 上被挡住。
+function inOpening(b, lx, ly) {
+  for (const op of BUILDING_OPENINGS[b.id] || []) {
+    const half = op.w / 2;
+    if (op.side === 'y0' || op.side === 'y1') {
+      const wallY = op.side === 'y0' ? b.y : b.y + b.d;
+      if (ly < wallY - 0.6 || ly > wallY + WALL_T + 0.6) continue;
+      if (lx >= b.x + op.at - half && lx <= b.x + op.at + half) return true;
+    } else {
+      const wallX = op.side === 'x0' ? b.x : b.x + b.w;
+      if (lx < wallX - 0.6 || lx > wallX + WALL_T + 0.6) continue;
+      if (ly >= b.y + op.at - half && ly <= b.y + op.at + half) return true;
+    }
+  }
+  return false;
+}
+
+// 室内矩形（扣掉墙厚）。机位收进房间、进出门时判断「人在屋里」用。
+// 返回的是可以直接夹坐标的矩形，不是建筑本身。
+export function estateRoomAt(x, z) {
+  const p = worldToSite(x, z);
+  for (const b of BUILDINGS) {
+    if (b.open) continue;
+    if (p.x > b.x + WALL_T && p.x < b.x + b.w - WALL_T
+      && p.y > b.y + WALL_T && p.y < b.y + b.d - WALL_T) {
+      return {
+        id: b.id,
+        x0: b.x + WALL_T, x1: b.x + b.w - WALL_T,
+        y0: b.y + WALL_T, y1: b.y + b.d - WALL_T,
+        floor: b.floor, ceil: b.ceil,
+      };
+    }
+  }
+  return null;
+}
+
+// 建筑轮廓内（含墙带与门洞）的地板标高：走路的高度取它，门里门外才有一个
+// 上得去的台阶，不会一脚踩进台基里，也不会被屋顶高度顶上去。
+export function estateFloorAt(x, z) {
+  const p = worldToSite(x, z);
+  for (const b of BUILDINGS) {
+    if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.d) return b.floor;
+  }
+  return null;
+}
+
 export function estateBlocked(x, z) {
   const p = worldToSite(x, z);
   const lx = p.x;
@@ -236,8 +304,15 @@ export function estateBlocked(x, z) {
   if (lx < -3 || lx > SITE.w + 3 || ly < -13 || ly > SITE.d + 3) return false;
 
   for (const b of BUILDINGS) {
-    if (lx >= b.x - 0.5 && lx <= b.x + b.w + 0.5
-      && ly >= b.y - 0.5 && ly <= b.y + b.d + 0.5) return true;
+    if (lx < b.x - 0.5 || lx > b.x + b.w + 0.5
+      || ly < b.y - 0.5 || ly > b.y + b.d + 0.5) continue;
+    if (b.open) continue;                       // 洗车间：三面矮墙，随便进
+    const t = WALL_T;
+    // 室内（扣掉墙厚）可走；门洞可走；其余是墙。
+    if (lx > b.x + t && lx < b.x + b.w - t
+      && ly > b.y + t && ly < b.y + b.d - t) continue;
+    if (inOpening(b, lx, ly)) continue;
+    return true;
   }
 
   for (const band of WALL_BANDS) {

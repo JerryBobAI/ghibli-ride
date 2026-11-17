@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   SITE, SITE_CENTER, ESTATE_Y, SKIRT, siteToWorld, worldToSite,
   terraceHeightAt, estateGroundAt, estateAt, estateContains, estateSkirtAt,
-  estateTopAtSite, estateBlocked,
+  estateTopAtSite, estateBlocked, estateFloorAt, estateRoomAt,
   BUILDINGS, DOORS, ROADS, TERRACES, TERRACE_STAIRS, ENTRY_STAIR,
   COURTYARD, WELL, PERGOLA, BENCHES, FRUIT_TREES, WATER_TOWER,
   GATES, WALL_BANDS, OPENINGS, OBSTACLES,
@@ -137,7 +137,11 @@ test('碰撞：建筑/院墙/挡土墙挡路，门洞与台阶可过', () => {
     const p = siteToWorld(x, y);
     return estateBlocked(p.x, p.z);
   };
-  assert.equal(at(55, 19), true, '主宅内');
+  assert.equal(at(55, 19), false, '主宅 1F 已掏空，室内可走');
+  assert.equal(at(40, 6.3), true, '主宅正面墙挡路');
+  assert.equal(at(55, 6.3), false, '主宅正门洞可过');
+  assert.equal(at(19, 59), false, '琴房室内可走');
+  assert.equal(at(12.3, 59), true, '琴房西墙挡路');
   assert.equal(at(55, 60), false, '院子中间');
   assert.equal(at(30, 0), true, '上院墙');
   assert.equal(at(55, 0), false, '主门洞');
@@ -149,6 +153,18 @@ test('碰撞：建筑/院墙/挡土墙挡路，门洞与台阶可过', () => {
   assert.equal(at(55, 155), true, '下院墙');
   assert.equal(at(WELL.x, WELL.y), true, '井');
   assert.equal(at(55, -20), false, '庄园外');
+});
+
+test('室内地坪：台基顶作为室内地面，室外返回 null', () => {
+  const f = (x, y) => { const p = siteToWorld(x, y); return estateFloorAt(p.x, p.z); };
+  near(f(55, 19), ESTATE_Y + 0.8);
+  near(f(19, 59), ESTATE_Y + 0.6);
+  near(f(93, 58), ESTATE_Y + 0.6);
+  near(f(28, 109), ESTATE_Y + 0.6);
+  assert.equal(f(55, 60), null);
+  const r = (x, y) => { const p = siteToWorld(x, y); return estateRoomAt(p.x, p.z); };
+  assert.equal(r(55, 19)?.id, 'main');
+  assert.equal(r(55, 60), null);
 });
 
 test('数据表完整、尺寸与 spec 一致', () => {
