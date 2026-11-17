@@ -200,8 +200,49 @@ const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _c2 = new THREE.Color();
 
+// ── 批次缓冲：定型数组直写 ────────────────────────────────────
+// 合并批次是这台机器上最重的一次内存操作：五百多万顶点 × 四个属性。
+// 旧写法把每个分量先推进 JS 数组（V8 里 double 数组 8 字节/槽），finish()
+// 时再整体复制成 Float32Array——构建峰值比最终几何还高一倍，是手机上
+// 「闪白 → 回到加载页」（WebContent 被回收）的直接原因。
+// 现在四个属性按**最终格式**直接写进定型数组，中途翻倍扩容：
+//   position  float32            12 字节/顶点
+//   normal    int8  normalized    3 字节/顶点（≈0.8°，平涂看不出）
+//   color     uint8 normalized    3 字节/顶点（色值来自有限调色板，量化不出色带）
+//   aCls      uint8 非归一化      1 字节/顶点（着色器里按档位比大小，归一化会全变 0~1）
+// 城堡那道 230MB 的批次降到约 110MB。
+class VBuf {
+  constructor(Ctor, comps) {
+    this.Ctor = Ctor;
+    this.comps = comps;
+    this.a = new Ctor(1024 * comps);   // 空批次（扩展位）几乎不占地
+    this.n = 0;
+  }
+  grow(k) {
+    const a = this.a;
+    if (this.n + k <= a.length) return a;
+    const b = new this.Ctor(Math.max(a.length * 2, this.n + k));
+    b.set(a.subarray(0, this.n));
+    this.a = b;
+    return b;
+  }
+  push3(x, y, z) { const a = this.grow(3); a[this.n++] = x; a[this.n++] = y; a[this.n++] = z; }
+  push1(x) { this.grow(1); this.a[this.n++] = x; }
+  // 定型数组必须截到 n：留着扩容剩下的空槽等于白占一半内存
+  take() { return this.a.slice(0, this.n); }
+}
+// 量化前的钳位不是可选项：Uint8Array 赋值是**取模**，顶点色实测最大 1.053，
+// 255 + 13 会写成 13——最高光的几个顶点会直接变黑。
+const q8 = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0);
+const qn8 = (v) => { const q = Math.round(v * 127); return q < -127 ? -127 : q > 127 ? 127 : q; };
+
 function newBatch() {
-  return { pos: [], nor: [], col: [], cls: [] };
+  return {
+    pos: new VBuf(Float32Array, 3),
+    nor: new VBuf(Int8Array, 3),
+    col: new VBuf(Uint8Array, 3),
+    cls: new VBuf(Uint8Array, 1),
+  };
 }
 function xf(x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx) {
   _e.set(rx, ry, rz);
@@ -223,11 +264,11 @@ function addGeo(B, geo, m, color) {
     const i = idx ? idx.getX(k) : k;
     _v.fromBufferAttribute(pos, i).applyMatrix4(m);
     _n.fromBufferAttribute(nor, i).applyMatrix3(_m3).normalize();
-    B.pos.push(_v.x, _v.y, _v.z);
-    B.nor.push(_n.x, _n.y, _n.z);
-    if (useVC) B.col.push(srcCol.getX(i), srcCol.getY(i), srcCol.getZ(i));
-    else B.col.push(_c2.r, _c2.g, _c2.b);
-    B.cls.push(ac ? ac.getX(i) : CUR_CLS);
+    B.pos.push3(_v.x, _v.y, _v.z);
+    B.nor.push3(qn8(_n.x), qn8(_n.y), qn8(_n.z));
+    if (useVC) B.col.push3(q8(srcCol.getX(i)), q8(srcCol.getY(i)), q8(srcCol.getZ(i)));
+    else B.col.push3(q8(_c2.r), q8(_c2.g), q8(_c2.b));
+    B.cls.push1(ac ? ac.getX(i) : CUR_CLS);
   }
 }
 // 拷贝一份已经带顶点色的几何（树/民居模板），mul 用来做逐实例明暗抖动，
@@ -245,10 +286,10 @@ function addGeoVC(B, geo, m, mul = 1, tint = null) {
     const i = idx ? idx.getX(k) : k;
     _v.fromBufferAttribute(pos, i).applyMatrix4(m);
     _n.fromBufferAttribute(nor, i).applyMatrix3(_m3).normalize();
-    B.pos.push(_v.x, _v.y, _v.z);
-    B.nor.push(_n.x, _n.y, _n.z);
-    B.col.push(col.getX(i) * tr, col.getY(i) * tg, col.getZ(i) * tb);
-    B.cls.push(ac ? ac.getX(i) : CUR_CLS);
+    B.pos.push3(_v.x, _v.y, _v.z);
+    B.nor.push3(qn8(_n.x), qn8(_n.y), qn8(_n.z));
+    B.col.push3(q8(col.getX(i) * tr), q8(col.getY(i) * tg), q8(col.getZ(i) * tb));
+    B.cls.push1(ac ? ac.getX(i) : CUR_CLS);
   }
 }
 
@@ -303,10 +344,10 @@ function archGeo(w, h, depth) {
 
 function finish(B, mat, lineScale, outlineMat) {
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(B.pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(B.nor, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(B.col, 3));
-  g.setAttribute('aCls', new THREE.Float32BufferAttribute(B.cls, 1));
+  g.setAttribute('position', new THREE.BufferAttribute(B.pos.take(), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(B.nor.take(), 3, true));
+  g.setAttribute('color', new THREE.BufferAttribute(B.col.take(), 3, true));
+  g.setAttribute('aCls', new THREE.BufferAttribute(B.cls.take(), 1));
   g.computeBoundingSphere();
   const m = new THREE.Mesh(g, mat);
   m.castShadow = true;
@@ -801,7 +842,11 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
   scene.add(group);
   const windmills = [];
   const flags = [];
-  let yardGrass = null;   // { mesh, bound }：院子草，供 main.js 高空撤绘
+  let yardGrass = null;   // { mesh, bound, holder }：院子草，供 main.js 高空撤绘
+  // 建 / 拆的把手：设置面板「画面 → 院子草」用。在 §7.5 里赋值——那边才闭住
+  // 了 heightAt、共享 uniform 与撒点 rng；这里先占位，避免调用方拿到 undefined。
+  let ensureYardGrass = () => null;
+  let dropYardGrass = () => {};
   const vrng = rng.fork(9901);
   const jit = (hex, amt = 0.12) =>
     new THREE.Color(hex).multiplyScalar(1 - amt / 2 + vrng.range(0, amt)).getHex();
@@ -1460,8 +1505,11 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
   // 飞行时两份塌缩（距离 160~260 / 高于草顶 120~180）把它收回零高，
   // 巡航高度由 main.js 整片撤绘——见 yardGrass.js 的 bound 与 main.js 判定。
   {
-    const { group: grass, mesh: grassMesh, bound: grassBound } = buildYardGrass({
-      rng: rng.fork(7707),          // 子流：动它不动别的撒点
+    // 参数先备好，但**不建**：设置里「院子草」关着时，连顶点都不该生成。
+    // 以前的写法是 `clumps: noGrass ? 1 : …` 建一根再扔掉——省了 draw call，
+    // 却照样付了整套数组与材质的内存，等于「关了个寂寞」。现在关就是真不建，
+    // 要体验时由设置面板调 ensureYardGrass() 现场建（几百毫秒）。
+    const opts = {
       sunDir,
       uTime: WU.uTime,              // 引用共享 uniform，main.js 每帧推进
       uSnow: WU.uSnow,
@@ -1470,12 +1518,31 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       sun,                          // 透传给草材质采样 shadowmap
       uHero: WU.uHero,              // 主角位置（引用共享），草坪「拨草」用
       uHeroTrail: WU.uHeroTrail,    // 拨草拖尾（heroTick 推进权重衰减）
-      clumps: noGrass ? 1 : grassClumps,
-    });
-    if (!noGrass) {
-      group.add(grass);
-      yardGrass = { mesh: grassMesh, bound: grassBound };
-    }
+      clumps: grassClumps,
+    };
+    ensureYardGrass = () => {
+      if (yardGrass) return yardGrass;
+      // rng 每次重建都重新 fork：fork(7707) 只由 base 与 tag 决定，不消耗
+      // 父流，所以关掉再打开长出来的还是同一片草，不会每次都不一样。
+      const { group: g2, mesh, bound } = buildYardGrass({ ...opts, rng: rng.fork(7707) });
+      group.add(g2);
+      yardGrass = { mesh, bound, holder: g2 };
+      return yardGrass;
+    };
+    dropYardGrass = () => {
+      const cur = yardGrass;
+      if (!cur) return;
+      group.remove(cur.holder);
+      // 必须显式 dispose：GPU 缓冲不跟着 JS 对象回收，光移除网格这 29MB
+      // 一直挂在显存里，再开一次就是两份。
+      cur.holder.traverse((o) => {
+        o.geometry?.dispose();
+        const ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+        for (const m of ms) m.dispose();
+      });
+      yardGrass = null;
+    };
+    if (!noGrass) ensureYardGrass();
     // 岸带草（湖岸那圈）已整体移除，2026-11-17 用户裁决「高空都看不到」。
     // 理由与函数体去向见 yardGrass.js 末尾注。
   }
@@ -1609,10 +1676,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         }
         const nl = Math.hypot(nx2, ny2, nz2) || 1;
         for (const p of [a, b, c2]) {
-          B.pos.push(p.x, p.y, p.z);
-          B.nor.push(nx2 / nl, ny2 / nl, nz2 / nl);
-          B.col.push(col.r, col.g, col.b);
-          B.cls.push(CLS.foliage);
+          B.pos.push3(p.x, p.y, p.z);
+          B.nor.push3(qn8(nx2 / nl), qn8(ny2 / nl), qn8(nz2 / nl));
+          B.col.push3(q8(col.r), q8(col.g), q8(col.b));
+          B.cls.push1(CLS.foliage);
         }
       };
       const quad = (a, b, c2, d, col) => { tri(a, b, c2, col); tri(a, c2, d, col); };
@@ -1730,10 +1797,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         const nl = Math.hypot(nx2, ny2, nz2) || 1;
         nx2 /= nl; ny2 /= nl; nz2 /= nl;
         for (const p of [a, b, c]) {
-          B.pos.push(p.x, p.y, p.z);
-          B.nor.push(nx2, ny2, nz2);
-          B.col.push(p.r, p.g, p.b);
-          B.cls.push(CLS.ground);
+          B.pos.push3(p.x, p.y, p.z);
+          B.nor.push3(qn8(nx2), qn8(ny2), qn8(nz2));
+          B.col.push3(q8(p.r), q8(p.g), q8(p.b));
+          B.cls.push1(CLS.ground);
         }
       };
       for (let i = 1; i < rows.length; i++) {
@@ -2300,6 +2367,9 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     // 塌成退化三角形（画面上早就一个像素都不剩），但实例照样要过顶点着色器；
     // 拿 bound 里的圆盘在 CPU 侧判定「整片都不在塌缩带内」，整个 draw 跳过。
     yardGrass,
+    // 院子草的现场建 / 拆（设置面板开关）。ensure 是幂等的：已经存在时直接返回。
+    ensureYardGrass,
+    dropYardGrass,
     // 院子里挡路的地物（井 / 马厩 / 草垛）：落地后走路用，别让鸟穿过去。
     yardBlocks,
     // 近山的解析剖面（圆锥近似，偏保守）：main.js 用它算「山体净空」，

@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130g';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261130g';
+import { buildWorld } from './world.js?v=20261130i';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -55,6 +55,22 @@ const Q_OVERRIDE = new URLSearchParams(location.search).get('quality');
 const MOBILE = Q_OVERRIDE
   ? Q_OVERRIDE === 'mobile'
   : (matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints || 0) > 0);
+
+// ── 画面设置：院子草 ──────────────────────────────────────────────
+// 手机默认关、桌面默认开。这份草只在贴地 / 落地时才看得见（高空有两道塌缩
+// 加整片撤绘，见 world.js §7.5），可它要 22.5 万实例、29MB 顶点缓冲，构建时
+// 还要多花几秒——手机上这是「进不去」那一侧的成本，桌面上 70+fps 有余量。
+// 关掉时草坪**根本不建**（不是建完 visible=false）：这是唯一真正零成本的关法。
+// 存在这里而不是放到手写死，是为了让设置面板和 localStorage 共用同一个初值。
+const GFX_KEY = 'ghibli-ride.gfx.v1';
+const GFX = { grass: !MOBILE };
+try {
+  const raw = localStorage.getItem(GFX_KEY);
+  if (raw) {
+    const v = JSON.parse(raw);
+    if (typeof v.grass === 'boolean') GFX.grass = v.grass;
+  }
+} catch { /* 隐私模式 / localStorage 禁用：用默认值 */ }
 
 // 成片调色的基准值。气候给的 grade* 全都是**相对这一组**的倍率/增量，
 // 所以 summer / clear / afternoon（grade 全恒等）的像素与加分级之前完全一致，
@@ -808,11 +824,13 @@ boot(
       // 院子草：手机上撮数砍半——实测这一份草单帧 6.8M 三角，占整帧四成，
       // 而飞行时单根草叶不足一个像素。?nograss 是给真机测成本用的开关。
       grassClumps: MOBILE ? 225000 : undefined,
-      noGrass: !DIAG.grass,
+      // 两个条件都要：`?nograss` 是排查用的强制关，GFX.grass 是用户设置。
+      noGrass: !DIAG.grass || !GFX.grass,
     });
     const castle = world.group;
     // 院子草：高空巡航时整片草都塌成退化三角形，可以直接不画。
-    const yardGrass = world.yardGrass;
+    // 用 let：设置面板开启时才现场建（world.ensureYardGrass），要能换引用。
+    let yardGrass = world.yardGrass;
     const windmills = world.windmills;
     const flags = world.flags;
 
@@ -7988,6 +8006,28 @@ boot(
 
     // bird 交给截图工具：人小得像指甲盖，验收脸只能把相机怼到跟前看。
     // hitRay / state 同理，是给 QA 验交互用的，主流程不读。
+    // 画面设置里「院子草」的开关把手。设置面板那段在 build 闭包之外（只认
+    // window），所以真正的建 / 拆挂在这里：开启时现场构建并接回主循环的
+    // 高空撤绘判定（yardGrass 这个 let 就是判定读的那一个）。
+    // `?nograss` 是排查用的强制关，优先级高于这个开关——真机单变量对照时
+    // 不该被一次误点打开。
+    window.__gfx = {
+      get grass() { return !!yardGrass; },
+      setGrass(on) {
+        // `?nograss` 在场上时这个开关不落地：连设置都不改，免得排查完回到
+        // 正常链接才发现草被自己点开了（或者反过来怎么点都不出来）。
+        if (!DIAG.grass) return !!yardGrass;
+        GFX.grass = !!on;
+        try { localStorage.setItem(GFX_KEY, JSON.stringify(GFX)); } catch { }
+        if (GFX.grass) {
+          if (!yardGrass) yardGrass = world.ensureYardGrass();
+        } else {
+          world.dropYardGrass();
+          yardGrass = null;
+        }
+        return !!yardGrass;
+      },
+    };
     window.__world = world;
     // 季节 uniform 的对外把手：截图/调试可以直接推值，不必改代码等重编译
     window.__worldUniforms = world.uniforms;
@@ -8120,6 +8160,7 @@ boot(
     sound: document.getElementById('set-tab-sound'),
     tune: document.getElementById('set-tab-tune'),
     view: document.getElementById('set-tab-view'),
+    gfx: document.getElementById('set-tab-gfx'),
     cap: document.getElementById('set-tab-cap'),
     cfg: document.getElementById('set-tab-cfg'),
   };
@@ -8127,6 +8168,7 @@ boot(
     sound: document.getElementById('set-pane-sound'),
     tune: document.getElementById('set-pane-tune'),
     view: document.getElementById('set-pane-view'),
+    gfx: document.getElementById('set-pane-gfx'),
     cap: document.getElementById('set-pane-cap'),
     cfg: document.getElementById('set-pane-cfg'),
   };
@@ -8238,6 +8280,7 @@ boot(
     }
     if (name === 'view') syncView();
     if (name === 'cap') syncCap();
+    if (name === 'gfx') syncGfx();
     syncDuck();
   };
   for (const [k, el] of Object.entries(tabs)) {
@@ -8271,6 +8314,20 @@ boot(
     sayT = setTimeout(() => el.classList.remove('show'), 1700);
   };
 
+  // 画面页：院子草。初值和落盘都在 main.js 顶部（GFX），这里只把开关画成
+  // 当前状态、点击转给 __gfx——真正的建 / 拆在 build 闭包里，那段代码在
+  // 这个块之外，只能走 window 把手。开启是**现场构建**（几百毫秒），
+  // 关闭会连顶点缓冲一起释放，所以再开必须重建。
+  const swGrass = document.getElementById('sw-grass');
+  const syncGfx = () => { swGrass?.setAttribute('aria-checked', String(!!window.__gfx?.grass)); };
+  swGrass?.addEventListener('click', () => {
+    const on = !window.__gfx?.grass;
+    window.__gfx?.setGrass(on);
+    syncGfx();
+    say(on ? '院子草：开（贴地才看得见）' : '院子草：关');
+  });
+  syncGfx();
+
   const paint = () => {
     for (const [k, el] of Object.entries(sws)) el?.setAttribute('aria-checked', String(S[k]));
     if (volBgm) volBgm.value = String(S.bgmVol);
@@ -8295,6 +8352,7 @@ boot(
     view: 'ghibli-ride.view.v1',
     tuning: 'ghibli-ride.tuning.v2',
     tuneCat: 'ghibli-ride.tune.cat',
+    gfx: 'ghibli-ride.gfx.v1',
   };
   const cfgStatus = document.getElementById('cfg-status');
   const cfgSay = (msg) => { if (cfgStatus) cfgStatus.textContent = msg; };
@@ -8357,7 +8415,7 @@ boot(
       catch { /* 隐私模式：写不进去就跳过 */ }
     }
     if (!hit.length) { cfgSay('文件里没有这个游戏的设置项（字段名对不上）'); return; }
-    const names = { sound: '声音', view: '视角', tuning: '手感', tuneCat: '页签' };
+    const names = { sound: '声音', view: '视角', tuning: '手感', tuneCat: '页签', gfx: '画面' };
     cfgSay(`已导入 ${hit.map((n) => names[n]).join(' / ')}，正在刷新…`);
     say('设置已导入');
     setTimeout(() => location.reload(), 650);
