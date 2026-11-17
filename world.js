@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
 import { buildYardGrass } from './yardGrass.js?v=20261130e';
+import { estateGroundAt, estateAt, estatePathAt } from './estate-data.js?v=20261130j';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -86,6 +87,9 @@ function riverDist(x, z) {
 }
 
 export function heightAt(x, z) {
+  // 庄园内按台地/坡道的解析标高覆盖自然坡；庄园外（返回 null）走原高度场。
+  const eg = estateGroundAt(x, z);
+  if (eg !== null) return eg;
   const r = Math.hypot(x, z);
   // 四层频率：5000m 的大地貌、1500m 的丘陵、500m 的坡坎、200m 的碎起伏。
   // 只留两层地面会像一张揉皱的纸；补上中频才有「一片一片的坡」。
@@ -155,11 +159,15 @@ function fieldCell(gx, gz, o) {
 // 林地掩码：低频噪声的高值区。地形着色与树的播撒共用同一个判据，
 // 否则会出现「漆成深绿的地方一棵树没有、草地正中长出一片森林」。
 function forestAt(x, z) {
+  // 庄园及其 12m 缓冲带内不铺林地，仪式步道沿途也不长树。
+  if (estateAt(x, z) > 0.01 || estatePathAt(x, z)) return 0;
   return clamp((fbm(x * 0.0013 + 9.4, z * 0.0013 - 3.1, 3) - 0.55) * 4.6, 0, 1);
 }
 // 某点该不该铺农田（0~1）。半径两端渐隐、乘一层低频牧地噪声、
 // 避开林地和陡坡——屋顶上不会长田，树荫下也不该。
 function farmAt(x, z, ny, y) {
+  // 同上：庄园轮廓（含缓冲带）与仪式步道不铺农田。
+  if (estateAt(x, z) > 0.01 || estatePathAt(x, z)) return 0;
   const r = Math.hypot(x, z);
   // 外圈也要铺田：t=16~40 那段航线在 r≈2km，全是牧草地的话整段画面没有细节
   const band = smoothstep(r, 190, 250) * (1 - smoothstep(r, 2450, 3100));
