@@ -1,13 +1,35 @@
 # 项目状态
 
-更新时间：2026-11-17（build `20261130q`）
+更新时间：2026-11-17（build `20261130u`）
 
-## 当前阶段：手机可进入性 + 帧率治理 + 环境音打磨（build `20261130q`）
+## 当前阶段：手机可进入性 + 帧率治理 + 环境音打磨（build `20261130u`）
 
 下一阶段顺序见 `GAME.md` §6：美术 → 触屏 + 暂停 + 存档 → 一局状态机 → 收集结算 → 发布。
 美术基线与待修清单见 `ART.md`（8 帧基线、6 项问题、修复顺序：树影 → 远山 → 云）。
 
-## 本轮（build `20261130q`）：iPhone 上配乐音量条是死开关
+## 本轮（build `20261130u`）：合并城堡庄园外景
+
+`feat/castle-estate`（25 个提交）并入 main。庄园落在**风车前空地**
+（`SITE.angle 256°`、`centerR 1050`），平台标高由唯一的 `ESTATE_Y = 70` 推导；
+新增 `estate-data.js`（纯数学层，平台/院墙/建筑/门锚点/碰撞）与 `estate.js`
+（几何）；`world.js` 接入 `heightAt`、地形预压平，镇子/树/树篱按庄园轮廓排除
+且**不改 RNG 序列**；主宅 52×28、45° 主门挖出真拱形门洞。
+
+**冲突解决**（4 个文件，全是两边各加了一套角标按钮）：
+
+- `main.js` / `perf.js`：main 这一侧新增「选圈」按钮（`addAction` + 文字节点 +
+  `setNote`），分支这一侧新增「盘旋圈」按钮（自带 `dbgEl` 一行）。合成一套：
+  `addAction` 提到闭包里成公共函数，`setOrbitHandler/setOrbitActive` 建在它之上，
+  **两套按钮共用同一条按钮行**（手机上加 `flex-wrap` 换行，不撑出屏幕）。
+- `index.html` / `src/lib/boot.js`：构建号撞号（q vs t），统一升到 **u**，
+  含 `estate.js` / `estate-data.js` 的内部引用。
+
+**验收**：`node tools/estate.test.mjs` 11/11 通过；headless 冒烟——世界建立、
+8 个按钮齐全（城堡圈/湖圈/大圈/自动 + 环·主宅/环·庭院/环·庄园/环·周边）、
+选圈锁住、盘旋按钮可激活且相机进入轨道、JS 异常 0；`estate-cam` 三机位
+（overview / gate / house）目检门楼、院墙石基、台阶与拱门，无破面。
+
+## 上轮（build `20261130q`）：iPhone 上配乐音量条是死开关
 
 设置里的「背景音乐音量」在 iPhone 上不生效。**根因不在我们的代码，在平台**：
 iOS Safari 的 `HTMLMediaElement.volume` 是只读的——赋值不报错，播放音量却不跟着变，
