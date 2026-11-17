@@ -3,7 +3,11 @@
 // 唯一能拿到的是 rAF 的帧间隔。这块角标就是把这几个数摆到屏幕上：
 //   fps / 平均帧时长 / 当前像素比 / 实际渲染缓冲区 / 已经降过几档
 // 读数比截图更可靠，手机上截一张图就知道该砍什么。
-export function createPerfHud() {
+export function createPerfHud(opts = {}) {
+  // 角标得能自己说明「现在是什么条件」：真机排查靠用户截图回传，一张图上
+  // 只有 fps 和 buf，分不清是原样、?noshadow 还是旧版本，来回问一轮就是
+  // 十几分钟。tag 由调用方给（当前开的诊断开关 + 构建号），空则不长这一行。
+  const tag = opts.tag ? String(opts.tag) : '';
   const el = document.createElement('div');
   el.id = 'perf-hud';
   el.setAttribute('aria-hidden', 'true');
@@ -37,7 +41,7 @@ export function createPerfHud() {
     stats.dpr = +(renderer.getPixelRatio()).toFixed(2);
     stats.buf = `${renderer.domElement.width}×${renderer.domElement.height}`;
     stats.drops = governor?.drops ?? 0;
-    el.textContent = `${String(stats.fps).padStart(2, ' ')} fps · ${stats.avgMs.toFixed(1)}ms (worst ${worst.toFixed(1)}) · dpr ${stats.dpr}\n${stats.buf} · 降档 ${stats.drops}`;
+    el.textContent = `${String(stats.fps).padStart(2, ' ')} fps · ${stats.avgMs.toFixed(1)}ms (worst ${worst.toFixed(1)}) · dpr ${stats.dpr}\n${stats.buf} · 降档 ${stats.drops}${tag ? '\n' + tag : ''}`;
   }
 
   return {

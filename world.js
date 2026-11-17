@@ -7,7 +7,7 @@
 // 城堡/民居/树用「模板几何 + 实例变换」合批。
 import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
-import { buildYardGrass, buildShoreGrass } from './yardGrass.js?v=20261124j';
+import { buildYardGrass, buildShoreGrass } from './yardGrass.js?v=20261128a';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -393,7 +393,7 @@ function template(parts) {
   return g;
 }
 
-export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
+export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassClumps, noGrass = false }) {
   const toon = (c, extra = {}) =>
     new THREE.MeshToonMaterial({ color: c, gradientMap: RAMP, ...extra });
   const vmat = () =>
@@ -1468,8 +1468,9 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun }) {
       sun,                          // 透传给草材质采样 shadowmap
       uHero: WU.uHero,              // 主角位置（引用共享），草坪「拨草」用
       uHeroTrail: WU.uHeroTrail,    // 拨草拖尾（heroTick 推进权重衰减）
+      clumps: noGrass ? 1 : grassClumps,   // 诊断关草：仍要这份材质给岸带草用
     });
-    group.add(grass);
+    if (!noGrass) group.add(grass);
     // 岸带草：湖岸贴水一圈（河岸草已移除——岸坡陡、无落地玩法），与
     // 院子共用草叶材质（同一份 shader/uniform，省一次编译）。岸线由
     // traceShoreline 沿等高线追踪：湖按湖心射线二分找 heightAt 过 0.45
