@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SITE, SITE_CENTER, ESTATE_Y, siteToWorld, worldToSite,
-  terraceHeightAt, estateGroundAt, estateAt, estateContains, estatePathAt,
+  terraceHeightAt, estateGroundAt, estateAt, estateContains,
   estateTopAtSite, estateBlocked,
-  BUILDINGS, DOORS, ROADS, TERRACES, TERRACE_STAIRS, ENTRY_STAIR, CEREMONIAL_PATH,
+  BUILDINGS, DOORS, ROADS, TERRACES, TERRACE_STAIRS, ENTRY_STAIR,
   COURTYARD, WELL, PERGOLA, BENCHES, FRUIT_TREES, WATER_TOWER,
   GATES, WALL_BANDS, OPENINGS, OBSTACLES,
 } from '../estate-data.js';
@@ -79,16 +79,6 @@ test('庄园缓冲：内部 1、12m 外 0、边界连续', () => {
   assert.equal(a(55, 77.5 + 155 + 20), 0);
   assert.equal(c(55, 77.5, 0), true);
   assert.equal(c(55, -5, 0), false);
-});
-
-test('仪式步道走廊：210° 径向、8m 路面 + 缓冲', () => {
-  const p0 = polar(250, 210);
-  const p1 = polar(250, 218);
-  const p2 = polar(430, 210);
-  assert.equal(estatePathAt(p0.x, p0.z), true);
-  assert.equal(estatePathAt(p1.x, p1.z), false);
-  assert.equal(estatePathAt(p2.x, p2.z), false);
-  assert.equal(CEREMONIAL_PATH.r1, 397);
 });
 
 test('建筑都在庄园内且互不重叠', () => {

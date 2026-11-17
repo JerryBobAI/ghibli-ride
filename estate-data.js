@@ -95,20 +95,6 @@ export function estateAt(x, z, buffer = 12) {
   return t * t * (3 - 2 * t);
 }
 
-// 城堡 210° 门到环镇路的仪式步道：8m 宽，210° 径向；排除民居/树/树篱用半宽 + 缓冲。
-// 与庄园脱钩（庄园搬到 256° 风车前），方向跟着城堡门走。
-export const CEREMONIAL_PATH = Object.freeze({
-  angle: 210 * DEG, r0: 154, r1: 397, half: 6,
-});
-
-export function estatePathAt(x, z, margin = 0) {
-  const r = Math.hypot(x, z);
-  if (r < CEREMONIAL_PATH.r0 - margin || r > CEREMONIAL_PATH.r1 + margin) return false;
-  let da = Math.atan2(z, x) - CEREMONIAL_PATH.angle;
-  da = Math.atan2(Math.sin(da), Math.cos(da));
-  return Math.abs(da) * r <= CEREMONIAL_PATH.half + margin;
-}
-
 const building = (id, name, x, y, w, d, wallH, roofH, roof, top) => Object.freeze({
   id, name, x, y, w, d, wallH, roofH, roof, top,
 });
