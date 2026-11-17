@@ -1,0 +1,202 @@
+# SDD ledger — plan: docs/superpowers/plans/2026-11-17-castle-estate-exterior.md
+
+> **存档副本**：worktree 与分支已于 2026-11-17 合并进 `main` 后清理，
+> 本目录是从 `.superpowers/sdd/` 原样搬进来的记录，路径引用保留当时的原貌。
+
+Worktree: `.claude/worktrees/castle-estate` (branch `feat/castle-estate`)
+Branch base: `0496591` — docs baseline commit `18a642f`
+Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
+
+## Pre-flight scan
+
+### Cross-task pairs (shared file or interface)
+
+| Tasks | Shared | Produces → Consumes | Finding |
+|---|---|---|---|
+| 1 → 2 | estate-data.js | `estateGroundAt/estateAt/estatePathAt(x,z)` → heightAt / forestAt / farmAt | ok |
+| 1 → 3 | estate-data.js | 19 个符号（SITE…estateBlocked）→ estate.js import | ok, 逐个核对存在 |
+| 2 ↔ 3 | world.js | T2 改 heightAt/forestAt/farmAt；T3 加 import + buildEstate 调用 + return estate | 插入点不重叠，ok |
+| 2 → 7/8/9 | world.js import | T2 建立的 `estate-data` import 行被 T7/9 扩展 | ok |
+| 3 → 4/5/6 | estate.js | boxL/plate/groundAtSite/B/erng/P/CLS 与调用顺序（buildApproach → main → outbuildings → courtyard/trees → finish） | ok |
+| 3 → 7 | estate.js | buildApproach 追加坡道，用 groundAtSite/H.box/jit | ok |
+| 3 → 10 | world.js return | `estate.group/.blocked/.topAt` → perf eval 用 `w.estate.group.visible` | ok |
+| 7 → 9 | world.js | T7 重写 castleTopAt，末尾 `return top;` → T9 替换该行 | ok（形状一致） |
+| 9 → 10 | main.js | walkBlocked / `__estate` 与构建号 bump 不同区域 | ok |
+| 1–9 → 10 | 构建号 | 全部用 `j`；T10 从 `i` bump 到 `j` | ok |
+
+### Per-task self-consistency
+
+| Task | Check | Finding |
+|---|---|---|
+| 1 | 导出与测试断言；入口台阶 130.2/128.5/8 级；主宅顶 143.4 = 烟囱帽 | ok |
+| 2 | 浏览器预期 JSON 与 ENTRY_STAIR（129.35）一致 | ok |
+| 3 | edgeWall 先定义后使用；门洞 gaps [52,58]/[126,132]/[126,131] 与 buildGates 门墩位置一致 | ok |
+| 4 | 主宅顶 143.4 ↔ Task 1 数据 ↔ Task 9 预期 | ok |
+| 5 | 五栋顶 134.6/131.6/124.0/122.7/128.5 ↔ Task 1 数据 | ok |
+| 6 | 院子 base 124.5 vs Task 3 铺装面 124.56：家具底埋 6cm，可接受 | ok |
+| 7 | 环形体积 `gate:{a,half}` ↔ castleTopAt 读取 `v.gate` | ok |
+| 8 | 排除前先消费 RNG，再跳过几何 | ok |
+| 9 | state 预期值（主宅 143.4 / 院子 124.5 / 台阶 126.5）与数据一致 | ok |
+| 10 | grep 预期与 j 一致；不改 boot/climate/pipeline/perf/yardGrass | ok |
+
+结论：无冲突，无需裁决。
+
+## Tasks
+
+- [ ] Task 1: estate-data.js 纯数据与单元测试
+- [ ] Task 2: heightAt 台地混合与农田/林地掩码
+- [ ] Task 3: estate.js 骨架、台地平台、挡土墙、院墙与道路
+- [ ] Task 4: 主宅外景
+- [ ] Task 5: 琴房、游戏厅、服务建筑与下层院子
+- [ ] Task 6: 院子、井、棚架、长椅、果树与庄园树
+- [ ] Task 7: 210° 城门、仪式步道、环镇路内收、203° 服务道
+- [ ] Task 8: 镇子/树/田块排除与 RNG 回归
+- [ ] Task 9: castleTopAt 合并、步行碰撞与 QA 把手
+- [ ] Task 10: 构建号 bump、截图矩阵与性能验收
+
+## Log
+- Task 1: implementer DONE (`3b39543 feat(estate): 庄园总平面数据与纯数学层`; 10/10 estate tests, npm test 33/33) — dispatched to task review
+- Task 1: complete (commits 18a642f..3b39543, review clean)
+  - Task 1: minor (deferred): TERRACES 与 terraceHeightAt/ENTRY_STAIR 重复写 128.5/124.5/118，缺交叉断言
+  - Task 1: minor (deferred): estate-data.js:94 `if (d === 0) return 1` 死分支
+  - Task 1: minor (deferred): PERGOLA.posts / FRUIT_TREES 内层数组未冻结
+  - Task 1: minor (deferred): margin/buffer 可选参数只在默认值下测过
+  - Task 1: minor (deferred): 测试里 `const c = siteToWorld(...)` 遮蔽模块级 c helper
+  - Task 1: minor (deferred): ROADS.lower-axis 穿过 carwash 开敞雨棚、court-cross 与井重叠、forecourt 比主门洞宽——意图未记录
+  - Task 1: minor (deferred): GATES 由 OPENINGS 映射，含 stair-1/stair-2，语义不纯（暂无 import）
+  - Task 1: minor (deferred): 入口台阶 8 级/11m 更像素坡，Task 7 渲染时留意
+  - Task 1: verified ⚠️: 提交正文含 Co-Authored-By 行（git log -1 --format=%B）
+- Ruling: 本 worktree 的预览/截图服务器用 `node tools/serve.mjs 8901`，所有 `tools/shot.mjs` 调用加 `SHOT_BASE=http://localhost:8901` — 8900 服务的是主工作区，打过去看到的是旧分支 — 代价：若忘了带变量，截图会静默展示旧代码，需在每张图确认里警惕
+- Task 2: dispatched (BASE 3b39543)
+- Task 2: implementer DONE (`8affd45`, npm test 33/33, 采样 7 项全中) — task review dispatched
+- Note: worktree 缺 vendor/three/build（gitignore），已建未跟踪符号链接；提交时勿 `git add -A`
+- Task 2: complete (commits 3b39543..8affd45, review clean)
+  - Task 2: minor (deferred): world.js:90 注释「庄园外（返回 null）」未覆盖入口台阶走廊
+  - Task 2: minor (deferred): forestAt/farmAt 守卫表达式逐字重复（farmAt→forestAt 双查）
+  - Task 2: minor (deferred): heightAt 早退与掩码无单测，"庄园外逐位一致"靠人工比对
+  - Task 2: verified ⚠️: 提交正文含 Co-Authored-By（随 Task 3 起每任务开头核对）
+- Task 3: dispatched (BASE 8affd45)
+- Task 3: implementer DONE_WITH_CONCERNS (`1230d0d feat(estate): 台地平台、挡土墙、院墙与入口大台阶`) — 4 个缺陷已由控制器用浏览器 eval 复现确认：
+  - 墙基悬空 6.8~10.6m：`groundAtSite` 走 `H.heightAt`，轮廓内一律返回台地标高，贴边采样读不到自然地面
+  - 道路/铺装/踏步整片墨蓝：描边壳 `1.0015` 以 batch 原点（y=0）缩放，绝对标高 118~143 把朝上壳面抬高 0.19m，盖过 0.12/0.14m 薄板
+  - 院内绿色地形楔形穿出台板：地形网格取高 = `heightAt`，宫内与台板顶面共面且坡道段高出下方台板 3~4m
+  - 主门洞被 `archGeo` 整块 D 形板封死（本仓惯例是「封死的窗」，不能当门洞用）
+- Ruling: 墙基改在**轮廓外 2m**采样自然地面（按边外法向偏移），不用 1.5m —— 代价：外侧 2m 若落在入口台阶坡道会读到坡道高，入口本就是人工坡，可接受
+- Ruling: 庄园 batch 几何整体下移 118、`mesh.position.y = 118`、重算包围球 —— 已用浏览器 eval 平移验证：铺装恢复、轮廓描边仍在 —— 代价：描边偏移随高度线性 1~4cm（本方案最高 143.4m），以后加超高层构建物需重新核
+- Ruling: 宫内地形网格压到「覆盖该点的台板顶面」下 0.5m（`terraceHeightAt(siteY) - 0.5`，楼梯走廊因此落到下方台板内 6cm），**不改 `heightAt`**（骑手走台板面）—— 代价：地形与台板间留 0.5m 空腔，台板不是实心盒（0.6m 厚板）但四周挡墙盖住，外部看不见 —— 否决「跳过宫内三角形」备选：会留 6.5m 未覆盖带并继续 z-fighting
+- Ruling: 踏步改实心箱体（底到下方台面 -0.4），地形压低后薄板会悬空
+- Ruling: 主门拱券改 9 块楔形石拼环（`rz = am + π/2`，spring 129.9 / span 6.4 / crown 133.1 与门墩压顶齐平），删两块 `archGeo` 封板；服务门改木过梁平口，不做拱（侧向平面拼环要绕 y 转，收益不抵复杂度）
+- Defer: 入口台阶与环镇路 2m 缺口 → Task 7（环镇路内收）
+- Defer: 宫内世界树 → Task 8（种树排除）
+- Task 3: fix round 1/5 dispatched
+- Task 3: fix round 1 DONE_WITH_CONCERNS (`7611b94` 墙基/地形/踏步/描边壳/门洞五项) — npm test 33/33；court/aerial/overview 截图复核：铺装米黄、墙脚落地、台阶实心、门洞透空
+  - fix1 minor (deferred→Task 8): 世界散布（林树/树篱/灌木/草垛）侵入庄园，庄园侧管不着
+  - fix1 minor (fixed by controller): `tools/estate-cam.js` 的 `pose=gate` 原机位 (55,-95) 落进山脚镇子视线全挡 → 改 (55,-52)/h149/fov58；该文件由控制器单独提交
+  - fix1 defect: 主门只放拱石环，拱肩三角区透天空 → 控制器裁决为缺陷，派 fix round 2
+- Task 3: fix round 2 dispatched（补拱肩填充；同时复核 tools 机位）
+- fix1 minor (deferred→Task 10 打磨): 外墙按 8m 分段跟随地形，相邻段之间的描边壳在墙面上画出一圈圈竖向墨线，近看像拼接墙板；顶部压顶连续，只在近景可见
+- Task 3: fix round 2 DONE (`cf4945a` 主门补拱肩石带，拱洞仍透空) — npm test 33/33
+- Task 3: controller commit `8d0a219` (estate-cam gate 机位 y=-16/h139) + `c25ed66` (计划文档补 SHOT_BASE 与四条裁决)
+- Task 3: review package `review-8affd45..c25ed66.diff`（5 commits / 34KB）— task reviewer dispatched
+- Task 3: task review — Needs fixes（2 Important + 6 Minor，无 Critical）
+  - Important 1（成立，控制器复算一致）: 地形逐顶点 `terraceHeightAt` 只保证顶点在台板下，ly=42/97 的硬台阶被 ~6.7m 格距摊成斜坡，低侧台板上鼓出 2.9/4.4m 绿坡；fix1 的「only-*」截图隐藏了世界 mesh，证据无效
+  - Important 2（成立）: `edgeWall` 段顶按段中点取高，跨台地边界的段在 ly 94.5~97 / 39.4~42 处墙顶比地面低 4.3m / 1.8m，侧墙豁口
+  - Minor 已并入 fix round 3: 拱肩带顶天窗、注释数值不符（1.1m→1.5m、4m→6m）、主门切口侵入拱洞 0.2m
+- Ruling: 共面路带 z-fighting（court-cross 与院铺同为 124.56；下层三条路同为 118.06）延后到 Task 6 院子铺装收口时统一错层 —— 代价：Task 3~5 期间近看可能闪面，但不影响几何正确性
+- Ruling: Task 3 未使用的 import（WELL/PERGOLA/BENCHES/FRUIT_TREES/WATER_TOWER/TAU）保留给 Task 4~6 —— 代价：静态检查会报未使用，无运行时影响
+- Task 3: fix round 3 dispatched（A 地形提前降阶 / B 台地交界切段 / C 拱肩带顶 / D 注释与切口 / E 显示地形的验收图）
+- Task 3: fix round 3 DONE (`bceb78d`) + scoped re-review **Approved**（两条 Important 几何复算通过：8m 预降带宽覆盖 6.4~6.7m 格距；42/97 只进 z 向侧墙，分格后 mid 全落单台地）
+  - re-review 残留: `estate.js:99` 注释「6m」→ 已由控制器改成 6.4m（单独提交）
+  - re-review ⚠️: 构建号未 bump，普通浏览器缓存可能吃旧 `world.js`/`estate.js` —— Task 10 统一 bump 入口链，worktree 预览走 no-cache 不受影响
+  - re-review 提示: ly=97 角落格距 6.7m 对 8m 带宽只剩 1.3m 余量；日后调稀网格或外扩 SITE 需重算
+- Task 3: **complete**（commits 8affd45..HEAD，Task 3 范围含 fix1/2/3 三个修复轮）
+- Task 4: dispatched (BASE 78100fe) — 授权给 `tools/estate-cam.js` 加 `house`/`patio` 两个机位并随任务提交；brief 现成代码逐字用
+- Task 4: implementer DONE_WITH_CONCERNS (`1d1088e feat(estate): 主宅外景体量、屋顶、门廊与阳台`) — npm test 33/33
+  - 偏离（已授权按截图裁决）：老虎窗坡板 `rx` −0.25 → +0.25；`house`/`patio` eye 129.6/131 → 135/133（台阶栏板横穿画面）
+  - 顾虑：山墙两端无三角山墙（brief 未要求，未补）；院内 world 散布树遮挡主宅（Task 8）；二层阳台纯悬挑
+  - review package `review-78100fe..1d1088e.diff` — task reviewer dispatched
+- 用户追加需求（旁路，不属计划）：FPS 角标加调试入口，点标题打开后可选「环·主宅 / 环·庭院 / 环·庄园」三个盘旋圈
+  - 实现 `faf7804`：`perf.js` 数字行与按钮行拆分 + `setOrbitHandler/setOrbitActive`；`main.js` `DEBUG_ORBITS` + `startDebugOrbit` + 相机/景深首个分支覆盖；同圈再点退出
+  - 取值：主宅 r52/y176/看133、庭院 r46/y172/看128、庄园 r140/y215/看126；小圈机位压到世界树冠之上（树顶≈155），Task 8 排除院内散布后可再压低
+  - Ruling: 构建号本次用 `20261130k`（`index.html` 入口 + `boot.js→perf.js`）—— Task 10 的 i→j 只覆盖 `main.js→world.js` 链，`index.html` 已是 k，最终以 k 为准即可
+  - 验证：headless live 模式（9334/独立 profile，`?nosplash&perf=1`）三圈截图 + 开关 toggle（aria-pressed true→false，无 console error）
+- Task 4: task review — Needs fixes（1 Important + 7 Minor，无 Critical）
+  - Important（plan-mandated，成立）: 主宅两端 site x=33/77 无三角山墙，侧面可看穿阁楼 —— brief 代码自带缺口
+  - Minor 记录: Step 3 gate 截图缺失/`--t` 用 6；报告把新增 house/patio 机位说成 brief 要求（归因失实，机位本身可接受）；1F 净高 2.8m vs spec 3.6m（Phase 2 室内风险）；第二级石阶与门廊板重合；主门中心 x=54 偏轴线 1m；spec §6.1 识别件未实现（留分支评审）；后廊/阳台不在 walkBlocked 数据里（Task 9 风险）
+  - Ruling: 山墙按控制器给的三角棱柱代码在 Task 4 fix round 1 补齐（代价：主宅 batch +2 个几何，无新增 draw call）
+- Task 4: fix round 1/5 dispatched（resume 原实现者）
+- Task 4: fix round 1 DONE (`e32fa9f fix(estate): 主宅两端补三角山墙，阁楼不再透空`) — npm test 33/33，截 east/west/overview 三张；scoped re-review dispatched
+- Ruling: **Task 8 提前到 Task 5~7 之前执行**（BASE e32fa9f）—— 用户实测调试盘旋时庄园轮廓内长满世界散布的小镇民居/林树，主宅被挡且「不如旁边小红房子大」，不先清院子无法判断盘旋机位；代价：计划顺序变更，Task 8 只动 world.js，与 5~7 无文件冲突
+- 用户反馈（盘旋 1）：当前小圈太近、主宅在画面里比例偏小 —— 待 Task 8 清场后重调机位（当前候选：主宅 r52/y150、庭院 r46/y146、庄园 r140/y200）
+- Task 8: implementer DONE_WITH_CONCERNS (`3c07188 perf/world: 世界散布避开庄园轮廓`) — 守卫落在镇子（1652）、putTree（2157）、田块边树行（2190），npm test 33/33；庄园外 overview 截图与基线逐字节一致
+  - 顾虑（成立，控制器已定位）：§10 田埂矮树篱（~1731，`fieldCell` 循环）与 §10.6 山坡杂景（~1916，520 灌木/石头 + 34 草垛）无 estate 守卫，仍撒进庄园
+- Ruling: Task 8 范围扩展包含 §10 树篱与 §10.6 杂景（计划 Task 8 意图是「庄园轮廓 +12m 缓冲带内无随机散布物」）—— 代价：多改两处，但 vrng 抽取顺序保持，庄园外仍逐字节一致
+- Task 8: fix round 1/5 dispatched（resume 原实现者 a95a85b）：树篱改「cell 中心 + 逐采样点断开」双守卫，杂景/草垛把 vrng 参数全部提到守卫之前
+- Task 8: fix round 1 DONE_WITH_CONCERNS (`b461c62` 树篱/灌木/石头/草垛补守卫) — npm test 33/33，院内杂物清空
+  - 顾虑：额外加的「田块中心在庄园内就整块跳过」连带删掉少量墙外树篱段，庄园外像素不再逐字节一致
+- Ruling: 采用实现者已自测的「只逐点裁剪」变体，去掉按田块中心的整块跳过 —— 庄园外逐字节一致是硬约束，逐点裁剪已能清空院内 —— 代价：树篱在院墙处整齐断口（可接受）→ fix round 2
+- Task 8: fix round 2 DONE (`a058e8a` 只保留逐点裁剪) — npm test 33/33，院内干净、庄园外与基线逐字节一致；review package `review-e32fa9f..a058e8a.diff` — task reviewer dispatched
+- 控制器侧：盘旋机位按清场后的庄园重调并提交 `4c98f3f`（构建号统一 bump 到 l）
+  - house r62/y172/ry135；court r52/y152/ry126；estate 圆心(55,70)、看点(55,55)、r120/y205/ry126
+  - 实测：门侧 168m 仍有近处树冠入画，172m 干净；院侧/侧向构图正常；estate 圈把主宅完整留在画面内
+  - 验证：live 模式 5 张机位截图（`/tmp/estate-qa/final-*.png`、`orbit4-h-gate`、`orbit6-*`）+ 开关 toggle（on→off，y=172，无 console error）
+  - 备注：8900 端口服务的是主仓库（v=m），本 worktree 预览在 8901
+- Task 8: task review — **Spec ✅ / Quality Approved**（无 Critical / Important）
+  - Minor（parked）: ①树篱行格子守卫是 RNG 敏感点（本次已加注释并单独提交 `5165076`）②逐点裁剪的亚米级边界残差（<1.2m，仅贴边带）③所有排除按锚点中心判断，灌木/石头半径可达 4.4m，理论上可压到步道 8m 路面边缘 ④修复后缺走廊截图（已补 `/tmp/estate-qa/task8-fix-aerial.png`）
+  - 评审独立复算：外部像素零变化、205 候选格 0 触发、npm test 33/33
+- Task 8: **complete**（commits 3c07188..5165076，含 fix1/fix2 + 注释）
+- Task 5: dispatched (BASE 5165076) — 琴房/游戏厅/工坊/洗车间/水塔/木料棚，brief 现成代码逐字用；只改 estate.js，构建号留 Task 10
+- 用户反馈（2026-11-17，三条）：
+  ① 院子铺装持续闪烁（court-cross 与院铺同为 124.56 的共面 z-fighting，此前 Ruling 延后到 Task 6，现已到期）
+  ② 主宅比例仍偏小，比墙外小白红房子小，「后续人都坐不进去」
+  ③ 三级台地楼梯式太土，要求做成一整块大平地，好走路
+  ④ 追加一个「环绕整个大房子周边」的盘旋圈
+- Ruling: **庄园压平为单标高 128.5**（保留主宅、主门、入口大台阶不动；中/下层填方 4.5/10.5m，下边界挡墙增到约 19m）—— 代价：下边界挡墙偏高，必要时后期加扶壁/草坡
+- Ruling: **主宅放大到 52×28，檐口 9.3m、脊 14.5m（base 相对），1F 净高约 3.8m、2F 约 3.4m**，烟囱顶 145.4 → BUILDINGS.top 改 145.7；同时把主门/后门对齐轴线（x=55）—— 代价：buildMainHouse 全部窗/门/烟囱坐标重排，DOORS 数据改两处
+- Ruling: 其余建筑整体抬到 128.5（琴房/游戏厅 +4m，工坊/洗车间/水塔 +10.5m），BUILDINGS.top 同步
+- Ruling: z-fighting 用「地面 128.52 < 院铺 128.60 < 道路 128.72」三级错层解决
+- Task 5: 实现者已暂停在验证中途，未提交（`estate.js` 未提交改动保留），其 base 常量随压平一起改
+- v2 控制器直改（未派子代理；用户三条反馈即需求裁决）— 内容：
+  - `estate-data.js`：TERRACES 单块 flat(0..155 @128.5)、TERRACE_STAIRS 空、terraceHeightAt 恒 128.5、主宅 52×28/墙高9.3/脊5.2/top145.7、琴房+4、游戏厅+4、工坊/洗车间+10.5、水塔 top139.0、OPENINGS 去 stair-1/2、WALL_BANDS 只留外圈 4 段；主宅后门锚点改到轴线（main-rear atLocal[26,28] / outsideSite[55,35]）
+  - `estate.js`：拆掉院内挡土墙与两处台地大台阶；平台板 128.52、院铺 128.60、道路 128.72 三级错层治闪；`buildMainHouse` 全量重写（52×28，1F 4.1m、2F 3.7m、檐口 9.3、脊 14.5、烟囱 145.4，正面 4+6 窗、背面 4+6 窗+三扇暖玻璃门、两侧 3×2 窗、16m 门廊、12×4 后廊、12×3 阳台、三扇老虎窗）；附属建筑 base 全部 128.5；左右服务门/车行口门柱从 118/119.9 抬到 130.4/130.5（原数值已埋进新地面 10m）；下边界高填方墙加逐段色差 + 每 12m 扶壁；`BASE_Y` 124
+  - `world.js`：院内地形从「台地标高 − 8m 降坡缓冲」简化为 `terraceHeightAt() − 0.5`（=128.0），worldToSite import 移除
+  - `main.js` / `perf.js`：三个盘旋圈抬高看点（house r84/y174/ry140、court r64/y172/ry135、estate r125/y212/ry135），新增第四圈 `wide`（环·周边，圆心 site[55,77.5]、r175/y240/ry135）与对应 HUD 按钮
+  - Ruling: 后门/后廊居中到 x=55（原 47）—— 代价：Phase 2 室内 `dining` 侧门锚点按新值布置
+  - Ruling: Task 5 未提交的 `buildOutbuildings` 并入本次提交；Task 5 的 review 直接看本提交的 diff
+  - 验证：`npm test` 34/34；截图 `/tmp/estate-qa/v2b-court|service|aerial|paving.png`、`v2-house/gate/overview.png`、`v2-ring0|1|2.png`、`v2-wide.png`（live 模式点 HUD 按钮，四个圈均生效，无 console error）
+  - 构建号：入口链 bump 到 `20261130m`
+- 用户反馈（2026-11-17，三张截图）：现落位不好，指定风车前那块平地（截图 #6/#7/#8，「这块空地」），要求不压原区域的植物和小房子
+- Ruling: **庄园从 210°/485.5m 搬到 252°/1030m（风车前空地）**，平台标高 128.5 → **62m**（实测 59–65m，取中值，两侧填挖 3–5m）—— 代价：庄园不再与城堡 210° 门同轴，仪式步道改为纯城堡门前步道，进场道路留给 Task 7
+- Ruling: **风车（252.1°/880m，实测地形 ≈58m）留在顶墙外 72m**，正在主门轴线上——按用户截图「风车在空地边上」保留为地标，不挪
+- Ruling: **新增 `ESTATE_Y = 62` 作为唯一绝对标高源**：TERRACES / terraceHeightAt / BUILDINGS.top / WATER_TOWER.top / estate.js 门楼·院墙·路面·BASE_Y 全部由它推导，以后再挪场地只改一个数
+- Ruling: `CEREMONIAL_PATH` 从 `SITE.angle` 解耦，固定回城堡 210° 门（r154–397）；否则搬到 252° 后城堡那段路会指向没有门的城墙
+- v3 控制器直改（未派子代理；用户截图即需求裁决）：
+  - `estate-data.js`：ESTATE_Y=62；SITE angle 252°、centerR 1030、topR 952.5、bottomR 1107.5；AXIS_X 162°、AXIS_Y 252°、ROT_Y −162°；ENTRY_STAIR 改为 59.5→62（上坡，8 级不变）；BUILDINGS.top 改 ESTATE_Y+相对高（主宅 79.2 / 琴房 72.1 / 游戏厅 69.1 / 工坊 68.0 / 洗车间 66.7）、水塔 72.5
+  - `estate.js`：import ESTATE_Y；院墙顶 +3.7/+2.2/+1.5、门楼 +2.3/+4.7/+1.4/+1.9/+3.95/+2.5/+2.0/+2.3、路面 +0.22、院铺 +0.10、BASE_Y=ESTATE_Y−4.5；返回对象加 `groundY`
+  - `main.js`：四个盘旋圈高度按平台相对值改（house y107.5/ry73.5、court 105.5/68.5、estate 145.5/68.5、wide 173.5/65.5）
+  - `tools/estate-cam.js`：机位高度改用 `w.estate.groundY + 偏移`；gate 机位退到 y=−28（空地无遮挡）
+  - `tools/estate.test.mjs`：全部期望值改 ESTATE_Y 相对；新增「252°/1030m/62m + 风车在顶墙外」断言
+  - 构建号：bump 到 `20261130n`（index.html / main.js×2 / world.js×2 / estate.js / boot.js）
+  - 验证：`npm test` 35/35；截图 `/tmp/estate-qa/move-overview|aerial|gate|court|house|paving.png`（庄园完整落在空地，城堡在山上，风车在顶墙外，院内无大树；门外近处只有风车叶片与树冠，无民居）
+- 用户反馈（2026-11-17，截图 #9）：庄园侵占土路，要求「往左下角挪」
+- Ruling: **落位再调一档：256° / centerR 1050（topR 972.5、bottomR 1127.5）**。`world.js §10.5` 田间断头路 CUTS[1]（r820/a4.4 → r1300/a4.15）与场地矩形最近点从 **0m → 38.7m**，风车仍在墙外约 95m —— 代价：离城堡再远 20m，构图不变
+- 用户补充（2026-11-17）：坡度大时要垫地基，地基高出草地，草坪不能陷进院子
+- Ruling: **平台标高 66 → 70m**（墙外一圈实测 59.6–68.2m），全周地基露出草地 1.8–10.4m；入口台阶 h0 改 `ESTATE_Y−2.2`（墙外自然地面 67.8）
+- Ruling: **院墙沿草面加 2.2m 高、外凸 0.2m 的 stoneWarm 基脚**（露草约 1.2m），墙身保持 stoneDeep —— 代价：每段墙多一个 box，顶点数可忽略
+- 同步：调试四圈 +8m（house 115.5/81.5、court 113.5/76.5、estate 153.5/76.5、wide 181.5/73.5）；estate-cam fallback 70
+- 验证：`npm test` 35/35；截图 `/tmp/estate-qa/topmap2.png`（墙到土路约 60m）、`move3-overview|aerial|gate|foundation.png`
+- 构建号：bump 到 `20261130q`
+- 用户裁决（2026-11-17）：「不建第二个门」→ **Task 7 整体取消**
+- Ruling: **城堡 210° 不建第二座城门**，`CEREMONIAL_PATH` + `estatePathAt` 从 `estate-data.js` 删除，`world.js` 9 处排除判断只保留 `estateAt`（import 同步）—— 代价：210° 径向植被回填，该侧恢复为整面实墙；日后要恢复需重建走廊
+- 删除内容：`estate-data.js` 的 `CEREMONIAL_PATH`/`estatePathAt`；`world.js` 的 import 与 forestAt/farmAt/民居/树篱/灌木/石头/草垛/putTree/树篱行 9 处判断；`tools/estate.test.mjs` 的「仪式步道走廊」测试（35 → 34 项）
+- RNG：树篱行守卫在原布局 205 个候选格实测 0 命中，删除后 `vrng` 序列不变；其余 8 处守卫都在随机抽取之后，只影响是否写入几何
+- 验证：`npm test` **34/34**；截图 `/tmp/estate-qa/path210-after.png`（210° 方向植被正常回填，无空白带、树不进城堡）
+- 构建号：bump 到 `20261130r`（index.html / main.js×2 / world.js×2 / estate.js / boot.js）
+- 待决（已报告用户）：**城堡 45° 主门没有可见门洞** —— 城墙门楼是 34×40×22 实心盒子（r≈139–161），`archGeo(14,22,1.4)` 深色拱面板摆在 r≈149.25，整个埋在实心体内。属基础世界既有问题，不在本计划范围，未改动
+- 用户反馈（2026-11-17）：「门都没门洞」→ **城堡 45° 主门挖真门洞**
+- 实现：新增 `archHolePath` / `gateHouseGeo` / `archFrameGeo` 三个几何助手；门楼从 `box(34,40,22)` 换 成带 14×24 拱形穿透洞的 `ExtrudeGeometry`，外立面加 18 宽石材拱边，洞内 4m 处一块木门扇 + 两道铁箍，门口补门槛石
+- 关键坑①：城墙石层循环（§7 的 96 跨）原本不避让城门，墙芯会正好堵在拱洞里；新增 `CASTLE_GATE_A` / `nearGate()`，跳过 ±0.13rad 的三跨
+- 关键坑②：`finish(..., 1.005, outlineMat)` 的描边壳按 mesh 局部原点放大，这批几何在世界坐标里、离原点 150m，1.005 就是 0.75m 位移，放大后的壳把拱洞整片糊成墨蓝；把几何压到门楼中心、再抬回 `mesh.position`（`estate.js` 同款手法）后解决
+- 验证：`npm test` 34/34；截图 `/tmp/estate-qa/gate-hole-close.png`（拱洞通透、木门带铁箍）、`gate-hole-wide.png`（3/4 全景）
+- 庄园正门复查：`/tmp/estate-qa/estate-gate-close.png`、`estate-gate-wide.png`——6.4m 门洞是真的通的，拱券 + 石墩 + 半开木门都在，无需改动
+- 构建号：bump 到 `20261130t`

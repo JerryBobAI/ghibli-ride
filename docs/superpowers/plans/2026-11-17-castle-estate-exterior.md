@@ -19,7 +19,7 @@
 5. Task 5 的代码已随该提交落地（`buildOutbuildings` base 全部 128.5）；Task 5 的评审直接看 37284c5 的 diff。
 6. Task 6 起的所有 `const base = 124.5` 一律按 **128.5** 读。
 
-## v3 落位（2026-11-17，用户截图指定，见 ledger）
+## v3 落位（2026-11-17，用户截图指定，台账见 `docs/superpowers/sdd/2026-11-17-castle-estate-exterior/progress.md`）
 
 1. 庄园整体搬到**风车前空地**：`SITE.angle = 256°`、`centerR = 1050`、`topR/bottomR = 972.5/1127.5`；`AXIS_X/AXIS_Y/ROT_Y = 166°/256°/−166°`。最近土路（`world.js` CUTS[1]）净距 38.7m。
 2. 平台标高改为 **70m**（墙外草地 59.6–68.2m，地基全周露出草地），统一由 `ESTATE_Y` 推导；下文所有「128.5」按 `ESTATE_Y` 读，`BUILDINGS.top`/`WATER_TOWER.top` 已改成 `ESTATE_Y + 相对高`。

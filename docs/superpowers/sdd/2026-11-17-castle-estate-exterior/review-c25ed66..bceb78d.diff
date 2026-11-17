@@ -1,0 +1,146 @@
+# Review package: c25ed66..bceb78d
+
+## Commits
+bceb78d fix(estate): 台地边界地形预压平、侧墙按台地断开、拱肩按带顶取宽
+
+## Files changed
+ estate.js | 11 ++++++-----
+ world.js  | 11 ++++++++++-
+ 2 files changed, 16 insertions(+), 6 deletions(-)
+
+## Diff
+diff --git a/estate.js b/estate.js
+index 82523e0..a0b62d1 100644
+--- a/estate.js
++++ b/estate.js
+@@ -53,29 +53,30 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
+         boxL(b - a + 0.4, 0.35, 1.8, (a + b) / 2, top + 0.17, y, P.trim);
+       }
+     };
+     wallX(42, 124.0, 128.9, 51, 59);       // 4m 台地墙
+     wallX(97, 117.4, 124.9, 51, 59);       // 6.5m 台地墙
+ 
+     // 外边界挡墙。这一圈是**填方**台地：实测左边界自然地面比台面低 8~12m，
+     // 右边界低 1~11m，墙脚必须逐段下到 groundAtSite 以下，否则外侧会露出
+     // 悬空的台板。门洞按 cuts 精确切开，不靠「整段跳过」。
+     const edgeWall = (axis, fixed, from, to, topFn, gaps = []) => {
+-      const cuts = [from, to];
++      const cuts = [from, to, ...(axis === 'z' ? [42, 97] : [])];
+       for (const [g0, g1] of gaps) {
+         if (g0 > from && g0 < to) cuts.push(g0);
+         if (g1 > from && g1 < to) cuts.push(g1);
+       }
+       cuts.sort((a, b) => a - b);
+       for (let c = 0; c < cuts.length - 1; c++) {
+         const ca = cuts[c];
+         const cb = cuts[c + 1];
++        if (cb - ca < 0.5) continue;
+         if (gaps.some(([g0, g1]) => ca >= g0 && cb <= g1)) continue;
+         const n = Math.max(1, Math.ceil((cb - ca) / 8));
+         for (let i = 0; i < n; i++) {
+           const s0 = ca + (cb - ca) * (i / n);
+           const s1 = ca + (cb - ca) * ((i + 1) / n);
+           const mid = (s0 + s1) / 2;
+           const mx = axis === 'x' ? mid : fixed;
+           const my = axis === 'x' ? fixed : mid;
+           const top = topFn(mid);
+           // 墙基要读**轮廓外**的自然地面：轮廓内 heightAt 一律返回台地标高，
+@@ -89,25 +90,25 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
+             boxL(run, h, 1.4, mx, gy + h / 2, my, P.stoneDeep);
+             boxL(run + 0.4, 0.3, 1.8, mx, top + 0.15, my, P.trim);
+           } else {
+             boxL(1.4, h, run, mx, gy + h / 2, my, P.stoneDeep);
+             boxL(1.8, 0.3, run + 0.4, mx, top + 0.15, my, P.trim);
+           }
+         }
+       }
+     };
+     // 上边界：4m 挡土墙兼院墙，中间切 6m 主门洞。
+-    edgeWall('x', 0, 0, SITE.w, () => 132.2, [[52, 58]]);
++    edgeWall('x', 0, 0, SITE.w, () => 132.2, [[51.8, 58.2]]);
+     // 左右侧墙：台面以上 2.2m，墙脚贴地形下探；下层留服务门 / 车行口。
+     edgeWall('z', 0, 0, SITE.d, (y) => terraceHeightAt(y) + 2.2, [[126, 132]]);
+     edgeWall('z', SITE.w, 0, SITE.d, (y) => terraceHeightAt(y) + 2.2, [[126, 131]]);
+-    // 下边界：填方最深（约 12m），顶上加 1.1m 矮墙，院子仍能看出去。
++    // 下边界：填方最深（约 12m），顶上加 1.5m 矮墙，院子仍能看出去。
+     edgeWall('x', SITE.d, 0, SITE.w, () => 119.5);
+   }
+ 
+   // 两级院内大台阶：terrain 已经切成坡道，这里铺踏步把「坡」读成「台阶」。
+   function buildTerraceStairs() {
+     H.setClass(CLS.stone);
+     for (const s of TERRACE_STAIRS) {
+       const steps = Math.round((s.h0 - s.h1) / 0.22);
+       const dy = (s.y1 - s.y0) / steps;
+       for (let i = 0; i < steps; i++) {
+@@ -149,32 +150,32 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
+     archRing(55, 129.9, 6.4, 0.45, 1.0, -0.15, P.trim, 9);
+     // 只放拱石环会在拱肩三角区露出天空。按环外缘（半径 3.65）逐层填实，
+     // 从起拱线 129.9 填到门墩压顶 133.3。
+     const SPRING = 129.9;
+     const R_OUT = 6.4 / 2 + 0.45;          // 环外缘半径 3.65
+     const bands = 4;
+     for (let i = 0; i < bands; i++) {
+       const b0 = SPRING + (0.05 + i * 0.85);
+       const b1 = b0 + 0.85;
+       const yc = (b0 + b1) / 2;
+-      const half = Math.sqrt(Math.max(0, R_OUT * R_OUT - (yc - SPRING) ** 2));
++      const half = Math.sqrt(Math.max(0, R_OUT * R_OUT - (b1 - SPRING) ** 2));
+       const w = 55 - half - 51.8;          // 左肩：门墩内侧面 51.8 → 环外缘
+       if (w > 0.05) {
+         boxL(w, b1 - b0, 1.0, 51.8 + w / 2, yc, -0.15, P.stoneWarm);
+         boxL(w, b1 - b0, 1.0, 58.2 - w / 2, yc, -0.15, P.stoneWarm);
+       }
+     }
+     H.setClass(CLS.wood);
+     boxL(0.2, 2.8, 2.6, 53.2, 129.9, -0.8, P.barkDark);
+     boxL(0.2, 2.8, 2.6, 56.8, 129.9, -0.8, P.barkDark);
+ 
+-    // 左服务门：4m 洞口（下层台地 118m）
++    // 左服务门：6m 切口、净宽 4.6m（下层台地 118m）
+     for (const y of [126, 132]) {
+       boxL(1.4, 3.8, 1.4, 0, 119.9, y, P.stoneWarm);
+       boxL(1.8, 0.3, 1.8, 0, 122.0, y, P.trim);
+     }
+     H.setClass(CLS.wood);
+     boxL(1.2, 0.45, 5.6, 0, 120.5, 129, P.barkDark);
+     H.setClass(CLS.stone);
+ 
+     // 右车行口：5m 洞口 + 木梁
+     for (const y of [126, 131]) {
+diff --git a/world.js b/world.js
+index c029eca..d7366ac 100644
+--- a/world.js
++++ b/world.js
+@@ -875,21 +875,30 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
+       const r = ISLE * Math.pow(t, 1.7);
+       for (let j = 0; j <= SEG; j++) {
+         const a = (j / SEG) * TAU;
+         const x = Math.cos(a) * r, z = Math.sin(a) * r;
+         // 宫内地形的取高不能跟台板面持平：heightAt 在宫内返回台地/坡道标高，
+         // 与 0.6m 台板顶面共面会逐面 z-fighting，楼梯坡道段还会从下方台板里
+         // 穿出来（实测高出 3~4m，截图上是横穿院子的绿色楔形）。地形网格压到
+         // 「覆盖该点的台板顶面」以下 0.5m，正好躺在 0.6m 台板厚度里；
+         // heightAt 本身不变（骑手走的是台板面）。
+         let y = heightAt(x, z);
+-        if (estateContains(x, z)) y = terraceHeightAt(worldToSite(x, z).y) - 0.5;
++        if (estateContains(x, z)) {
++          const sy = worldToSite(x, z).y;
++          // 台地边界是硬台阶，跨格插值会在低侧台板上鼓出 3~4m 的绿坡。
++          // 把边界上方 8m（约一格径距）内的顶点提前降到低台地：斜坡就只会
++          // 发生在台板盖住的范围内，低侧台板上不再有地形露出。
++          let h = terraceHeightAt(sy);
++          if (sy < 42 && sy > 34) h = Math.min(h, 124.5);
++          if (sy < 97 && sy > 89) h = Math.min(h, 118);
++          y = h - 0.5;
++        }
+         pos.push(x, y, z);
+       }
+     }
+     // 绕序决定法线朝上还是朝下。极坐标里「环内角 + 环外角」的先后一写反，
+     // 整片地面就会被背面剔除——看到的只剩底下那层水面。
+     for (let i = 0; i < RINGS; i++) {
+       for (let j = 0; j < SEG; j++) {
+         const a = i * (SEG + 1) + j;
+         const b = a + SEG + 1;
+         idx.push(a, a + 1, b, a + 1, b + 1, b);

@@ -1,0 +1,712 @@
+# Review package: 8affd45..HEAD
+
+## Commits
+c25ed66 docs(plan): 补预览服务器约束与 Task 3 修复裁决
+8d0a219 chore(tools): estate-cam 门楼机位挪到入口台阶脚下
+cf4945a fix(estate): 主门补拱肩石带，拱石环上方不再透出天空
+7611b94 fix(estate): 墙基读轮廓外地面、宫内地形下沉、实心踏步、描边壳回基准标高、门洞透空
+1230d0d feat(estate): 台地平台、挡土墙、院墙与入口大台阶
+
+## Files changed
+ .../plans/2026-11-17-castle-estate-exterior.md     |  40 +--
+ estate.js                                          | 268 +++++++++++++++++++++
+ tools/estate-cam.js                                |  32 +++
+ world.js                                           |  24 +-
+ 4 files changed, 346 insertions(+), 18 deletions(-)
+
+## Diff
+diff --git a/docs/superpowers/plans/2026-11-17-castle-estate-exterior.md b/docs/superpowers/plans/2026-11-17-castle-estate-exterior.md
+index 5194eed..d931f69 100644
+--- a/docs/superpowers/plans/2026-11-17-castle-estate-exterior.md
++++ b/docs/superpowers/plans/2026-11-17-castle-estate-exterior.md
+@@ -10,20 +10,21 @@
+ 
+ **Spec:** `docs/superpowers/specs/2026-11-17-castle-estate-design.md`
+ 
+ ## Global Constraints
+ 
+ - **构建号**：仓库现状（`0496591`）已经是 `index.html → main.js?v=20261130i`、`main.js → world.js?v=20261130i`，所以本计划统一用下一档 **`20261130j`**：新增/修改的 `estate-data.js`、`estate.js` 互相 import 用 `j`；Task 10 把 `index.html` 入口与 `main.js` 里的 `world.js` import 一起 bump 到 `j`。改 JS 不 bump = 浏览器吃旧代码。
+ - **确定性**：庄园几何只用 `rng.fork(12021)`；不得在 `vrng` 流里插入任何新调用。排除镇子/树时先算完随机参数，再跳过几何写入。
+ - **坐标系**：总平面 `x` 向右（SSW），`y` 向下（WNW）；世界角 **210°**；`siteToWorld` / `worldToSite` 是唯一换算入口。建筑在庄园根节点内用总平面坐标直接摆，根节点 `rotation.y = -120°`。
+ - **台地标高**：上 128.5m、中 124.5m、下 118m；台地之间挡土墙 4m / 6.5m。四周外边界是**填方**（实测最深约 12m），院墙兼作挡土墙，墙脚逐段下到 `groundAtSite − 1`，台面上再露 2.2m。
+ - **性能**：庄园外景 ≤ 40 draw calls、≤ 120k 三角形；所有几何按类别塞进一个顶点色批次，`finish` 只产生主体 + 描边两个 mesh。
++- **预览服务器**：本 worktree 用 `node tools/serve.mjs 8901`（8900 服务的是主工作区，打过去看到的是旧分支）。所有 `tools/shot.mjs` 调用必须带 `SHOT_BASE=http://localhost:8901`——漏了会静默截到旧代码。
+ - **截图**：全部 headless Chrome（`tools/shot.mjs`），不弹前台窗口；QA 图只贴路径，不主动 `open`。
+ - **提交**：每个 Task 末尾单独 commit；不把主工作区已有的未提交改动混进庄园提交。每条提交说明末尾必须带一行 `Co-Authored-By: Claude Code <noreply@anthropic.com>`（各 Task 的提交命令已写好）。
+ - **语言**：代码注释、提交说明用简体中文；技术标识保留原文。
+ 
+ ## Scope
+ 
+ 本计划只做 **Phase 1 外景**。Phase 2（下鸟/骑手步行、主宅室内、`pipeline.setScene`）和 Phase 3（独立建筑室内、音频）各自另写计划。Phase 1 的“步行”指现有鸟落地后的地面行走，不是骑手下鸟。
+ 
+ ---
+ 
+@@ -597,21 +598,21 @@ function farmAt(x, z, ny, y) {
+ 
+ 启动预览服务器（若没在跑）：
+ 
+ ```bash
+ node tools/serve.mjs 8900
+ ```
+ 
+ 另开一个 shell。Task 2 时 `world.estate` 还没建，eval 里用数据层同一套映射公式：
+ 
+ ```bash
+-node tools/shot.mjs 'index.html?pose=overview' /tmp/estate-qa/task2-height.png --t=0 \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview' /tmp/estate-qa/task2-height.png --t=0 \
+   --eval='(()=>{const w=window.__world;const C={x:Math.cos(210*Math.PI/180)*485.5,z:Math.sin(210*Math.PI/180)*485.5};const U={x:Math.cos(120*Math.PI/180),z:Math.sin(120*Math.PI/180)};const V={x:Math.cos(210*Math.PI/180),z:Math.sin(210*Math.PI/180)};const s=(x,y)=>({x:C.x+(x-55)*U.x+(y-77.5)*V.x,z:C.z+(x-55)*U.z+(y-77.5)*V.z});const g=(x,y)=>{const p=s(x,y);return w.heightAt(p.x,p.z)};return {upper:g(55,20),middle:g(55,70),lower:g(55,120),stair1:g(55,45),stair2:g(55,100.5),entry:g(55,-5.5),outside:g(55,-20)}})()'
+ ```
+ 
+ Expected（打印在 `[eval]`）：
+ 
+ ```json
+ { "upper": 128.5, "middle": 124.5, "lower": 118, "stair1": 126.5, "stair2": 121.25, "entry": 129.35, "outside": 129.3 左右 }
+ ```
+ 
+ `outside` 是自然坡（实测 210° 方向 r≈388 处 129.32），与台阶顶 130.2 接近——说明入口是「从环镇路走 8 级台阶下到上平台」，不是把山坡整片削平。
+@@ -933,28 +934,35 @@ import { buildEstate } from './estate.js?v=20261130j';
+     calls: d.renderer.info.render.calls,
+     tris: d.renderer.info.render.triangles,
+   }), 500));
+ })()
+ ```
+ 
+ - [ ] **Step 4: 截图检查平台/院墙**
+ 
+ ```bash
+ mkdir -p /tmp/estate-qa
+-node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
+   /tmp/estate-qa/task3-overview.png --t=0 --evalFile=tools/estate-cam.js
+-node tools/shot.mjs 'index.html?pose=aerial&light=afternoon&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=aerial&light=afternoon&season=summer&weather=clear' \
+   /tmp/estate-qa/task3-aerial.png --t=0 --evalFile=tools/estate-cam.js
+ ```
+ 
+ 检查：三级平台不悬空——**重点看左侧和下沿外侧**，院墙必须一路落到自然地面，不能露出台板底面；挡土墙连续；院墙三个门洞（主门/左服务门/右车行口）与两处大台阶都通；入口大台阶落在环镇路上；没有地形穿台。只贴路径，不主动 `open`。
+ 
++> **实现后补充（fix round 1 裁决，2026-11-17）**：以下 4 条已成 Task 3 的一部分，后续任务在此基础上继续：
++> 1. 外墙墙基必须**在轮廓外 2m** 采样自然地面（`groundAtSite` 走 `heightAt`，轮廓内返回台地标高，贴边采样会把 8~12m 填方读成 0）。
++> 2. `finish` 的描边壳按 batch 原点缩放，绝对标高的 batch 会被抬高约 0.19m 盖住薄板；收尾统一 `geometry.translate(0,-118,0)` + `mesh.position.y = 118` 再进 root。
++> 3. `world.js` 地形网格在庄园轮廓内取 `terraceHeightAt(siteY) - 0.5`（躺在 0.6m 台板厚度里），`heightAt` 语义不变；院内大台阶因此改实心箱体。
++> 4. `archGeo` 是「封死的窗/门」惯例，门洞要用楔形块拼拱环 + 木过梁，不能整块 D 形板。
++
++
+ - [ ] **Step 5: 提交**
+ 
+ ```bash
+ git add estate.js world.js tools/estate-cam.js
+ git commit -m "feat(estate): 台地平台、挡土墙、院墙与入口大台阶" \
+   -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"
+ ```
+ 
+ ---
+ 
+@@ -1097,23 +1105,23 @@ git commit -m "feat(estate): 台地平台、挡土墙、院墙与入口大台阶
+ 
+ 在 `buildApproach();` 后加：
+ 
+ ```js
+   buildMainHouse();
+ ```
+ 
+ - [ ] **Step 3: 截图检查正立面与院子侧**
+ 
+ ```bash
+-node tools/shot.mjs 'index.html?pose=gate&light=golden&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=gate&light=golden&season=summer&weather=clear' \
+   /tmp/estate-qa/task4-gate.png --t=0 --evalFile=tools/estate-cam.js
+-node tools/shot.mjs 'index.html?pose=court&light=golden&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=court&light=golden&season=summer&weather=clear' \
+   /tmp/estate-qa/task4-court.png --t=0 --evalFile=tools/estate-cam.js
+ ```
+ 
+ 检查：门廊不穿屋顶、后廊接后门、阳台在卧室 B 下方、窗不落在门洞里、屋顶不反坡。
+ 
+ - [ ] **Step 4: 提交**
+ 
+ ```bash
+ git add estate.js
+ git commit -m "feat(estate): 主宅外景体量、屋顶、门廊与阳台" \
+@@ -1314,23 +1322,23 @@ git commit -m "feat(estate): 主宅外景体量、屋顶、门廊与阳台" \
+ 
+ 在 `buildMainHouse();` 后加：
+ 
+ ```js
+   buildOutbuildings();
+ ```
+ 
+ - [ ] **Step 3: 截图检查**
+ 
+ ```bash
+-node tools/shot.mjs 'index.html?pose=court&light=golden&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=court&light=golden&season=summer&weather=clear' \
+   /tmp/estate-qa/task5-court.png --t=0 --evalFile=tools/estate-cam.js
+-node tools/shot.mjs 'index.html?pose=service&light=afternoon&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=service&light=afternoon&season=summer&weather=clear' \
+   /tmp/estate-qa/task5-service.png --t=0 --evalFile=tools/estate-cam.js
+ ```
+ 
+ 检查：琴房锥顶不穿墙、游戏厅外廊朝院子、洗车间雨棚不挡水塔、工坊单坡不反坡、下层道路不被建筑切断。
+ 
+ - [ ] **Step 4: 提交**
+ 
+ ```bash
+ git add estate.js
+ git commit -m "feat(estate): 琴房、游戏厅、工坊、洗车间、水塔与木料棚" \
+@@ -1490,23 +1498,23 @@ git commit -m "feat(estate): 琴房、游戏厅、工坊、洗车间、水塔与
+ 在 `buildOutbuildings();` 后加：
+ 
+ ```js
+   buildCourtyard();
+   buildEstateTrees();
+ ```
+ 
+ - [ ] **Step 4: 截图检查**
+ 
+ ```bash
+-node tools/shot.mjs 'index.html?pose=court&light=golden&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=court&light=golden&season=summer&weather=clear' \
+   /tmp/estate-qa/task6-court.png --t=0 --evalFile=tools/estate-cam.js
+-node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
+   /tmp/estate-qa/task6-overview.png --t=0 --evalFile=tools/estate-cam.js
+ ```
+ 
+ 检查：井/棚架/长椅不挡主轴线；绿篱留出琴房、游戏厅、后廊、2F 阳台视线；外围树不穿墙、不穿屋顶。
+ 
+ - [ ] **Step 5: 提交**
+ 
+ ```bash
+ git add estate.js
+ git commit -m "feat(estate): 院子井台、棚架、绿篱、果树与外围树" \
+@@ -1731,23 +1739,23 @@ git commit -m "feat(estate): 院子井台、棚架、绿篱、果树与外围树
+       rampRun += len;
+     }
+     H.setClass(CLS.stone);
+ ```
+ 
+ 注意：坡道末端的路面高度直接取 `groundAtSite(148,124) + 0.85`，与乡道 `ribbon` 的抬升量一致；截图后若接缝仍有台阶，微调 `rampEnd` 的 `+0.85`，不要改 `heightAt`。
+ 
+ - [ ] **Step 8: 截图检查**
+ 
+ ```bash
+-node tools/shot.mjs 'index.html?pose=gate&light=golden&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=gate&light=golden&season=summer&weather=clear' \
+   /tmp/estate-qa/task7-gate.png --t=0 --evalFile=tools/estate-cam.js
+-node tools/shot.mjs 'index.html?pose=service&light=afternoon&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=service&light=afternoon&season=summer&weather=clear' \
+   /tmp/estate-qa/task7-service.png --t=0 --evalFile=tools/estate-cam.js
+ ```
+ 
+ 检查：门楼不叠 202.5° 角塔、门洞能过、步道不断、环镇路不断、右墙坡道不悬空、203° 乡道接得上。
+ 
+ - [ ] **Step 9: 提交**
+ 
+ ```bash
+ git add world.js estate.js
+ git commit -m "feat(estate): 210°城门、仪式步道、环镇路内收与203°服务道" \
+@@ -1802,21 +1810,21 @@ git commit -m "feat(estate): 210°城门、仪式步道、环镇路内收与203
+ 
+ 在田边树篱的 `fieldCell` 之后加：
+ 
+ ```js
+           if (estateAt(c.cx, c.cz) > 0 || estatePathAt(c.cx, c.cz)) continue;
+ ```
+ 
+ - [ ] **Step 4: 验证庄园外没变**
+ 
+ ```bash
+-node tools/shot.mjs 'index.html?pose=overview&light=afternoon&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview&light=afternoon&season=summer&weather=clear' \
+   /tmp/estate-qa/task8-check.png --t=0 --evalFile=tools/estate-cam.js
+ npm test
+ ```
+ 
+ 再用一个远离庄园的固定机位（例如 `?route=lake-low&ring=1&u=0.52`）截一张，和 Task 2 之前的同 URL 图对比：只应看到庄园、环镇路、庄园内树的变化；湖/镇/田块位置不应漂移。若没有基线图，至少确认庄园内没有民居/随机树穿墙。
+ 
+ - [ ] **Step 5: 提交**
+ 
+ ```bash
+ git add world.js
+@@ -1891,21 +1899,21 @@ import {
+       teleportSite(sx, sy, h = 40) {
+         const p = world.estate.siteToWorld(sx, sy);
+         bird.position.set(p.x, world.heightAt(p.x, p.z) + h, p.z);
+       },
+     };
+ ```
+ 
+ - [ ] **Step 4: headless 功能检查**
+ 
+ ```bash
+-node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
+   /tmp/estate-qa/task9-state.png --t=0 \
+   --eval='(()=>{const e=window.__estate;const s=(x,y)=>{const p=e.siteToWorld(x,y);return {blocked:e.blocked(p.x,p.z),top:e.topAt(p.x,p.z),ground:window.__world.heightAt(p.x,p.z)}};return {main:s(55,19),court:s(55,60),wall:s(30,42),stair:s(55,45),gate:s(55,0)}})()'
+ ```
+ 
+ Expected：
+ 
+ ```json
+ {
+   "main": { "blocked": true, "top": 143.4, "ground": 128.5 },
+   "court": { "blocked": false, "top": -1000000000, "ground": 124.5 },
+@@ -1986,34 +1994,34 @@ for pose in overview court; do
+ done
+ ```
+ 
+ 逐张检查：地形不穿台、平台不悬空（`aerial` 从西南外侧看左/下院墙是否一路落地）、道路不切房、树不穿墙、门楼不叠角塔、挡土墙连续、窗不落门洞。
+ 
+ - [ ] **Step 4: 性能读数**
+ 
+ `tools/estate-cam.js` 的 eval 返回值里带的是**整帧** `calls` / `tris`。庄园的增量要单独量：同机位渲染两次，一次隐藏庄园根节点，差值就是庄园成本。
+ 
+ ```bash
+-node tools/shot.mjs 'index.html?pose=aerial&light=golden&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=aerial&light=golden&season=summer&weather=clear' \
+   /tmp/estate-qa/task10-perf.png --t=0 \
+   --eval='(()=>{const d=window.__demo;const w=window.__world;d.controller.update=()=>{};if(d.controller.bird)d.controller.bird.visible=false;d.pipeline.render(0);const full={calls:d.renderer.info.render.calls,tris:d.renderer.info.render.triangles};w.estate.group.visible=false;d.pipeline.render(0);const base={calls:d.renderer.info.render.calls,tris:d.renderer.info.render.triangles};w.estate.group.visible=true;return {full,base,estate:{calls:full.calls-base.calls,tris:full.tris-base.tris}}})()'
+ ```
+ 
+ - 目标：`estate.calls` ≤ 40、`estate.tris` ≤ 120000。
+ - 若超：先合批（同一几何 + 变换），再删细碎件（窗棂、花箱、栏杆柱）；不要为了预算砍主宅/台地。
+ 
+ - [ ] **Step 5: 确定性复验**
+ 
+ ```bash
+-node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
+   /tmp/estate-qa/det-a.png --t=4 --evalFile=tools/estate-cam.js
+-node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
++SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
+   /tmp/estate-qa/det-b.png --t=4 --evalFile=tools/estate-cam.js
+ shasum /tmp/estate-qa/det-a.png /tmp/estate-qa/det-b.png
+ ```
+ 
+ Expected: 两个 sha 相同。
+ 
+ - [ ] **Step 6: 提交**
+ 
+ ```bash
+ git add index.html main.js world.js estate.js
+diff --git a/estate.js b/estate.js
+new file mode 100644
+index 0000000..82523e0
+--- /dev/null
++++ b/estate.js
+@@ -0,0 +1,268 @@
++// 城堡庄园外景构建器：三级台地、主宅、独立建筑、院子、院墙、道路。
++// 所有几何进一个顶点色批次；随机只走 erng，不碰 world.js 的 vrng。
++import * as THREE from 'three';
++import {
++  SITE, ROT_Y, siteToWorld, worldToSite, BUILDINGS, DOORS, ROADS,
++  TERRACES, TERRACE_STAIRS, ENTRY_STAIR, COURTYARD, WELL, PERGOLA, BENCHES,
++  FRUIT_TREES, WATER_TOWER, estateBlocked,
++  estateTopAtSite, estateContains, terraceHeightAt,
++} from './estate-data.js?v=20261130j';
++
++const TAU = Math.PI * 2;
++const SPHERE = new THREE.SphereGeometry(1, 7, 5);
++
++export function buildEstate({ H, MAT, outlineMat, rng }) {
++  const root = new THREE.Group();
++  root.name = 'estate';
++  const corner = siteToWorld(0, 0);
++  root.position.set(corner.x, 0, corner.z);
++  root.rotation.y = ROT_Y;
++
++  const B = H.newBatch();
++  const erng = rng.fork(12021);
++  const { P, CLS } = H;
++  const jit = (hex, amt = 0.08) => new THREE.Color(hex)
++    .multiplyScalar(1 - amt / 2 + erng.range(0, amt)).getHex();
++  const boxL = (w, h, d, x, y, z, color, rx = 0, rz = 0) =>
++    H.box(B, w, h, d, x, y, z, 0, color, rx, rz);
++  const plate = (w, d, x, y, top, thick, color) =>
++    boxL(w, thick, d, x, top - thick / 2, y, color);
++  const plane = (x, y) => siteToWorld(x, y);
++  const groundAtSite = (x, y) => {
++    const p = plane(x, y);
++    return H.heightAt(p.x, p.z);
++  };
++
++  function buildPlatforms() {
++    H.setClass(CLS.ground);
++    for (const t of TERRACES) {
++      const d = t.y1 - t.y0;
++      plate(SITE.w, d, SITE.w / 2, (t.y0 + t.y1) / 2, t.height + 0.02, 0.6,
++        jit(P.meadowB, 0.03));
++    }
++  }
++
++  function buildRetainingWalls() {
++    H.setClass(CLS.stone);
++    // 台地之间的内切墙：上下都是人工台地，高度固定。
++    const wallX = (y, base, top, gap0, gap1) => {
++      const segs = gap1 > gap0 ? [[-0.7, gap0], [gap1, SITE.w + 0.7]] : [[-0.7, SITE.w + 0.7]];
++      for (const [a, b] of segs) {
++        if (b - a < 0.5) continue;
++        boxL(b - a, top - base, 1.4, (a + b) / 2, (base + top) / 2, y, P.stoneDeep);
++        boxL(b - a + 0.4, 0.35, 1.8, (a + b) / 2, top + 0.17, y, P.trim);
++      }
++    };
++    wallX(42, 124.0, 128.9, 51, 59);       // 4m 台地墙
++    wallX(97, 117.4, 124.9, 51, 59);       // 6.5m 台地墙
++
++    // 外边界挡墙。这一圈是**填方**台地：实测左边界自然地面比台面低 8~12m，
++    // 右边界低 1~11m，墙脚必须逐段下到 groundAtSite 以下，否则外侧会露出
++    // 悬空的台板。门洞按 cuts 精确切开，不靠「整段跳过」。
++    const edgeWall = (axis, fixed, from, to, topFn, gaps = []) => {
++      const cuts = [from, to];
++      for (const [g0, g1] of gaps) {
++        if (g0 > from && g0 < to) cuts.push(g0);
++        if (g1 > from && g1 < to) cuts.push(g1);
++      }
++      cuts.sort((a, b) => a - b);
++      for (let c = 0; c < cuts.length - 1; c++) {
++        const ca = cuts[c];
++        const cb = cuts[c + 1];
++        if (gaps.some(([g0, g1]) => ca >= g0 && cb <= g1)) continue;
++        const n = Math.max(1, Math.ceil((cb - ca) / 8));
++        for (let i = 0; i < n; i++) {
++          const s0 = ca + (cb - ca) * (i / n);
++          const s1 = ca + (cb - ca) * ((i + 1) / n);
++          const mid = (s0 + s1) / 2;
++          const mx = axis === 'x' ? mid : fixed;
++          const my = axis === 'x' ? fixed : mid;
++          const top = topFn(mid);
++          // 墙基要读**轮廓外**的自然地面：轮廓内 heightAt 一律返回台地标高，
++          // 贴边采样会把 8~12m 的填方高差读成 0，整圈外墙悬空。
++          const nx = axis === 'x' ? mx : (fixed === 0 ? -2 : SITE.w + 2);
++          const ny = axis === 'x' ? (fixed === 0 ? -2 : SITE.d + 2) : my;
++          const gy = groundAtSite(nx, ny) - 1.0;
++          const h = Math.max(1.2, top - gy);
++          const run = (s1 - s0) + 0.1;
++          if (axis === 'x') {
++            boxL(run, h, 1.4, mx, gy + h / 2, my, P.stoneDeep);
++            boxL(run + 0.4, 0.3, 1.8, mx, top + 0.15, my, P.trim);
++          } else {
++            boxL(1.4, h, run, mx, gy + h / 2, my, P.stoneDeep);
++            boxL(1.8, 0.3, run + 0.4, mx, top + 0.15, my, P.trim);
++          }
++        }
++      }
++    };
++    // 上边界：4m 挡土墙兼院墙，中间切 6m 主门洞。
++    edgeWall('x', 0, 0, SITE.w, () => 132.2, [[52, 58]]);
++    // 左右侧墙：台面以上 2.2m，墙脚贴地形下探；下层留服务门 / 车行口。
++    edgeWall('z', 0, 0, SITE.d, (y) => terraceHeightAt(y) + 2.2, [[126, 132]]);
++    edgeWall('z', SITE.w, 0, SITE.d, (y) => terraceHeightAt(y) + 2.2, [[126, 131]]);
++    // 下边界：填方最深（约 12m），顶上加 1.1m 矮墙，院子仍能看出去。
++    edgeWall('x', SITE.d, 0, SITE.w, () => 119.5);
++  }
++
++  // 两级院内大台阶：terrain 已经切成坡道，这里铺踏步把「坡」读成「台阶」。
++  function buildTerraceStairs() {
++    H.setClass(CLS.stone);
++    for (const s of TERRACE_STAIRS) {
++      const steps = Math.round((s.h0 - s.h1) / 0.22);
++      const dy = (s.y1 - s.y0) / steps;
++      for (let i = 0; i < steps; i++) {
++        const t = (i + 1) / steps;
++        const top = s.h0 + (s.h1 - s.h0) * t;
++        // 踏步从 y0（高侧）向 y1（低侧）铺，高度与位置同向下坡。
++        // 踏步做成实心箱体：宫内地形已压到台板以下，0.5m 薄板会悬空。
++        const bot = s.h1 - 0.4;
++        boxL(s.x1 - s.x0, top - bot, dy + 0.04,
++          (s.x0 + s.x1) / 2, (top + bot) / 2, s.y0 + dy * (i + 0.5), P.stoneCool);
++      }
++      const drop = s.h0 - s.h1;
++      const rx = Math.atan2(drop, s.y1 - s.y0);
++      for (const x of [s.x0 - 0.3, s.x1 + 0.3]) {
++        // 栏板跟着坡度转，否则下坡那端会悬半空。
++        boxL(0.6, 1.0, Math.hypot(s.y1 - s.y0, drop) + 0.4, x,
++          (s.h0 + s.h1) / 2 + 0.5, (s.y0 + s.y1) / 2, P.stoneDeep, rx);
++      }
++    }
++  }
++
++  function buildGates() {
++    H.setClass(CLS.stone);
++    // 主门：6m 洞口 + 石拱 + 敞开的木门扇
++    for (const x of [51, 59]) {
++      boxL(1.6, 4.6, 1.6, x, 130.8, 0, P.stoneWarm);
++      boxL(2.0, 0.35, 2.0, x, 133.2, 0, P.trim);
++    }
++    // 拱券用楔形块拼成环，洞口保持通透——能透过门看到里面的院子。
++    const archRing = (cx, spring, span, thick, depth, z, color, n) => {
++      const rr = span / 2 + thick / 2;
++      for (let i = 0; i < n; i++) {
++        const am = (Math.PI * (i + 0.5)) / n;
++        const seg = 2 * rr * Math.sin(Math.PI / n / 2) + 0.05;
++        boxL(seg, thick, depth, cx + Math.cos(am) * rr, spring + Math.sin(am) * rr, z,
++          color, 0, am + Math.PI / 2);
++      }
++    };
++    archRing(55, 129.9, 6.4, 0.45, 1.0, -0.15, P.trim, 9);
++    // 只放拱石环会在拱肩三角区露出天空。按环外缘（半径 3.65）逐层填实，
++    // 从起拱线 129.9 填到门墩压顶 133.3。
++    const SPRING = 129.9;
++    const R_OUT = 6.4 / 2 + 0.45;          // 环外缘半径 3.65
++    const bands = 4;
++    for (let i = 0; i < bands; i++) {
++      const b0 = SPRING + (0.05 + i * 0.85);
++      const b1 = b0 + 0.85;
++      const yc = (b0 + b1) / 2;
++      const half = Math.sqrt(Math.max(0, R_OUT * R_OUT - (yc - SPRING) ** 2));
++      const w = 55 - half - 51.8;          // 左肩：门墩内侧面 51.8 → 环外缘
++      if (w > 0.05) {
++        boxL(w, b1 - b0, 1.0, 51.8 + w / 2, yc, -0.15, P.stoneWarm);
++        boxL(w, b1 - b0, 1.0, 58.2 - w / 2, yc, -0.15, P.stoneWarm);
++      }
++    }
++    H.setClass(CLS.wood);
++    boxL(0.2, 2.8, 2.6, 53.2, 129.9, -0.8, P.barkDark);
++    boxL(0.2, 2.8, 2.6, 56.8, 129.9, -0.8, P.barkDark);
++
++    // 左服务门：4m 洞口（下层台地 118m）
++    for (const y of [126, 132]) {
++      boxL(1.4, 3.8, 1.4, 0, 119.9, y, P.stoneWarm);
++      boxL(1.8, 0.3, 1.8, 0, 122.0, y, P.trim);
++    }
++    H.setClass(CLS.wood);
++    boxL(1.2, 0.45, 5.6, 0, 120.5, 129, P.barkDark);
++    H.setClass(CLS.stone);
++
++    // 右车行口：5m 洞口 + 木梁
++    for (const y of [126, 131]) {
++      boxL(1.4, 4.0, 1.4, SITE.w, 118.2, y, P.stoneWarm);
++    }
++    H.setClass(CLS.wood);
++    boxL(1.2, 0.5, 6.2, SITE.w, 120.5, 128.5, P.barkDark);
++    H.setClass(CLS.stone);
++  }
++
++  function buildRoads() {
++    H.setClass(CLS.ground);
++    for (const r of ROADS) {
++      const base = terraceHeightAt((r.y0 + r.y1) / 2) + 0.06;
++      const c = r.kind === 'stone' ? P.road : P.roadEdge;
++      plate(r.x1 - r.x0, r.y1 - r.y0, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2,
++        base, 0.12, jit(c, 0.05));
++    }
++    // 院子铺装
++    const cy = COURTYARD;
++    plate(cy.w, cy.d, cy.x + cy.w / 2, cy.y + cy.d / 2, 124.56, 0.14,
++      jit(P.stoneCool, 0.03));
++  }
++
++  function buildApproach() {
++    H.setClass(CLS.stone);
++    const steps = ENTRY_STAIR.steps;
++    const dy = (ENTRY_STAIR.y1 - ENTRY_STAIR.y0) / steps;
++    for (let i = 0; i < steps; i++) {
++      const t = (i + 1) / steps;
++      const top = ENTRY_STAIR.h0 + (ENTRY_STAIR.h1 - ENTRY_STAIR.h0) * t;
++      // 从路侧 y0 铺到台地侧 y1，高度同向下坡。
++      boxL(ENTRY_STAIR.width, 0.55, dy + 0.04,
++        (ENTRY_STAIR.x0 + ENTRY_STAIR.x1) / 2, top - 0.275,
++        ENTRY_STAIR.y0 + dy * (i + 0.5), P.stoneCool);
++    }
++    // 两侧矮栏板：跟着 1.7m 的坡度转，别做成一根水平长墙
++    const dropE = ENTRY_STAIR.h0 - ENTRY_STAIR.h1;
++    const rxE = Math.atan2(dropE, ENTRY_STAIR.y1 - ENTRY_STAIR.y0);
++    for (const x of [ENTRY_STAIR.x0 - 0.4, ENTRY_STAIR.x1 + 0.4]) {
++      boxL(0.8, 1.2, Math.hypot(ENTRY_STAIR.y1 - ENTRY_STAIR.y0, dropE) + 0.4, x,
++        (ENTRY_STAIR.h0 + ENTRY_STAIR.h1) / 2 + 0.6,
++        (ENTRY_STAIR.y0 + ENTRY_STAIR.y1) / 2, P.stoneDeep, rxE);
++    }
++    // 路旁灯：入口步道两侧各 6 盏
++    H.setClass(CLS.wood);
++    for (let i = 0; i < 12; i++) {
++      const x = i % 2 ? 60 : 50;
++      const y = -20 - Math.floor(i / 2) * 34;
++      const gy = groundAtSite(x, y);
++      H.cyl(B, 0.08, 0.12, 3.0, 6, x, gy + 1.5, y, P.barkDark);
++      H.setClass(CLS.accent);
++      H.addGeo(B, SPHERE, H.xf(x, gy + 3.1, y, 0, 0, 0, 0.22), P.gold);
++      H.setClass(CLS.wood);
++    }
++    H.setClass(CLS.stone);
++  }
++
++  buildPlatforms();
++  buildRetainingWalls();
++  buildTerraceStairs();
++  buildGates();
++  buildRoads();
++  buildApproach();
++
++  H.setClass(CLS.stone);
++  const mesh = H.finish(B, MAT.v, 1.0015, outlineMat);
++  // finish 的描边壳按 batch 局部原点缩放。这个 batch 的 y 是绝对标高
++  // （118~143），1.0015 会把朝上的壳面抬高约 0.19m，正好盖住 0.12/0.14m
++  // 的路板与院铺——整片院子读成墨蓝。把几何压到基准标高再抬回 mesh，
++  // 同一处偏移量就只剩 1cm 量级。
++  const BASE_Y = 118;
++  mesh.geometry.translate(0, -BASE_Y, 0);
++  mesh.geometry.computeBoundingSphere();
++  mesh.position.y = BASE_Y;
++  root.add(mesh);
++
++  return {
++    group: root,
++    siteToWorld,
++    worldToSite,
++    contains: estateContains,
++    blocked: estateBlocked,
++    topAt: (x, z) => {
++      const p = worldToSite(x, z);
++      return estateTopAtSite(p.x, p.y);
++    },
++    buildings: BUILDINGS,
++    doors: DOORS,
++  };
++}
+diff --git a/tools/estate-cam.js b/tools/estate-cam.js
+new file mode 100644
+index 0000000..d48ffcd
+--- /dev/null
++++ b/tools/estate-cam.js
+@@ -0,0 +1,32 @@
++(() => {
++  const d = window.__demo;
++  const w = window.__world;
++  if (!d || !w || !w.estate) return 'no estate';
++  // __demo 上没有 bird，鸟在 controller 的返回对象里。
++  if (d.controller.bird) d.controller.bird.visible = false;
++  d.controller.update = () => {};
++
++  const pose = new URLSearchParams(location.search).get('pose') || 'overview';
++  const p = (x, y) => w.estate.siteToWorld(x, y);
++  const poses = {
++    overview: { eye: [55, 245], h: 190, look: [55, 55], lh: 122, fov: 52 },
++    // 站位贴到入口台阶脚下：y=-95 和 y=-52 都落在山脚镇子/林子里，视线全挡。
++    // 台阶外侧的世界散布要到 Task 8 才排除，这里先取最近的可视点。
++    gate: { eye: [55, -16], h: 139, look: [55, 8], lh: 130.5, fov: 58 },
++    court: { eye: [55, 88], h: 130.5, look: [55, 28], lh: 131, fov: 55 },
++    service: { eye: [55, 178], h: 132, look: [55, 112], lh: 119, fov: 55 },
++    aerial: { eye: [-35, 215], h: 210, look: [55, 55], lh: 120, fov: 50 },
++  };
++  const q = poses[pose] || poses.overview;
++  const e = p(...q.eye);
++  const t = p(...q.look);
++  d.camera.fov = q.fov;
++  d.camera.updateProjectionMatrix();
++  d.camera.position.set(e.x, q.h, e.z);
++  d.camera.lookAt(t.x, q.lh, t.z);
++  return new Promise((resolve) => setTimeout(() => resolve({
++    pose,
++    calls: d.renderer.info.render.calls,
++    tris: d.renderer.info.render.triangles,
++  }), 500));
++})()
+diff --git a/world.js b/world.js
+index 7205e20..c029eca 100644
+--- a/world.js
++++ b/world.js
+@@ -1,21 +1,25 @@
+ // 吉卜力世界：一座长在山丘上的城堡，山脚的镇子、拼布农田、森林、湖与河谷。
+ //
+ // 和别的 demo 最大的不同是**物件密度**。一帧里要同时读到：
+ // 城堡的石缝、镇子的瓦顶、田地的拼块、森林的树冠、远山的雪线。
+ // 逐个建 Mesh 就是上万次 draw call——所以全部烤进带顶点色的 BufferGeometry，
+ // 一类东西一次 draw call。地形是极坐标网格（近处密、远处疏），
+ // 城堡/民居/树用「模板几何 + 实例变换」合批。
+ import * as THREE from 'three';
+ import { CLS } from './climate.js?v=20261119e';
+ import { buildYardGrass } from './yardGrass.js?v=20261130e';
+-import { estateGroundAt, estateAt, estatePathAt } from './estate-data.js?v=20261130j';
++import {
++  estateGroundAt, estateAt, estatePathAt,
++  estateContains, worldToSite, terraceHeightAt,
++} from './estate-data.js?v=20261130j';
++import { buildEstate } from './estate.js?v=20261130j';
+ 
+ // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
+ // 每个 addGeo 多传一个参数更不容易漏标。
+ let CUR_CLS = CLS.ground;
+ function setClass(c) { CUR_CLS = c; }
+ 
+ const TAU = Math.PI * 2;
+ const clamp = THREE.MathUtils.clamp;
+ const smoothstep = THREE.MathUtils.smoothstep;
+ 
+@@ -865,21 +869,28 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
+     // 极坐标网格在半径 1.5~2km 处只有 20~30m 一格，而航线正好在那圈上。
+     // 格距大于田块的一半时，拼布就被顶点色插值糊成一团水彩——加密到 ~20m。
+     const RINGS = 420, SEG = 700;
+     const pos = [], idx = [];
+     for (let i = 0; i <= RINGS; i++) {
+       const t = i / RINGS;
+       const r = ISLE * Math.pow(t, 1.7);
+       for (let j = 0; j <= SEG; j++) {
+         const a = (j / SEG) * TAU;
+         const x = Math.cos(a) * r, z = Math.sin(a) * r;
+-        pos.push(x, heightAt(x, z), z);
++        // 宫内地形的取高不能跟台板面持平：heightAt 在宫内返回台地/坡道标高，
++        // 与 0.6m 台板顶面共面会逐面 z-fighting，楼梯坡道段还会从下方台板里
++        // 穿出来（实测高出 3~4m，截图上是横穿院子的绿色楔形）。地形网格压到
++        // 「覆盖该点的台板顶面」以下 0.5m，正好躺在 0.6m 台板厚度里；
++        // heightAt 本身不变（骑手走的是台板面）。
++        let y = heightAt(x, z);
++        if (estateContains(x, z)) y = terraceHeightAt(worldToSite(x, z).y) - 0.5;
++        pos.push(x, y, z);
+       }
+     }
+     // 绕序决定法线朝上还是朝下。极坐标里「环内角 + 环外角」的先后一写反，
+     // 整片地面就会被背面剔除——看到的只剩底下那层水面。
+     for (let i = 0; i < RINGS; i++) {
+       for (let j = 0; j < SEG; j++) {
+         const a = i * (SEG + 1) + j;
+         const b = a + SEG + 1;
+         idx.push(a, a + 1, b, a + 1, b + 1, b);
+       }
+@@ -2293,20 +2304,28 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
+       const y = heightAt(x, z);
+       if (y < 12 || y > 60) continue;
+       addHouse(B, x, z, y - 0.6, a + vrng.range(-0.4, 0.4),
+         vrng.range(9, 13), vrng.range(8, 11), vrng.range(8, 12), P.trim,
+         vrng.chance(0.5) ? P.roof : P.roofBlue);
+     }
+     // 湖边的农舍离原点 2.5km，同样不能描边（见风车那条）
+     group.add(finish(B, MAT.v, 0, null));
+   }
+ 
++  // ══ 12. 城堡庄园（Site C, 210°）═══════════════════════════════
++  const H = {
++    newBatch, addGeo, addGeoVC, box, xf, cyl, coneGeo, archGeo, finish,
++    setClass, CLS, P, heightAt,
++  };
++  const estate = buildEstate({ H, MAT, outlineMat, rng });
++  group.add(estate.group);
++
+   // 城堡占位：脚下一带最高的建筑上表面（m）。main.js 拿它做两件事——
+   // 飞行时把鸟抬到「建筑顶 + 净空」之上，俯冲时把下探深度收在屋顶之上。
+   const castleTopAt = (x, z) => {
+     let top = -1e9;
+     for (const v of castleVolumes) {
+       if (v.ring) {
+         const d = Math.hypot(x, z);
+         if (d >= v.ring[0] && d <= v.ring[1] && v.top > top) top = v.top;
+       } else {
+         const dx = x - v.x, dz = z - v.z;
+@@ -2377,16 +2396,17 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
+     yardGrass,
+     // 院子草的现场建 / 拆（设置面板开关）。ensure 是幂等的：已经存在时直接返回。
+     ensureYardGrass,
+     dropYardGrass,
+     // 院子里挡路的地物（井 / 马厩 / 草垛）：落地后走路用，别让鸟穿过去。
+     yardBlocks,
+     // 近山的解析剖面（圆锥近似，偏保守）：main.js 用它算「山体净空」，
+     // heightAt 只管地形，这两层山是独立的网格，地形函数里查不到。
+     ridgePeaks: nearPeaks,
+     castleTopAt,
++    estate,
+     bounceAt,
+     // 看点：既要在城堡塔尖，也要把山脚的镇子带进画面
+     focus: new THREE.Vector3(0, KEEP_Y + 62, 0),
+     peak: keepTop,
+   };
+ }
