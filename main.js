@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130g';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130l';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261130i';
+import { buildWorld } from './world.js?v=20261130l';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -3868,11 +3868,14 @@ boot(
     // 圆心和看点都是站点坐标（x 沿 120° 切线、y 沿 210° 径向），
     // 在 world.estate.siteToWorld 里换成世界坐标；ry 是看点标高。
     const DEBUG_ORBITS = {
-      // 两个小圈的机位压在世界散布树的树冠之上（树顶 ≈ 155）：院子里的树
-      // 要到 Task 8 才排除，现在贴着 140 转会被树冠糊住整个画面。
-      house: { site: [55, 19], look: [55, 19], r: 52, y: 176, ry: 133, speed: 0.16 },
-      court: { site: [55, 70], look: [55, 70], r: 46, y: 172, ry: 128, speed: 0.18 },
-      estate: { site: [55, 62], look: [55, 62], r: 140, y: 215, ry: 126, speed: 0.09 },
+      // 半径要够大，房子才不会被压成一张远景色块（主宅 44×22m，r=62 时
+      // 立面和坡屋顶各占画面一成多，比墙外的小红房子明显大）。
+      // 三个圈都有一部分绕到墙外，墙外的 world 树顶 ≈155m，所以机位压到
+      // 168~205m 从树冠上方看下去；主宅圈在院门一侧最容易撞树，实测 172m 才干净。
+      // estate 圈的看点前移到院子（y=55），否则门一侧会把主宅切出画面。
+      house: { site: [55, 19], look: [55, 19], r: 62, y: 172, ry: 135, speed: 0.14 },
+      court: { site: [55, 70], look: [55, 70], r: 52, y: 152, ry: 126, speed: 0.16 },
+      estate: { site: [55, 70], look: [55, 55], r: 120, y: 205, ry: 126, speed: 0.08 },
     };
     let debugOrbit = null;
     // 返回当前生效的圈（null = 已退出）。没有庄园时返回 null，按钮点了等于没点。
