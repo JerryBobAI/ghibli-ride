@@ -19,6 +19,13 @@
 5. Task 5 的代码已随该提交落地（`buildOutbuildings` base 全部 128.5）；Task 5 的评审直接看 37284c5 的 diff。
 6. Task 6 起的所有 `const base = 124.5` 一律按 **128.5** 读。
 
+## v3 落位（2026-11-17，用户截图指定，见 ledger）
+
+1. 庄园整体搬到**风车前空地**：`SITE.angle = 252°`、`centerR = 1030`、`topR/bottomR = 952.5/1107.5`；`AXIS_X/AXIS_Y/ROT_Y = 162°/252°/−162°`。
+2. 平台标高改为 **62m**，统一由 `ESTATE_Y` 推导；下文所有「128.5」按 `ESTATE_Y` 读，`BUILDINGS.top`/`WATER_TOWER.top` 已改成 `ESTATE_Y + 相对高`。
+3. 入口大台阶改为 59.5 → 62（上坡）；`CEREMONIAL_PATH` 固定回城堡 210° 门，不再跟随 `SITE.angle`。
+4. Task 6 起的 `const base = 124.5/128.5` 一律按 **`ESTATE_Y`** 读。
+
 ## Global Constraints
 
 - **构建号**：仓库现状（`0496591`）已经是 `index.html → main.js?v=20261130i`、`main.js → world.js?v=20261130i`，所以本计划统一用下一档 **`20261130j`**：新增/修改的 `estate-data.js`、`estate.js` 互相 import 用 `j`；Task 10 把 `index.html` 入口与 `main.js` 里的 `world.js` import 一起 bump 到 `j`。改 JS 不 bump = 浏览器吃旧代码。
