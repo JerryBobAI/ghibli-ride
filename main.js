@@ -8650,6 +8650,55 @@ boot(
   const isCapture = document.body.classList.contains('capture');
 
   if (el && !isCapture) {
+    // iOS Safari 的 <audio>.volume 是只读的：赋值不报错，播放音量却不跟着变，
+    // 只认侧键。也就是说设置里的「背景音乐音量」在 iPhone 上原本是个死开关
+    // （环境音走 WebAudio gain，那条路一直是通的，所以只有配乐失联）。
+    // 修法是把元素接进音频图，音量交给 GainNode——桌面/安卓不接，路径不变。
+    // ?volfix=1 强制走这条分支：本机只有桌面浏览器，靠它验接线。
+    const VOLFIX = new URLSearchParams(location.search).has('volfix');
+    const IOS_LIKE = VOLFIX
+      || /iP(hone|ad|od)/.test(navigator.userAgent)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    // 元素音量的唯一真值。iOS 上读 el.volume 永远是 1，不能拿它当状态：
+    // 元素与 GainNode 都只是这张表的下游。
+    const vols = new WeakMap();
+    const gains = new Map();     // 只有 iOS 才会有条目
+    const getVol = (n) => (vols.has(n) ? vols.get(n) : 1);
+    const setVol = (n, v) => {
+      const x = Math.min(1, Math.max(0, v));
+      vols.set(n, x);
+      n.volume = x;              // 桌面 / 安卓吃这个
+      const g = gains.get(n);
+      if (g) g.gain.value = x;   // iPhone 吃这个
+    };
+    // 接进音频图。必须发生在手势里（AudioContext 要用户激活才能 running），
+    // 所以调用点都在 play() 旁边，而不是建元素时。接进来之后元素不再直连
+    // 扬声器，全部经 mediaBus 出去。
+    // 只挂到**已经存在**的音频上下文上，不自己建：进页 300ms 那次自动尝试
+    // 没有手势，在这里 build() 会在世界加载期间白跑一遍噪声缓冲。
+    // 真正的挂接点都在 play() 成功之后——那时同一次手势已经把上下文建好并
+    // resume 过了（环境音那一路的捕获监听比这里晚注册，在同一次派发里跑完）。
+    const route = (n) => {
+      if (!IOS_LIKE || gains.has(n)) return;
+      if (!window.__ambience?.ctx) return;
+      const rec = window.__ambience.media?.(n);
+      if (!rec) return;
+      rec.gain.gain.value = getVol(n);
+      gains.set(n, rec.gain);
+    };
+    // QA 探针：iPhone 上没法在本机复现，靠 ?volfix=1 强制走 iOS 那条分支验收
+    window.__bgmAudio = {
+      get ios() { return IOS_LIKE; },
+      get routed() { return gains.size; },
+      // 每个接了音频图的元素：我们想要的音量 / GainNode 实际值
+      levels() {
+        return [...gains].map(([n, g]) => ({
+          vol: +getVol(n).toFixed(3), gain: +g.gain.value.toFixed(3),
+          elVol: +n.volume.toFixed(3), id: n.id,
+        }));
+      },
+    };
+
     const PEAK = 0.5;
     // 背景音乐的目标比例（不是实际音量）。起降时压下去给 cue 让位，
     // 回到巡航再抬起来——音乐本身不中断，接上的是同一个播放位置。
@@ -8683,13 +8732,13 @@ boot(
     // 所以 k 和结果都夹在 [0,1]；ms 非正（stopCues(0)）直接落值，别除以 0。
     const fadeTo = (to, ms, node = el) => {
       cancelAnimationFrame(faders.get(node));
-      const from = node.volume;
+      const from = getVol(node);
       const end = Math.min(1, Math.max(0, to));
-      if (!(ms > 0)) { node.volume = end; faders.delete(node); return; }
+      if (!(ms > 0)) { setVol(node, end); faders.delete(node); return; }
       const t0 = performance.now();
       const step = (now) => {
         const k = Math.min(1, Math.max(0, (now - t0) / ms));
-        node.volume = Math.min(1, Math.max(0, from + (end - from) * k));
+        setVol(node, from + (end - from) * k);
         if (k < 1) faders.set(node, requestAnimationFrame(step));
         else faders.delete(node);
       };
@@ -8731,7 +8780,7 @@ boot(
       if (starting) return false;
       starting = true;
       el.muted = false;
-      el.volume = 0;
+      setVol(el, 0);
       try {
         await el.play();
       } catch {
@@ -8744,6 +8793,7 @@ boot(
       }
       running = true;
       setLive(true);
+      route(el);                 // iOS：play 成功、上下文已在同一次手势里建好
       fadeTo(Math.max(bedVol(), floor), fadeMs);
       removeGestures();
       return true;
@@ -8855,6 +8905,7 @@ boot(
         if (v === false) { fadeTo(0, 350); stopCues(350); }
         else fadeTo(bedVol(), 300);
       } else if (k === 'bgmVol') {
+        route(el);               // 上一次若没接上（ctx 还没建），这里补一次
         fadeTo(bedVol(), 220);
       } else if (k === 'duck') {
         // 声音页开了 → 抬到巡航档；关了 → 回到当前阶段的 bed
@@ -8869,6 +8920,9 @@ boot(
       if (!want) return;
       const ctxNow = window.__ambience?.ctx;
       if (ctxNow && ctxNow.state !== 'running') ctxNow.resume?.()?.catch?.(() => {});
+      // 第一次触摸才有上下文（环境音那一路也是在这一下建的）。放到派发之后
+      // 再挂，那时它已经在同一次手势里建好，iOS 上的配乐从这儿开始受控。
+      if (live) setTimeout(() => route(el), 0);
       if (!el.paused) return;
       // 元素被系统按了暂停：状态还写着「开」就直接续播（音量停在原档），
       // 状态已经被改成关（从没起播过）就走 startNow 从头淡入。
@@ -8912,7 +8966,7 @@ boot(
         if (!node || node.paused) continue;
         fadeTo(0, ms, node);
         setTimeout(() => {
-          if (node.volume === 0) { node.pause(); node.currentTime = 0; }
+          if (getVol(node) === 0) { node.pause(); node.currentTime = 0; }
         }, ms + 60);
       }
     };
@@ -8921,10 +8975,14 @@ boot(
       if (!node || !want) return;   // 用户关掉的音乐不因按了降落自己冒出来
       // 连按 L 时从头重放，不叠成两轨
       try { node.pause(); node.currentTime = 0; } catch {}
-      node.volume = 0;
+      setVol(node, 0);
+      route(node);
       // 已经播过 BGM 的页面不再受自动播放限制；还没解锁时这里会被拒，
       // 静默失败即可——下一次手势起 BGM 时相位多半已经不是起降段了。
-      node.play().then(() => fadeTo(peak() * (CUE_PEAK / PEAK), 220, node)).catch(() => {});
+      node.play().then(() => {
+        route(node);
+        fadeTo(peak() * (CUE_PEAK / PEAK), 220, node);
+      }).catch(() => {});
     };
 
     window.addEventListener('ride:phase', (e) => {
@@ -9270,6 +9328,29 @@ boot(
     }
     return mediaBus;
   };
+  // 把一个 <audio> 接进音频图，返回它的音量 GainNode。给 iOS 用：那里
+  // HTMLMediaElement.volume 是只读的，音量只能由 WebAudio 决定。
+  // 接进来之后元素不再直连扬声器，信号经 mediaBus 出去（bus 直连 destination、
+  // 与 master 无关——关掉环境音不该连带静音配乐）。
+  const mediaVols = new Map();
+  const media = (el) => {
+    const hit = mediaVols.get(el);
+    if (hit) return hit;
+    if (!build()) return null;
+    try {
+      const src = ctx.createMediaElementSource(el);
+      const gain = ctx.createGain();
+      gain.gain.value = 1;
+      src.connect(gain).connect(bus());
+      mediaSources.set(el, src);   // 录屏那一路复用这个源，别再建第二个
+      const rec = { src, gain };
+      mediaVols.set(el, rec);
+      return rec;
+    } catch (err) {
+      console.warn('[audio] media element', err);
+      return null;
+    }
+  };
   const captureStream = () => {
     if (!build()) return null;
     if (!capDest) {
@@ -9295,6 +9376,9 @@ boot(
         // 元素一旦被 WebAudio 接管就不再直连扬声器，必须经 bus 出去。
         // 只会成功一次，第二次 createMediaElementSource 会抛。
         let src = mediaSources.get(el);
+        // iOS 的音量旋钮那条路已经接成 src → gain → bus：串着元素自己的音量。
+        // 这里再直连一次 bus 就绕开了那道增益，录进来的电平跟滑杆无关。
+        if (mediaVols.has(el)) continue;
         if (!src) {
           src = ctx.createMediaElementSource(el);
           mediaSources.set(el, src);
@@ -9435,6 +9519,7 @@ boot(
     get state() { return ctx ? ctx.state : 'none'; },
     build,
     captureStream,
+    media,
     step,
     tick,
     ui,
