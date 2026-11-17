@@ -2,11 +2,11 @@
 // 所有几何进一个顶点色批次；随机只走 erng，不碰 world.js 的 vrng。
 import * as THREE from 'three';
 import {
-  SITE, ROT_Y, siteToWorld, worldToSite, BUILDINGS, DOORS, ROADS,
+  SITE, ROT_Y, ESTATE_Y, siteToWorld, worldToSite, BUILDINGS, DOORS, ROADS,
   TERRACES, ENTRY_STAIR, COURTYARD, WELL, PERGOLA, BENCHES,
   FRUIT_TREES, WATER_TOWER, estateBlocked,
   estateTopAtSite, estateContains,
-} from './estate-data.js?v=20261130m';
+} from './estate-data.js?v=20261130n';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 7, 5);
@@ -44,7 +44,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
 
   function buildRetainingWalls() {
     H.setClass(CLS.stone);
-    // 院子已压成一整块平台（128.5），院内不再有台地内切墙；
+    // 院子已压成一整块平台（ESTATE_Y），院内不再有台地内切墙；
     // 只剩外边界一圈挡墙兼院墙。
 
     // 外边界挡墙。这一圈是**填方**台地：实测左边界自然地面比台面低 8~12m，
@@ -97,20 +97,20 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       }
     };
     // 上边界：4m 挡土墙兼院墙，中间切 6.4m 主门洞（净宽同拱券 51.8..58.2）。
-    edgeWall('x', 0, 0, SITE.w, () => 132.2, [[51.8, 58.2]]);
+    edgeWall('x', 0, 0, SITE.w, () => ESTATE_Y + 3.7, [[51.8, 58.2]]);
     // 左右侧墙：台面以上 2.2m，墙脚贴地形下探；留服务门 / 车行口。
-    edgeWall('z', 0, 0, SITE.d, () => 130.7, [[126, 132]]);
-    edgeWall('z', SITE.w, 0, SITE.d, () => 130.7, [[126, 131]]);
+    edgeWall('z', 0, 0, SITE.d, () => ESTATE_Y + 2.2, [[126, 132]]);
+    edgeWall('z', SITE.w, 0, SITE.d, () => ESTATE_Y + 2.2, [[126, 131]]);
     // 下边界：整块平台在坡脚是约 19m 填方，顶上加 1.5m 矮墙，院子仍能看出去。
-    edgeWall('x', SITE.d, 0, SITE.w, () => 130.0);
+    edgeWall('x', SITE.d, 0, SITE.w, () => ESTATE_Y + 1.5);
   }
 
   function buildGates() {
     H.setClass(CLS.stone);
     // 主门：6m 洞口 + 石拱 + 敞开的木门扇
     for (const x of [51, 59]) {
-      boxL(1.6, 4.6, 1.6, x, 130.8, 0, P.stoneWarm);
-      boxL(2.0, 0.35, 2.0, x, 133.2, 0, P.trim);
+      boxL(1.6, 4.6, 1.6, x, ESTATE_Y + 2.3, 0, P.stoneWarm);
+      boxL(2.0, 0.35, 2.0, x, ESTATE_Y + 4.7, 0, P.trim);
     }
     // 拱券用楔形块拼成环，洞口保持通透——能透过门看到里面的院子。
     const archRing = (cx, spring, span, thick, depth, z, color, n) => {
@@ -122,10 +122,10 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
           color, 0, am + Math.PI / 2);
       }
     };
-    archRing(55, 129.9, 6.4, 0.45, 1.0, -0.15, P.trim, 9);
+    archRing(55, ESTATE_Y + 1.4, 6.4, 0.45, 1.0, -0.15, P.trim, 9);
     // 只放拱石环会在拱肩三角区露出天空。按环外缘（半径 3.65）逐层填实，
-    // 从起拱线 129.9 填到门墩压顶 133.3。
-    const SPRING = 129.9;
+    // 从起拱线 ESTATE_Y+1.4 填到门墩压顶 ESTATE_Y+4.7。
+    const SPRING = ESTATE_Y + 1.4;
     const R_OUT = 6.4 / 2 + 0.45;          // 环外缘半径 3.65
     const bands = 4;
     for (let i = 0; i < bands; i++) {
@@ -140,38 +140,38 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       }
     }
     H.setClass(CLS.wood);
-    boxL(0.2, 2.8, 2.6, 53.2, 129.9, -0.8, P.barkDark);
-    boxL(0.2, 2.8, 2.6, 56.8, 129.9, -0.8, P.barkDark);
+    boxL(0.2, 2.8, 2.6, 53.2, ESTATE_Y + 1.4, -0.8, P.barkDark);
+    boxL(0.2, 2.8, 2.6, 56.8, ESTATE_Y + 1.4, -0.8, P.barkDark);
 
-    // 左服务门：6m 切口、净宽 4.6m（平台 128.5m）
+    // 左服务门：6m 切口、净宽 4.6m
     for (const y of [126, 132]) {
-      boxL(1.4, 3.8, 1.4, 0, 130.4, y, P.stoneWarm);
-      boxL(1.8, 0.3, 1.8, 0, 132.45, y, P.trim);
+      boxL(1.4, 3.8, 1.4, 0, ESTATE_Y + 1.9, y, P.stoneWarm);
+      boxL(1.8, 0.3, 1.8, 0, ESTATE_Y + 3.95, y, P.trim);
     }
     H.setClass(CLS.wood);
-    boxL(1.2, 0.45, 5.6, 0, 131.0, 129, P.barkDark);
+    boxL(1.2, 0.45, 5.6, 0, ESTATE_Y + 2.5, 129, P.barkDark);
     H.setClass(CLS.stone);
 
     // 右车行口：5m 洞口 + 木梁
     for (const y of [126, 131]) {
-      boxL(1.4, 4.0, 1.4, SITE.w, 130.5, y, P.stoneWarm);
+      boxL(1.4, 4.0, 1.4, SITE.w, ESTATE_Y + 2.0, y, P.stoneWarm);
     }
     H.setClass(CLS.wood);
-    boxL(1.2, 0.5, 6.2, SITE.w, 130.8, 128.5, P.barkDark);
+    boxL(1.2, 0.5, 6.2, SITE.w, ESTATE_Y + 2.3, 128.5, P.barkDark);
     H.setClass(CLS.stone);
   }
 
   function buildRoads() {
     H.setClass(CLS.ground);
     for (const r of ROADS) {
-      const base = 128.72;
+      const base = ESTATE_Y + 0.22;
       const c = r.kind === 'stone' ? P.road : P.roadEdge;
       plate(r.x1 - r.x0, r.y1 - r.y0, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2,
         base, 0.12, jit(c, 0.05));
     }
     // 院子铺装
     const cy = COURTYARD;
-    plate(cy.w, cy.d, cy.x + cy.w / 2, cy.y + cy.d / 2, 128.60, 0.14,
+    plate(cy.w, cy.d, cy.x + cy.w / 2, cy.y + cy.d / 2, ESTATE_Y + 0.10, 0.14,
       jit(P.stoneCool, 0.03));
   }
 
@@ -217,7 +217,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     const d = b.d;
     const cx = x0 + w / 2;
     const cy = y0 + d / 2;
-    const base = 128.5;
+    const base = ESTATE_Y;
 
     // 基座 + 两层墙 + 层间石带 + 檐口。层高按「人要住得进去」定：
     // 1F 净高约 3.8m、2F 约 3.4m，整体高于镇子民居（墙高 7.5~11.5m）。
@@ -371,7 +371,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
   function buildOutbuildings() {
     // ── 琴房：14×14，八角锥顶 ────────────────────────────────
     {
-      const cx = 19, cy = 59, base = 128.5;
+      const cx = 19, cy = 59, base = ESTATE_Y;
       H.setClass(CLS.stone);
       boxL(14.6, 0.6, 14.6, cx, base + 0.3, cy, P.stoneDeep);
       boxL(14, 4.2, 14, cx, base + 0.6 + 2.1, cy, jit(P.stoneWarm, 0.04));
@@ -405,7 +405,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
 
     // ── 游戏厅：26×12，低坡蓝灰瓦 + 院子侧外廊 ─────────────
     {
-      const cx = 93, cy = 58, base = 128.5;
+      const cx = 93, cy = 58, base = ESTATE_Y;
       H.setClass(CLS.stone);
       boxL(26.6, 0.6, 12.6, cx, base + 0.3, cy, P.stoneDeep);
       boxL(26, 4.0, 12, cx, base + 0.6 + 2.0, cy, jit(P.stoneWarm, 0.04));
@@ -448,7 +448,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
 
     // ── 工坊：20×10，单坡顶 ─────────────────────────────────
     {
-      const cx = 28, cy = 109, base = 128.5;
+      const cx = 28, cy = 109, base = ESTATE_Y;
       H.setClass(CLS.stone);
       boxL(20.6, 0.6, 10.6, cx, base + 0.3, cy, P.stoneDeep);
       boxL(20, 3.8, 10, cx, base + 0.6 + 1.9, cy, jit(P.stoneWarm, 0.05));
@@ -478,7 +478,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
 
     // ── 洗车间：14×9，三面矮墙 + 开敞雨棚 ───────────────────
     {
-      const cx = 53, cy = 110.5, base = 128.5;
+      const cx = 53, cy = 110.5, base = ESTATE_Y;
       H.setClass(CLS.ground);
       plate(14, 9, cx, cy, base + 0.12, 0.2, P.stoneDeep);
       H.setClass(CLS.stone);
@@ -506,7 +506,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     // ── 水塔 ────────────────────────────────────────────────
     {
       const { x: cx, y: cy } = WATER_TOWER;
-      const base = 128.5;
+      const base = ESTATE_Y;
       H.setClass(CLS.stone);
       H.cyl(B, WATER_TOWER.r, WATER_TOWER.r + 0.2, 2.0, 12, cx, base + 1.0, cy, P.stoneDeep);
       H.setClass(CLS.wood);
@@ -525,7 +525,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
 
     // ── 木料棚：6×4，四柱开敞 ───────────────────────────────
     {
-      const cx = 75, cy = 106, base = 128.5;
+      const cx = 75, cy = 106, base = ESTATE_Y;
       H.setClass(CLS.wood);
       for (const [x, y] of [[72, 104], [78, 104], [72, 108], [78, 108]]) {
         boxL(0.25, 2.8, 0.25, x, base + 1.4, y, P.bark);
@@ -554,10 +554,10 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
   H.setClass(CLS.stone);
   const mesh = H.finish(B, MAT.v, 1.0015, outlineMat);
   // finish 的描边壳按 batch 局部原点缩放。这个 batch 的 y 是绝对标高
-  // （108~145），1.0015 会把朝上的壳面抬高约 0.19m，正好盖住 0.12/0.14m
+  // （ESTATE_Y-4.5 起算的绝对标高），1.0015 会把朝上的壳面抬高约 0.19m，正好盖住 0.12/0.14m
   // 的路板与院铺——整片院子读成墨蓝。把几何压到基准标高再抬回 mesh，
   // 同一处偏移量就只剩 1cm 量级。
-  const BASE_Y = 124;
+  const BASE_Y = ESTATE_Y - 4.5;
   mesh.geometry.translate(0, -BASE_Y, 0);
   mesh.geometry.computeBoundingSphere();
   mesh.position.y = BASE_Y;
@@ -575,5 +575,6 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     },
     buildings: BUILDINGS,
     doors: DOORS,
+    groundY: ESTATE_Y,
   };
 }

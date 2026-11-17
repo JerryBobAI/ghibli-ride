@@ -1,12 +1,12 @@
-// 城堡庄园（Site C, 210°）的纯数据与纯数学。
+// 城堡庄园（风车前空地, 252°）的纯数据与纯数学。
 // 不 import three、不读 DOM、不消耗 RNG；Node 测试直接 import。
 export const DEG = Math.PI / 180;
 
 export const SITE = Object.freeze({
-  angle: 210 * DEG,
-  centerR: 485.5,
-  topR: 408,
-  bottomR: 563,
+  angle: 252 * DEG,
+  centerR: 1030,
+  topR: 952.5,
+  bottomR: 1107.5,
   w: 110,
   d: 155,
   centerX: 55,
@@ -18,9 +18,9 @@ export const SITE_CENTER = Object.freeze({
   z: Math.sin(SITE.angle) * SITE.centerR,
 });
 
-export const AXIS_X = Object.freeze({ x: Math.cos(120 * DEG), z: Math.sin(120 * DEG) });
-export const AXIS_Y = Object.freeze({ x: Math.cos(210 * DEG), z: Math.sin(210 * DEG) });
-export const ROT_Y = -120 * DEG;
+export const AXIS_X = Object.freeze({ x: Math.cos(162 * DEG), z: Math.sin(162 * DEG) });
+export const AXIS_Y = Object.freeze({ x: Math.cos(252 * DEG), z: Math.sin(252 * DEG) });
+export const ROT_Y = -162 * DEG;
 
 export function siteToWorld(x, y) {
   return {
@@ -38,19 +38,23 @@ export function worldToSite(x, z) {
   };
 }
 
+// 整块平台的绝对标高（风车前空地实测 59~65m，取 62 让两侧填挖都在 3~5m 内）。
+// 其余所有绝对高度都由它推导，搬家只改这一个数。
+export const ESTATE_Y = 62;
+
 export const TERRACES = Object.freeze([
-  Object.freeze({ id: 'flat', y0: 0, y1: 155, height: 128.5 }),
+  Object.freeze({ id: 'flat', y0: 0, y1: 155, height: ESTATE_Y }),
 ]);
 
 // 院子已压成一整块平台，院内不再有台阶；保留空数组给既有 import 与测试。
 export const TERRACE_STAIRS = Object.freeze([]);
 
 export const ENTRY_STAIR = Object.freeze({
-  x0: 52, x1: 58, y0: -11, y1: 0, h0: 130.2, h1: 128.5, width: 6, steps: 8,
+  x0: 52, x1: 58, y0: -11, y1: 0, h0: ESTATE_Y - 2.5, h1: ESTATE_Y, width: 6, steps: 8,
 });
 
 export function terraceHeightAt() {
-  return 128.5;
+  return ESTATE_Y;
 }
 
 export function estateGroundAt(x, z) {
@@ -91,8 +95,9 @@ export function estateAt(x, z, buffer = 12) {
 }
 
 // 城堡 210° 门到环镇路的仪式步道：8m 宽，210° 径向；排除民居/树/树篱用半宽 + 缓冲。
+// 与庄园脱钩（庄园搬到 252° 风车前），方向跟着城堡门走。
 export const CEREMONIAL_PATH = Object.freeze({
-  angle: SITE.angle, r0: 154, r1: 397, half: 6,
+  angle: 210 * DEG, r0: 154, r1: 397, half: 6,
 });
 
 export function estatePathAt(x, z, margin = 0) {
@@ -108,11 +113,11 @@ const building = (id, name, x, y, w, d, wallH, roofH, roof, top) => Object.freez
 });
 
 export const BUILDINGS = Object.freeze([
-  building('main', '主宅', 29, 6, 52, 28, 9.3, 5.2, 'slate', 145.7),
-  building('music', '琴房', 12, 52, 14, 14, 4.2, 5.2, 'tile', 138.6),
-  building('game', '游戏厅', 80, 52, 26, 12, 4.0, 2.2, 'blue', 135.6),
-  building('workshop', '工坊', 18, 104, 20, 10, 3.8, 1.8, 'shed', 134.5),
-  building('carwash', '洗车间', 46, 106, 14, 9, 4.2, 0, 'canopy', 133.2),
+  building('main', '主宅', 29, 6, 52, 28, 9.3, 5.2, 'slate', ESTATE_Y + 17.2),
+  building('music', '琴房', 12, 52, 14, 14, 4.2, 5.2, 'tile', ESTATE_Y + 10.1),
+  building('game', '游戏厅', 80, 52, 26, 12, 4.0, 2.2, 'blue', ESTATE_Y + 7.1),
+  building('workshop', '工坊', 18, 104, 20, 10, 3.8, 1.8, 'shed', ESTATE_Y + 6.0),
+  building('carwash', '洗车间', 46, 106, 14, 9, 4.2, 0, 'canopy', ESTATE_Y + 4.7),
 ]);
 
 export const DOORS = Object.freeze([
@@ -162,7 +167,7 @@ export const FRUIT_TREES = Object.freeze([
   Object.freeze([39, 74]), Object.freeze([74, 74]),
   Object.freeze([39, 51]), Object.freeze([71, 51]),
 ]);
-export const WATER_TOWER = Object.freeze({ x: 66, y: 110, r: 3, top: 139.0 });
+export const WATER_TOWER = Object.freeze({ x: 66, y: 110, r: 3, top: ESTATE_Y + 10.5 });
 
 export const OPENINGS = Object.freeze({
   'main-gate': Object.freeze({ x0: 52, y0: -2, x1: 58, y1: 2 }),
