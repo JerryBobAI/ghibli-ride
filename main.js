@@ -134,6 +134,9 @@ boot(
     // 山体的色阶再压平一档（0.62 → 0.72）：硬棱面是山体的形，但每面之间
     // 差 20% 亮度就成了「纸板折痕」。吉卜力背景里的山几乎是水彩剪影。
     const RAMP_M = makeRamp([0.72, 0.85, 0.94, 1.0]);
+    // 头发专用色阶：顶格压到 0.82。近黑材质在 3.35 的太阳下乘出来那条
+    // 亮带，就是近景里「头发在反光」的来源；封顶低一档，亮面回到哑光。
+    const RAMP_HAIR = makeRamp([0.46, 0.58, 0.70, 0.82]);
     const rampSoft = RAMP;
 
     const toon = (color, extra = {}) =>
@@ -396,6 +399,41 @@ boot(
         }
       }
     }, 2, 1);
+
+    // 头发：发丝。近黑的球面在 toon 下是一条光滑的明暗带——没有结构，
+    // 读起来就是一颗抛光过的塑料头盔。竖着走的发丝把这条亮带切成一根一根：
+    // 暗线在左、亮线在右，一束一束往下垂；均值压在 0.95 以上，远看仍是黑的。
+    const hairTex = makeCharTex(256, 256, (g, W, H) => {
+      const h1 = (n) => { const x = Math.sin(n * 11.3 + 7.7) * 43758.5453; return x - Math.floor(x); };
+      g.fillStyle = '#fff9f5';
+      g.fillRect(0, 0, W, H);
+      // 18 根主发丝：从上到下带一点弯；暗线加右侧高光，才是一条发束。
+      // 第一版 40 根、repeat 3：贴到头上每根只剩两个像素，整片糊成黑的；
+      // 发丝要读得出来，一根就得占三四个像素。
+      for (let i = 0; i < 18; i++) {
+        const x0 = (i + 0.5) * W / 18 + (h1(i) - 0.5) * 6;
+        const sway = (h1(i + 11) - 0.5) * 14;
+        g.strokeStyle = `rgba(48,36,30,${0.28 + h1(i + 3) * 0.12})`;
+        g.lineWidth = 2.6 + h1(i + 7) * 1.8;
+        g.beginPath();
+        g.moveTo(x0, -4);
+        g.bezierCurveTo(x0 + sway, H * 0.33, x0 - sway, H * 0.66, x0 + sway * 0.5, H + 4);
+        g.stroke();
+        g.strokeStyle = 'rgba(255,255,255,0.16)';
+        g.lineWidth = 1.4;
+        g.beginPath();
+        g.moveTo(x0 + 3, -4);
+        g.bezierCurveTo(x0 + 3 + sway, H * 0.33, x0 + 3 - sway, H * 0.66, x0 + 3 + sway * 0.5, H + 4);
+        g.stroke();
+      }
+      // 碎发：打散主发丝的等距感
+      for (let i = 0; i < 160; i++) {
+        const x = h1(i * 2.1) * W, y = h1(i * 3.7) * H, l = 6 + h1(i * 5.3) * 18;
+        g.strokeStyle = h1(i * 7.9) > 0.5 ? 'rgba(60,45,38,0.07)' : 'rgba(255,255,255,0.08)';
+        g.lineWidth = 1;
+        g.beginPath(); g.moveTo(x, y); g.lineTo(x + (h1(i + 1.3) - 0.5) * 3, y + l); g.stroke();
+      }
+    }, 2, 2);
 
     // 靴子：粗皮革。细颗粒 + 一圈虚线缝边，近景里皮面和布面才分得开。
     const leatherTex = makeCharTex(128, 128, (g, W, H) => {
@@ -3148,7 +3186,12 @@ boot(
       skirt: toonC(0x4f6f9f, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020, vertexColors: true }),
       skirtD: toonC(0x3b5680, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
       skin: toonC(0xf8d6b6),
-      hair: toonC(0x2b2422),            // 近黑，不是纯黑：纯黑吃掉描边
+      // 深棕，不是纯黑：纯黑会把发丝贴图整片吃掉，只剩一颗塑料头盔。
+      // 发丝贴图 + 低顶色阶 + 弱一档的逆光镶边（见下面的 addBackRim 列表）：
+      // 三样合起来，近景才读成「有发束的头发」而不是「上了釉的黑球」。
+      hair: toonC(0x3d322d, {
+        map: hairTex, bumpMap: hairTex, bumpScale: 0.04, gradientMap: RAMP_HAIR,
+      }),
       tie: toonC(0xb5503a),
       bead: new THREE.MeshBasicMaterial({ color: 0x49b8b2 }),
       eye: new THREE.MeshBasicMaterial({ color: 0x2a2233 }),
@@ -3162,14 +3205,16 @@ boot(
     };
 
     // 主角整体加逆光镶边。眼睛/白点这类 MeshBasic 不加：它们本就是纯色小块，
-    // 起边光只会让五官发光。头发近黑，反而是最需要那一圈暖光的地方。
+    // 起边光只会让五官发光。头发近黑，轮廓确实最需要暖光，但 1.0 的强度
+    // 在纯黑上不是「边光」而是「高光」——近景里读成头发在反光，压到 0.55。
     // MB.wing / MB.tip 只借用 .color 给翅膀顶点着色，翼面本身走 wingMat，
     // 所以这里不列它们——列了也只是给一个没挂到网格上的材质打补丁。
     for (const m of [
       MB.body, MB.beak, MB.leg, MB.crest,
-      MR.sweater, MR.sweaterD, MR.skirt, MR.skirtD, MR.skin, MR.hair,
+      MR.sweater, MR.sweaterD, MR.skirt, MR.skirtD, MR.skin,
       MR.tie, MR.mouth, MR.scarf, MR.boot,
     ]) addBackRim(m, 1.0);
+    addBackRim(MR.hair, 0.55);
 
     const rider = new THREE.Group();
     rider.position.set(0, 0.92, -0.60);
@@ -3201,7 +3246,7 @@ boot(
       // 36 段 + 按角度捏出的 7 道竖褶：近景里平筒就是一段塑料管，
       // 布料的体积感九成来自这些折痕，下摆也顺着褶子起伏。
       // 9 道小褶在 toon 的两三档色阶下直接被抹平，读成灯罩；7 道、深度
-      // 再给到 4.5%，法线才翻得动，暗面上才看得到一道一道的布。
+      // 再给到 5%，法线才翻得动，暗面上才看得到一道一道的布。
       // 下摆放到 1.14：坐下去时裙摆是摊开盖在垫子上的，1.02 只比垫边宽一点，
       // 垫子就从裙子四周露成一圈；放到 1.14，两侧的垫边被裙摆压住，
       // 只有前后两片露出来——坐姿的轮廓才对。
