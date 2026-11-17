@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130g';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130h';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261130j';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
@@ -106,6 +106,10 @@ boot(
     // 现在跟桌面同一套：锁 min(DPR, 2)，不降不升。这也正好等于录制钉的值
     // （见 pinRecQuality），预览与成片分辨率从此永远是同一个数。
     quality: { cap: Math.min(DPR, 2), min: Math.min(DPR, 2) },
+    // 自适应锁帧（移动端）：冷机 60、热了在 15~25 之间抖。持续低帧 3 秒就把
+    // 上限钉在 30——帧间隔翻倍，GPU 有了空转间隙，发热慢一档，抖动消失。
+    // 桌面不传，交给 vsync。判定细节与理由见 src/lib/boot.js 的 frameCapWatch。
+    frameCap: MOBILE ? { minFps: 24, holdSec: 3, warmupSec: 4, capFps: 30 } : null,
     pipeline: {
       // 平涂画面里 bloom 一开就糖了，只留一点点给太阳和云的高光。
       // 阈值压到 1.28、强度抬到 0.19：日盘（6.0）和云边的暖光才能晕开一圈，
