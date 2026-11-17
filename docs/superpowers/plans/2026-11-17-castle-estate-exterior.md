@@ -10,6 +10,15 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-17-castle-estate-design.md`
 
+## v2 修订（2026-11-17，依据用户实测反馈；commit 37284c5）
+
+1. **三级台地已取消**：院子压成单一标高 **128.5**，`TERRACES` 只有一块 `flat`，`TERRACE_STAIRS` 为空数组，院内无台阶。下文 Global Constraints 里「上 128.5 / 中 124.5 / 下 118」作废。
+2. **主宅放大到 52×28**（x29..81, y6..34）：檐口 9.3m、脊 14.5m、烟囱顶 145.4 → `BUILDINGS.main.top = 145.7`；1F 净高约 3.8m、2F 约 3.4m。后门/后廊居中到轴线 x=55（`DOORS.main-rear` 已同步）。
+3. **其余建筑统一 base 128.5**：琴房顶 138.6、游戏厅 135.6、工坊 134.5、洗车间 133.2、水塔 139.0。
+4. **地面错层治 z-fighting**：平台板 128.52 < 院铺 128.60 < 道路 128.72；`estate.js` 的 `BASE_Y = 124`。
+5. Task 5 的代码已随该提交落地（`buildOutbuildings` base 全部 128.5）；Task 5 的评审直接看 37284c5 的 diff。
+6. Task 6 起的所有 `const base = 124.5` 一律按 **128.5** 读。
+
 ## Global Constraints
 
 - **构建号**：仓库现状（`0496591`）已经是 `index.html → main.js?v=20261130i`、`main.js → world.js?v=20261130i`，所以本计划统一用下一档 **`20261130j`**：新增/修改的 `estate-data.js`、`estate.js` 互相 import 用 `j`；Task 10 把 `index.html` 入口与 `main.js` 里的 `world.js` import 一起 bump 到 `j`。改 JS 不 bump = 浏览器吃旧代码。
@@ -1360,7 +1369,7 @@ git commit -m "feat(estate): 琴房、游戏厅、工坊、洗车间、水塔与
 
 ```js
   function buildCourtyard() {
-    const base = 124.5;
+    const base = 128.5;
 
     // 井：石圈 + 水面 + 木架 + 小坡顶
     H.setClass(CLS.stone);
