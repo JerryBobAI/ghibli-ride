@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261129a';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130d';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261129a';
+import { buildWorld } from './world.js?v=20261130d';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -808,13 +808,11 @@ boot(
       // 院子草：手机上撮数砍半——实测这一份草单帧 6.8M 三角，占整帧四成，
       // 而飞行时单根草叶不足一个像素。?nograss 是给真机测成本用的开关。
       grassClumps: MOBILE ? 225000 : undefined,
-      // 岸带草同样按设备降密度：桌面 95 万根 / 382 万三角，手机上跟院子
-      // 那份额度一个量级，之前却完全没降。0.55 是「岸线还是那条绿边、
-      // 但少一半实例」的档位，贴地看才分得出疏密。
-      shoreDensity: MOBILE ? 0.55 : 1,
       noGrass: !DIAG.grass,
     });
     const castle = world.group;
+    // 院子草：高空巡航时整片草都塌成退化三角形，可以直接不画。
+    const yardGrass = world.yardGrass;
     const windmills = world.windmills;
     const flags = world.flags;
 
@@ -7903,6 +7901,21 @@ boot(
       if (Math.abs(camera.far - farWant) > farWant * 0.02) {
         camera.far = farWant;
         camera.updateProjectionMatrix();
+      }
+
+      // ── 院子草高空撤绘 ──
+      // 两个判据都是「整片草在这帧不可能被看见」，任一成立就关掉对象，
+      // 这个 draw call 直接从提交列表里消失（几十万实例 × 4 顶点不再进
+      // 顶点着色器）。判定参数全在 yardGrass.bound 里，与着色器同源。
+      //   1) 圆盘最近距离 > far：着色器已经把每根草塌成退化三角形
+      //   2) 相机高于最高草根 > cullAbove：着色器的高度带（120~200 那条
+      //      在 yardGrass 里）此时也已经把每根草收成零高，撤掉零变化
+      if (yardGrass) {
+        const b = yardGrass.bound;
+        const dh = Math.hypot(camera.position.x - b.x, camera.position.z - b.z);
+        const dv = Math.max(0, camera.position.y - b.topY);
+        yardGrass.mesh.visible =
+          Math.hypot(Math.max(0, dh - b.r), dv) <= b.far && dv <= b.cullAbove;
       }
 
       // ── 景深 ──
