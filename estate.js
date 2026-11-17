@@ -247,9 +247,29 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     // 基座 + 墙 + 层间石带 + 檐口
     H.setClass(CLS.stone);
     boxL(w + 0.8, 0.8, d + 0.8, cx, base + 0.4, cy, P.stoneDeep);
-    boxL(w, 6.1, d, cx, base + 3.85, cy, jit(P.stoneWarm, 0.05));
+    const wallC = jit(P.stoneWarm, 0.05);
+    boxL(w, 6.1, d, cx, base + 3.85, cy, wallC);
     boxL(w + 0.3, 0.22, d + 0.3, cx, base + 3.6, cy, P.trim);
     boxL(w + 0.6, 0.35, d + 0.6, cx, base + 6.9, cy, P.trim);
+
+    // 山墙：两坡之间的三角端墙。三棱柱，厚 0.4，只建两个三角端面
+    // （斜面与底面被屋顶和墙体遮住）。各三角面用独立顶点，computeVertexNormals
+    // 得到平法线；外端顶点按 -x 绕序、内端按 +x 绕序，正面朝外。
+    const gable = (x, zc, halfZ, yEave, yRidge, thick, color) => {
+      const x0 = x - thick / 2;
+      const x1 = x + thick / 2;
+      const z0 = zc - halfZ;
+      const z1 = zc + halfZ;
+      const p = [
+        x0, yEave, z0, x0, yEave, z1, x0, yRidge, zc,
+        x1, yEave, z0, x1, yRidge, zc, x1, yEave, z1,
+      ];
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+      g.computeVertexNormals();
+      H.setClass(CLS.stone);
+      H.addGeo(B, g, new THREE.Matrix4(), color);
+    };
 
     // 双坡屋顶：脊沿 x，脊高 base+11.4，檐口 base+6.9
     H.setClass(CLS.roof);
@@ -263,6 +283,11 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     }
     boxL(w + 1.8, 0.6, 1.2, cx, base + 11.55, cy,
       new THREE.Color(P.roofSlate).multiplyScalar(0.84).getHex());
+
+    // 两端山墙：底边落在檐口，顶点到屋脊，与墙同色
+    for (const gx of [x0, x0 + w]) {
+      gable(gx, cy, half, base + 6.9, base + 11.4, 0.4, wallC);
+    }
 
     // 两座烟囱
     H.setClass(CLS.stone);
