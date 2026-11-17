@@ -2299,17 +2299,58 @@ boot(
         geo.computeVertexNormals();
         return geo;
       };
-      const padMat = toon(0x8c4633, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 });
-      // 垫子：赭红羊毛。ex 取 0.5 是圆角方，取 0.3 就是砖头——这半档差在近景里差很多
-      const pad = part(pillowGeo(1.00, 0.130, 1.05, 40, 16, 0.50, 0.62), padMat, 0.05);
-      pad.position.set(0, 0.985, -0.45);
+      // 绗缝鼓包：做在几何上，不做在贴图上。球面 UV 会把 45° 的格子
+      // 顺着经纬线拉成长条纹——试过贴图版，垫子直接读成一块上过清漆的
+      // 木头。改成按 xz 平面的菱形格直接掰顶点：缝线压下去 2cm、格心鼓着，
+      // toon 那两三档色阶正好把这道起伏切成明暗块。
+      const quilt = (geo, S, depth) => {
+        const p = geo.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+          const u = (x + z) * Math.SQRT1_2, v = (z - x) * Math.SQRT1_2;
+          const pu = Math.sin(Math.PI * u / S), pv = Math.sin(Math.PI * v / S);
+          const bulge = pu * pu * pv * pv;           // 格心 1，缝线 0
+          const len = Math.hypot(x, y, z) || 1;
+          const d = depth * (1 - bulge);
+          p.setXYZ(i, x - (x / len) * d, y - (y / len) * d, z - (z / len) * d);
+        }
+        geo.computeVertexNormals();
+      };
+      // 垂坠：整块布按鸟背的弧度往下弯。平底盘子和「搭在背上的布」之间，
+      // 差的就是这一道弯——盘子边缘平伸出去，怎么改都像托盘。
+      const drape = (geo, k) => {
+        const p = geo.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i), z = p.getZ(i);
+          p.setY(i, p.getY(i) - k * (x * x + z * z));
+        }
+        geo.computeVertexNormals();
+      };
+      // 茜草红压到深一档：垫子是装备，不是主角。之前那档亮砖红比裙子还跳，
+      // 远看第一眼就是那只红圈；压深之后它退到背景层，裙子才站回主位。
+      // 不挂贴图：球面 UV 会把任何斜纹顺着纬线拉成一圈一圈，近看就是木纹。
+      // 这块面的织物感全部交给几何绗缝。
+      const padMat = toon(0x753f34);
+      // 垫子：茜草红羊毛。ex 取 0.5 是圆角方，取 0.3 就是砖头。
+      // 厚度压到 0.092：原来 0.130 的侧壁是个吹鼓的筒，怎么看都是泳圈。
+      // 64×32 是为了接得住绗缝——40×16 顶点间距比缝线间距还宽，压出来只剩几道坑。
+      //
+      // 平面形状：x 0.90、z 1.20，比裙摆（0.95）窄、比身高出的前后各 0.25 左右。
+      // 这样两侧的垫边藏进裙摆，布料落到垫子外面的只有前后两片——
+      // 不是套在人身上的一圈，而是压在屁股底下的一张垫子。
+      const padGeo = pillowGeo(0.90, 0.092, 1.20, 64, 32, 0.50, 0.62);
+      quilt(padGeo, 0.30, 0.026);
+      drape(padGeo, 0.05);
+      const pad = part(padGeo, padMat, 0.05);
+      pad.position.set(0, 0.980, -0.58);
       bird.add(pad);
       // 底层：同剖面、深一档的薄垫，只比羊毛垫大一圈、矮一截。
       // 试过米色——2 米宽的垫子下面压一圈米白，读成托盘和轮胎；
       // 压深之后就是「厚垫子的下缘」，不抢戏。
-      const under = part(pillowGeo(1.032, 0.075, 1.085, 40, 14, 0.50, 0.62),
-        toon(0x6f3a2c), 0.035);
-      under.position.set(0, 0.972, -0.45);
+      const underGeo = pillowGeo(0.92, 0.052, 1.24, 40, 14, 0.50, 0.62);
+      drape(underGeo, 0.05);
+      const under = part(underGeo, toon(0x552f27), 0.035);
+      under.position.set(0, 0.955, -0.58);
       bird.add(under);
       // 试过在后沿加一道「卷起的布边」：圆柱半悬在垫子轮廓外，
       // 从侧面看就是一根躺着的香蕉。垫子自己的圆角边已经够读了，删掉。
@@ -3089,7 +3130,8 @@ boot(
     // 尺寸故意不写实：卡通里「人」相对坐骑偏大，读起来才像在骑而不是被驮着。
     const MR = {
       // 配色是一组「奶油黄 + 靛蓝 + 皮革棕」：奶油黄毛衣在最上、靛蓝
-      // 裙子在下、深棕腰带把两件分开，围巾和鞍毯是同一档砖红。
+      // 裙子在下、深棕腰带把两件分开；围巾是亮一档的砖红，鞍毯压深一档，
+      // 同色系分三层，远看才不会红成一片。
       // 之前是粉毛衣 + 亮蓝裙 + 朱红围巾，三块各说各话，近看像塑料玩具。
       // 毛衣/裙子挂一层近白纹理：这两个面占了骑手的六成体积，纯色时
       // 近景就是两根塑料管。纹理均值在 0.95 以上，远看等于没加。
@@ -3101,7 +3143,9 @@ boot(
       sweater: toonC(0xf2d79a, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
       // 袖子只深一档，深多了胳膊就成另一件衣服
       sweaterD: toonC(0xe6c88a, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
-      skirt: toonC(0x4f6f9f, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
+      // 顶点色：裙摆往下压一档暗（几何那边写 color 属性），
+      // toon 把褶子的明暗抹平之后，这是布还能读出「垂」的唯一办法
+      skirt: toonC(0x4f6f9f, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020, vertexColors: true }),
       skirtD: toonC(0x3b5680, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
       skin: toonC(0xf8d6b6),
       hair: toonC(0x2b2422),            // 近黑，不是纯黑：纯黑吃掉描边
@@ -3154,23 +3198,49 @@ boot(
       rider.add(hem);
 
       // 披风下摆：一圈稍大的短筒，让轮廓不是一根光柱子。
-      // 36 段 + 按角度捏出的 9 道竖褶：近景里平筒就是一段塑料管，
+      // 36 段 + 按角度捏出的 7 道竖褶：近景里平筒就是一段塑料管，
       // 布料的体积感九成来自这些折痕，下摆也顺着褶子起伏。
-      const skirtGeo = new THREE.CylinderGeometry(0.86, 1.02, 0.60, 36);
+      // 9 道小褶在 toon 的两三档色阶下直接被抹平，读成灯罩；7 道、深度
+      // 再给到 4.5%，法线才翻得动，暗面上才看得到一道一道的布。
+      // 下摆放到 1.14：坐下去时裙摆是摊开盖在垫子上的，1.02 只比垫边宽一点，
+      // 垫子就从裙子四周露成一圈；放到 1.14，两侧的垫边被裙摆压住，
+      // 只有前后两片露出来——坐姿的轮廓才对。
+      //
+      // 裙摆还要「垂」：网格整体跟着躯干前倾 0.20，硬筒的下摆就是一个斜口，
+      // 近看像一只歪着放的桶。布是往下垂的，所以按离腰的远近把 z 方向的
+      // 落差顶回去，摆线落回水平——这是「坐着的布」和「焊在身上的筒」的分界。
+      // 同时把筒高从 0.60 收到 0.46：下摆要落在垫子面之上，不能埋进去。
+      // 72 段：7 道褶在 36 段下每道只有五个顶点，摆边会被描边切成锯齿；
+      // 段数翻倍之后褶线才是圆滑的起伏。
+      const SKIRT_H = 0.46, SKIRT_TILT = 0.20;
+      const skirtGeo = new THREE.CylinderGeometry(0.86, 1.14, SKIRT_H, 72);
+      const hemW = new Float32Array(skirtGeo.attributes.position.count);
       {
         const sp = skirtGeo.attributes.position;
+        const half = SKIRT_H * 0.5;
         for (let i = 0; i < sp.count; i++) {
           const x = sp.getX(i), y = sp.getY(i), z = sp.getZ(i);
           const ang = Math.atan2(z, x);
-          const k = 0.5 - 0.5 * Math.cos(ang * 9);
-          const r = 1 + k * 0.030;
-          sp.setXYZ(i, x * r, y + k * 0.012, z * r);
+          const k = 0.5 - 0.5 * Math.cos(ang * 7);
+          const r = 1 + k * 0.05;
+          const w = THREE.MathUtils.clamp((half - y) / SKIRT_H, 0, 1);
+          hemW[i] = w;
+          sp.setXYZ(i, x * r, y + k * 0.016 + z * r * Math.tan(SKIRT_TILT) * w, z * r);
         }
+        // 腰到摆压一道渐变（顶点色，摆边暗 14%）：toon 的色阶把褶子的明暗
+        // 抹平了，布的体积只剩轮廓在说话；摆边压深一档，至少裙摆下面
+        // 有一层自己压出来的暗，布才有「往下垂」的重量。
+        const col = new Float32Array(sp.count * 3);
+        for (let i = 0; i < sp.count; i++) {
+          const v = 1 - 0.14 * hemW[i];
+          col[i * 3] = v; col[i * 3 + 1] = v; col[i * 3 + 2] = v;
+        }
+        skirtGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
         skirtGeo.computeVertexNormals();
       }
       const skirt = part(skirtGeo, MR.skirt, 0.04);
-      skirt.position.y = 0.30;
-      skirt.rotation.x = 0.20;
+      skirt.position.y = 0.37;
+      skirt.rotation.x = SKIRT_TILT;
       rider.add(skirt);
       // 下摆随风的抖动：直接掰圆筒最下面一圈顶点。
       // 硬邦邦的一圈裙边在飞的时候是最假的地方——布是会抖的，
@@ -3180,19 +3250,17 @@ boot(
       const skirtPos = skirtGeo.attributes.position;
       updateSkirtHem = (t) => {
         for (let i = 0; i < skirtPos.count; i++) {
-          const y0 = skirtBase[i * 3 + 1];
-          // 圆柱的 y 在 ±0.30；只动下半圈，权重按 y 线性给
-          // y 从 +0.30（腰）到 -0.30（边）；越靠边权重越大
-          const w = THREE.MathUtils.clamp((0.30 - y0) / 0.60, 0, 1);
-          const k = w * w;
+          // 权重在建形时就算好了：腰 0、摆 1。不能再用 y 现算——
+          // 垂坠那一项已经改过下摆的 y，现算会把摆边读成腰。
+          const k = hemW[i] * hemW[i];
           if (k <= 0) continue;
           const ang = Math.atan2(skirtBase[i * 3 + 2], skirtBase[i * 3]);
-          const flut = Math.sin(ang * 3.0 + t * 5.2) * 0.06
-                     + Math.sin(ang * 5.0 - t * 7.3) * 0.025;
+          const flut = Math.sin(ang * 3.0 + t * 5.2) * 0.075
+                     + Math.sin(ang * 5.0 - t * 7.3) * 0.030;
           const r = 1.0 + flut * k;
           skirtPos.setXYZ(i,
             skirtBase[i * 3] * r,
-            y0 + flut * k * 0.28,
+            skirtBase[i * 3 + 1] + flut * k * 0.32,
             skirtBase[i * 3 + 2] * r);
         }
         skirtPos.needsUpdate = true;
