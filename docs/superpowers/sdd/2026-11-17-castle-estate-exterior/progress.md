@@ -43,16 +43,16 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 
 ## Tasks
 
-- [ ] Task 1: estate-data.js 纯数据与单元测试
-- [ ] Task 2: heightAt 台地混合与农田/林地掩码
-- [ ] Task 3: estate.js 骨架、台地平台、挡土墙、院墙与道路
-- [ ] Task 4: 主宅外景
-- [ ] Task 5: 琴房、游戏厅、服务建筑与下层院子
-- [ ] Task 6: 院子、井、棚架、长椅、果树与庄园树
-- [ ] Task 7: 210° 城门、仪式步道、环镇路内收、203° 服务道
-- [ ] Task 8: 镇子/树/田块排除与 RNG 回归
-- [ ] Task 9: castleTopAt 合并、步行碰撞与 QA 把手
-- [ ] Task 10: 构建号 bump、截图矩阵与性能验收
+- [x] Task 1: estate-data.js 纯数据与单元测试
+- [x] Task 2: heightAt 台地混合与农田/林地掩码
+- [x] Task 3: estate.js 骨架、台地平台、挡土墙、院墙与道路
+- [x] Task 4: 主宅外景
+- [x] Task 5: 琴房、游戏厅、服务建筑与下层院子
+- [x] Task 6: 院子、井、棚架、长椅、果树与庄园树（合并后补做，build `v`）
+- [x] ~~Task 7: 210° 城门、仪式步道、环镇路内收、203° 服务道~~（用户裁决「不建第二个门」，整体取消）
+- [x] Task 8: 镇子/树/田块排除与 RNG 回归
+- [x] Task 9: castleTopAt 合并、步行碰撞与 QA 把手（build `w`）
+- [x] Task 10: 构建号 bump、截图矩阵与性能验收（build `x`）
 
 ## Log
 - Task 1: implementer DONE (`3b39543 feat(estate): 庄园总平面数据与纯数学层`; 10/10 estate tests, npm test 33/33) — dispatched to task review
@@ -200,3 +200,9 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 - 验证：`npm test` 34/34；截图 `/tmp/estate-qa/gate-hole-close.png`（拱洞通透、木门带铁箍）、`gate-hole-wide.png`（3/4 全景）
 - 庄园正门复查：`/tmp/estate-qa/estate-gate-close.png`、`estate-gate-wide.png`——6.4m 门洞是真的通的，拱券 + 石墩 + 半开木门都在，无需改动
 - 构建号：bump 到 `20261130t`
+- 分支合并后补做（在主工作区，不在本 worktree）：Task 6 院子内容（build `v`）、Task 9 `castleTopAt` 合并与步行碰撞（build `w`）、Task 10 打磨与验收（build `x`）
+- Task 10: 处理 `fix1 minor (deferred→Task 10 打磨)` 的墙面接缝 —— 根因是描边壳按**每个盒子**放大 1.0015 倍（`finish()` 里 `o.scale.setScalar(lineScale)`，绕批次原点），相邻两段墙的壳各越界 1.2cm，交界面上就是一列竖向墨线
+- Ruling: 墙身与压顶**按段合并**成一条 box（顶面等高才合并，`topFn` 若随位置变化自动退回逐段），基脚与扶壁仍逐段 —— 代价：合并后整面墙只有一个 `jit` 色差，节奏感改由扶壁/基脚承担；`erng` 抽取次数变化，后续构件颜色微差整体换了种子位（纯视觉抖动，无功能影响）
+- 验证：`npm test` 34/34；8905 端口起改动前副本同机位对比，`tools/estate-cam.js` 新增 `wall` / `wallGraze` / `wallClose` 三个贴墙机位，`wallClose` 放大 2 倍后旧版墙面有一列竖向短墨线、新版干净；庄园仍 **2 个 mesh**，三角 31,528 → 28,696
+- 验收：截图矩阵 `overview/gate/court/service/aerial × golden` + `overview/court × afternoon` → `/tmp/estate-qa/final-*.png`；两次 `?t=4` overview SHA-1 相同（`c212e7ff…`）；固定机位整场读数 overview 326 calls / 5.45M 三角、court 439 / 5.54M、wallClose 202 / 3.18M；console 异常 0（唯一 404 是 `favicon.ico`）
+- 构建号：bump 到 `20261130x`（index.html / main.js / world.js / estate.js）

@@ -23,6 +23,12 @@
     aerial: { eye: [-35, 215], h: gy + 86.5, look: [55, 55], lh: gy + 3.5, fov: 50 },
     // 贴地掠看铺装：专门查院面共面闪烁（z-fighting）。
     paving: { eye: [37, 47], h: gy + 0.7, look: [70, 80], lh: gy + 0.05, fov: 60 },
+    // 外墙近景（站在墙外看西墙）：查 8m 分段交界处的描边墨线。
+    // 正对着看一道墙，画面里能横跨三四个分段；掠着看时接缝最扎眼。
+    wall: { eye: [-30, 44], h: gy + 4.5, look: [0, 48], lh: gy + 6, fov: 55 },
+    wallGraze: { eye: [-34, -6], h: gy + 11, look: [0, 58], lh: gy + 7, fov: 60 },
+    // 贴着墙走那种近景：8m 分段的接缝（描边壳越界 1.2cm）只有这个距离才看得清。
+    wallClose: { eye: [-6, 18], h: gy + 2, look: [0, 62], lh: gy + 2.5, fov: 60 },
   };
   const q = poses[pose] || poses.overview;
   const e = p(...q.eye);
