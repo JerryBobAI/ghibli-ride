@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { createPipeline } from './pipeline.js?v=20261125e';
 import { probeWebGL, showFallback } from './probe.js';
 import { createGovernor } from './quality.js';
-import { createPerfHud } from './perf.js?v=20261130e';
+import { createPerfHud } from './perf.js?v=20261130f';
 import { RNG } from './rng.js';
 import { createNoise } from './noise.js';
 
@@ -243,6 +243,54 @@ export async function boot(options, build) {
   let last = performance.now();
   let painted = false;
 
+  // ── 自适应锁帧 ──────────────────────────────────────────────────
+  // 真机实测的形态是：冷机 60fps，飞一会儿掉到 15~25 并**来回抖**，锁屏放凉
+  // 回来又是 60——和设备温度同步，与场景内容、相机朝向都无关（掉帧时甚至
+  // 没在看城堡）。这是 GPU 长时间满负荷发热 → 降频 → 回落的循环。
+  // 做法：持续低帧若干秒后把帧率上限钉住，帧间隔翻倍，GPU 有了空转间隙，
+  // 发热慢一个档，抖动消失。只在调用方传 `frameCap` 时生效（本项目只有
+  // 移动端传，桌面交给 vsync）。
+  const fcap = options.frameCap || null;
+  const fcWarm = fcap ? (fcap.warmupSec ?? 4) * 1000 : 0;
+  const fcHold = fcap ? (fcap.holdSec ?? 3) * 1000 : 0;
+  const fcMinFps = fcap ? (fcap.minFps ?? 24) : 0;
+  const fcCapFps = fcap ? (fcap.capFps ?? 30) : 0;
+  const fcInterval = fcCapFps ? 1000 / fcCapFps : 0;
+  let fcLocked = false;
+  let fcStart = -1;
+  let fcLowFor = 0;
+  let fcWinSum = 0;
+  let fcWinN = 0;
+  let fcLastWin = 0;
+
+  function frameCapReset() {
+    fcLocked = false;
+    fcStart = -1;
+    fcLowFor = 0;
+    fcWinSum = 0;
+    fcWinN = 0;
+    fcLastWin = 0;
+    perfHud?.setNote('');
+  }
+
+  // 每 1 秒结算一个窗口：平均帧率低于 minFps 就累计「低帧时长」，
+  // 累计够 holdSec 才锁——偶发的一次卡顿不该把上限钉死。
+  function frameCapWatch(now, raw) {
+    if (fcStart < 0) { fcStart = now; fcLastWin = now; return; }
+    if (now - fcStart < fcWarm) return;
+    if (raw > 0 && raw < 400) { fcWinSum += raw; fcWinN++; }
+    if (now - fcLastWin < 1000) return;
+    const avgMs = fcWinSum / Math.max(1, fcWinN);
+    fcWinSum = 0;
+    fcWinN = 0;
+    fcLastWin = now;
+    fcLowFor = (avgMs > 1000 / fcMinFps) ? fcLowFor + 1000 : 0;
+    if (fcLowFor >= fcHold && fcInterval) {
+      fcLocked = true;
+      perfHud?.setNote(`锁 ${fcCapFps}`);
+    }
+  }
+
   // 撤加载屏的时机：等**首帧真正画完**。着色器编译、阴影贴图首渲、
   // 首帧的 mipmap/环境准备全发生在第一帧里；之前这里是建完场景就
   // `ready`，加载屏 0.7s 淡出的过程正好把「空白 → 首帧 → 首次阴影」
@@ -257,7 +305,11 @@ export async function boot(options, build) {
 
   function frame(now) {
     const raw = now - last;
+    // 锁帧后按间隔丢帧。`last` 不推进，真正出帧时拿到的是完整间隔，
+    // 所以 dt 与各处的帧时长统计都还是对的（角标会读成 30fps / 33ms）。
+    if (fcLocked && raw < fcInterval - 1.5) return;
     last = now;
+    if (fcap && !fcLocked) frameCapWatch(now, raw);
     const dt = Math.min(raw / 1000, 0.05);
     elapsed += dt;
     controller.update?.(elapsed, dt, ctx);
@@ -290,5 +342,15 @@ export async function boot(options, build) {
   }
 
   window.__demo = { ctx, controller, pipeline, renderer, camera, scene, governor, perfHud };
+  // 锁帧状态给 QA 脚本读。注意自然判定路径在桌面上验不出来：这台机器是 GPU
+  // 受限，把 CPU 拖慢 8 倍 rAF 仍满帧，低帧只会在真机降频时出现。所以锁帧
+  // 机制本身用 forceSlow() 验（帧间隔是否真的翻倍、dt 是否仍正确）。
+  window.__framecap = {
+    get locked() { return fcLocked; },
+    get capFps() { return fcCapFps; },
+    reset: frameCapReset,
+    // 测试用：跳过观测窗口直接锁上，省得真去把页面拖慢几十秒
+    forceSlow() { if (fcInterval) { fcLocked = true; perfHud?.setNote(`锁 ${fcCapFps}`); } return fcLocked; },
+  };
   return window.__demo;
 }
