@@ -7,7 +7,7 @@
 // 城堡/民居/树用「模板几何 + 实例变换」合批。
 import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
-import { buildYardGrass } from './yardGrass.js?v=20261130d';
+import { buildYardGrass } from './yardGrass.js?v=20261130e';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。

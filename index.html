@@ -221,6 +221,7 @@
       <div class="help-row help-kb"><span class="help-key">,</span><span class="help-dsc">设置 · 声音 / 视角 / 手感 / 录制</span></div>
       <div class="help-row help-kb"><span class="help-key">M</span><span class="help-dsc">配乐开关</span></div>
       <div class="help-row help-touch"><span class="help-key">右上「设置」</span><span class="help-dsc">声音 / 视角 / 手感 / 录制</span></div>
+      <div class="help-row"><span class="help-key">点左上标题</span><span class="help-dsc">性能角标（fps / 帧时长 / 分辨率 / 降档）</span></div>
     </div>
     <div class="help-grp">
       <div class="help-grp-k">截图 / 录制</div>
@@ -428,6 +429,13 @@ input, textarea, [contenteditable] {
   top: calc(12px + var(--sat));
   left: calc(10px + var(--sal));
   bottom: auto;
+  /* 标题现在是性能角标的开关。.hud 基类是 pointer-events:none（整页靠 canvas
+     拖拽），这里必须自己接事件；触屏上要压掉长按放大镜与文字选中。 */
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* 左上角压着的是一片**亮天**，不是深色地面：站点的 cream 色文字在那上面
    本来就没有亮度差，全靠阴影把字从背景里抠出来。而 h1 那层 0 2px 24px 的
@@ -1460,6 +1468,6 @@ body.is-cine #scene { pointer-events: none; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261130d"></script>
+<script type="module" src="./main.js?v=20261130g"></script>
 </body>
 </html>
