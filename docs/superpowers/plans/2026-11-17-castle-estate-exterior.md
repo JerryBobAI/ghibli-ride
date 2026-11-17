@@ -17,6 +17,7 @@
 - **坐标系**：总平面 `x` 向右（SSW），`y` 向下（WNW）；世界角 **210°**；`siteToWorld` / `worldToSite` 是唯一换算入口。建筑在庄园根节点内用总平面坐标直接摆，根节点 `rotation.y = -120°`。
 - **台地标高**：上 128.5m、中 124.5m、下 118m；台地之间挡土墙 4m / 6.5m。四周外边界是**填方**（实测最深约 12m），院墙兼作挡土墙，墙脚逐段下到 `groundAtSite − 1`，台面上再露 2.2m。
 - **性能**：庄园外景 ≤ 40 draw calls、≤ 120k 三角形；所有几何按类别塞进一个顶点色批次，`finish` 只产生主体 + 描边两个 mesh。
+- **预览服务器**：本 worktree 用 `node tools/serve.mjs 8901`（8900 服务的是主工作区，打过去看到的是旧分支）。所有 `tools/shot.mjs` 调用必须带 `SHOT_BASE=http://localhost:8901`——漏了会静默截到旧代码。
 - **截图**：全部 headless Chrome（`tools/shot.mjs`），不弹前台窗口；QA 图只贴路径，不主动 `open`。
 - **提交**：每个 Task 末尾单独 commit；不把主工作区已有的未提交改动混进庄园提交。每条提交说明末尾必须带一行 `Co-Authored-By: Claude Code <noreply@anthropic.com>`（各 Task 的提交命令已写好）。
 - **语言**：代码注释、提交说明用简体中文；技术标识保留原文。
@@ -604,7 +605,7 @@ node tools/serve.mjs 8900
 另开一个 shell。Task 2 时 `world.estate` 还没建，eval 里用数据层同一套映射公式：
 
 ```bash
-node tools/shot.mjs 'index.html?pose=overview' /tmp/estate-qa/task2-height.png --t=0 \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview' /tmp/estate-qa/task2-height.png --t=0 \
   --eval='(()=>{const w=window.__world;const C={x:Math.cos(210*Math.PI/180)*485.5,z:Math.sin(210*Math.PI/180)*485.5};const U={x:Math.cos(120*Math.PI/180),z:Math.sin(120*Math.PI/180)};const V={x:Math.cos(210*Math.PI/180),z:Math.sin(210*Math.PI/180)};const s=(x,y)=>({x:C.x+(x-55)*U.x+(y-77.5)*V.x,z:C.z+(x-55)*U.z+(y-77.5)*V.z});const g=(x,y)=>{const p=s(x,y);return w.heightAt(p.x,p.z)};return {upper:g(55,20),middle:g(55,70),lower:g(55,120),stair1:g(55,45),stair2:g(55,100.5),entry:g(55,-5.5),outside:g(55,-20)}})()'
 ```
 
@@ -940,13 +941,20 @@ import { buildEstate } from './estate.js?v=20261130j';
 
 ```bash
 mkdir -p /tmp/estate-qa
-node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
   /tmp/estate-qa/task3-overview.png --t=0 --evalFile=tools/estate-cam.js
-node tools/shot.mjs 'index.html?pose=aerial&light=afternoon&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=aerial&light=afternoon&season=summer&weather=clear' \
   /tmp/estate-qa/task3-aerial.png --t=0 --evalFile=tools/estate-cam.js
 ```
 
 检查：三级平台不悬空——**重点看左侧和下沿外侧**，院墙必须一路落到自然地面，不能露出台板底面；挡土墙连续；院墙三个门洞（主门/左服务门/右车行口）与两处大台阶都通；入口大台阶落在环镇路上；没有地形穿台。只贴路径，不主动 `open`。
+
+> **实现后补充（fix round 1 裁决，2026-11-17）**：以下 4 条已成 Task 3 的一部分，后续任务在此基础上继续：
+> 1. 外墙墙基必须**在轮廓外 2m** 采样自然地面（`groundAtSite` 走 `heightAt`，轮廓内返回台地标高，贴边采样会把 8~12m 填方读成 0）。
+> 2. `finish` 的描边壳按 batch 原点缩放，绝对标高的 batch 会被抬高约 0.19m 盖住薄板；收尾统一 `geometry.translate(0,-118,0)` + `mesh.position.y = 118` 再进 root。
+> 3. `world.js` 地形网格在庄园轮廓内取 `terraceHeightAt(siteY) - 0.5`（躺在 0.6m 台板厚度里），`heightAt` 语义不变；院内大台阶因此改实心箱体。
+> 4. `archGeo` 是「封死的窗/门」惯例，门洞要用楔形块拼拱环 + 木过梁，不能整块 D 形板。
+
 
 - [ ] **Step 5: 提交**
 
@@ -1104,9 +1112,9 @@ git commit -m "feat(estate): 台地平台、挡土墙、院墙与入口大台阶
 - [ ] **Step 3: 截图检查正立面与院子侧**
 
 ```bash
-node tools/shot.mjs 'index.html?pose=gate&light=golden&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=gate&light=golden&season=summer&weather=clear' \
   /tmp/estate-qa/task4-gate.png --t=0 --evalFile=tools/estate-cam.js
-node tools/shot.mjs 'index.html?pose=court&light=golden&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=court&light=golden&season=summer&weather=clear' \
   /tmp/estate-qa/task4-court.png --t=0 --evalFile=tools/estate-cam.js
 ```
 
@@ -1321,9 +1329,9 @@ git commit -m "feat(estate): 主宅外景体量、屋顶、门廊与阳台" \
 - [ ] **Step 3: 截图检查**
 
 ```bash
-node tools/shot.mjs 'index.html?pose=court&light=golden&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=court&light=golden&season=summer&weather=clear' \
   /tmp/estate-qa/task5-court.png --t=0 --evalFile=tools/estate-cam.js
-node tools/shot.mjs 'index.html?pose=service&light=afternoon&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=service&light=afternoon&season=summer&weather=clear' \
   /tmp/estate-qa/task5-service.png --t=0 --evalFile=tools/estate-cam.js
 ```
 
@@ -1497,9 +1505,9 @@ git commit -m "feat(estate): 琴房、游戏厅、工坊、洗车间、水塔与
 - [ ] **Step 4: 截图检查**
 
 ```bash
-node tools/shot.mjs 'index.html?pose=court&light=golden&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=court&light=golden&season=summer&weather=clear' \
   /tmp/estate-qa/task6-court.png --t=0 --evalFile=tools/estate-cam.js
-node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
   /tmp/estate-qa/task6-overview.png --t=0 --evalFile=tools/estate-cam.js
 ```
 
@@ -1738,9 +1746,9 @@ git commit -m "feat(estate): 院子井台、棚架、绿篱、果树与外围树
 - [ ] **Step 8: 截图检查**
 
 ```bash
-node tools/shot.mjs 'index.html?pose=gate&light=golden&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=gate&light=golden&season=summer&weather=clear' \
   /tmp/estate-qa/task7-gate.png --t=0 --evalFile=tools/estate-cam.js
-node tools/shot.mjs 'index.html?pose=service&light=afternoon&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=service&light=afternoon&season=summer&weather=clear' \
   /tmp/estate-qa/task7-service.png --t=0 --evalFile=tools/estate-cam.js
 ```
 
@@ -1809,7 +1817,7 @@ git commit -m "feat(estate): 210°城门、仪式步道、环镇路内收与203�
 - [ ] **Step 4: 验证庄园外没变**
 
 ```bash
-node tools/shot.mjs 'index.html?pose=overview&light=afternoon&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview&light=afternoon&season=summer&weather=clear' \
   /tmp/estate-qa/task8-check.png --t=0 --evalFile=tools/estate-cam.js
 npm test
 ```
@@ -1898,7 +1906,7 @@ import {
 - [ ] **Step 4: headless 功能检查**
 
 ```bash
-node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
   /tmp/estate-qa/task9-state.png --t=0 \
   --eval='(()=>{const e=window.__estate;const s=(x,y)=>{const p=e.siteToWorld(x,y);return {blocked:e.blocked(p.x,p.z),top:e.topAt(p.x,p.z),ground:window.__world.heightAt(p.x,p.z)}};return {main:s(55,19),court:s(55,60),wall:s(30,42),stair:s(55,45),gate:s(55,0)}})()'
 ```
@@ -1993,7 +2001,7 @@ done
 `tools/estate-cam.js` 的 eval 返回值里带的是**整帧** `calls` / `tris`。庄园的增量要单独量：同机位渲染两次，一次隐藏庄园根节点，差值就是庄园成本。
 
 ```bash
-node tools/shot.mjs 'index.html?pose=aerial&light=golden&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=aerial&light=golden&season=summer&weather=clear' \
   /tmp/estate-qa/task10-perf.png --t=0 \
   --eval='(()=>{const d=window.__demo;const w=window.__world;d.controller.update=()=>{};if(d.controller.bird)d.controller.bird.visible=false;d.pipeline.render(0);const full={calls:d.renderer.info.render.calls,tris:d.renderer.info.render.triangles};w.estate.group.visible=false;d.pipeline.render(0);const base={calls:d.renderer.info.render.calls,tris:d.renderer.info.render.triangles};w.estate.group.visible=true;return {full,base,estate:{calls:full.calls-base.calls,tris:full.tris-base.tris}}})()'
 ```
@@ -2004,9 +2012,9 @@ node tools/shot.mjs 'index.html?pose=aerial&light=golden&season=summer&weather=c
 - [ ] **Step 5: 确定性复验**
 
 ```bash
-node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
   /tmp/estate-qa/det-a.png --t=4 --evalFile=tools/estate-cam.js
-node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
+SHOT_BASE=http://localhost:8901 node tools/shot.mjs 'index.html?pose=overview&light=golden&season=summer&weather=clear' \
   /tmp/estate-qa/det-b.png --t=4 --evalFile=tools/estate-cam.js
 shasum /tmp/estate-qa/det-a.png /tmp/estate-qa/det-b.png
 ```
