@@ -3204,12 +3204,15 @@ boot(
       // 深赭黄在背光那一侧整块沉下去，跟亮奶油色的大鸟差出两个档，
       // 远看就是人身上压了一块黑影。浅奶油黄把明度抬回场景这一档；
       // 珊瑚粉试过，又回到「胳膊像没穿衣服」的老问题。
+      // 色相再往象牙白收一档（0xf2d79a → 0xf2dfc8）：黄奶油和鸟身的
+      // 黄奶油是同一个色相，黄金时刻的暖光一照，人和鸟又糊成一个金色块；
+      // 象牙白在暖光里保住自己的身份，午后也不会脏。
       // 躯干挂顶点色渐变（见下方 torso）：后背是一大块正对镜头的浅色面，
       // toon 的色阶和针织贴图都在这块上抹平，需要一点「肩亮腰沉」的
       // 几何明暗把布的体积托起来。
-      sweater: toonC(0xf2d79a, { map: knitTex, bumpMap: knitTex, bumpScale: 0.038, vertexColors: true }),
+      sweater: toonC(0xf2dfc8, { map: knitTex, bumpMap: knitTex, bumpScale: 0.038, vertexColors: true }),
       // 袖子只深一档，深多了胳膊就成另一件衣服
-      sweaterD: toonC(0xe6c88a, { map: knitTex, bumpMap: knitTex, bumpScale: 0.038 }),
+      sweaterD: toonC(0xe8d3b4, { map: knitTex, bumpMap: knitTex, bumpScale: 0.038 }),
       // 顶点色：裙摆往下压一档暗（几何那边写 color 属性），
       // toon 把褶子的明暗抹平之后，这是布还能读出「垂」的唯一办法
       skirt: toonC(0x4f6f9f, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020, vertexColors: true }),
