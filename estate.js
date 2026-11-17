@@ -78,7 +78,11 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
           const mx = axis === 'x' ? mid : fixed;
           const my = axis === 'x' ? fixed : mid;
           const top = topFn(mid);
-          const gy = groundAtSite(mx, my) - 1.0;
+          // 墙基要读**轮廓外**的自然地面：轮廓内 heightAt 一律返回台地标高，
+          // 贴边采样会把 8~12m 的填方高差读成 0，整圈外墙悬空。
+          const nx = axis === 'x' ? mx : (fixed === 0 ? -2 : SITE.w + 2);
+          const ny = axis === 'x' ? (fixed === 0 ? -2 : SITE.d + 2) : my;
+          const gy = groundAtSite(nx, ny) - 1.0;
           const h = Math.max(1.2, top - gy);
           const run = (s1 - s0) + 0.1;
           if (axis === 'x') {
@@ -110,8 +114,10 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
         const t = (i + 1) / steps;
         const top = s.h0 + (s.h1 - s.h0) * t;
         // 踏步从 y0（高侧）向 y1（低侧）铺，高度与位置同向下坡。
-        boxL(s.x1 - s.x0, 0.5, dy + 0.04,
-          (s.x0 + s.x1) / 2, top - 0.25, s.y0 + dy * (i + 0.5), P.stoneCool);
+        // 踏步做成实心箱体：宫内地形已压到台板以下，0.5m 薄板会悬空。
+        const bot = s.h1 - 0.4;
+        boxL(s.x1 - s.x0, top - bot, dy + 0.04,
+          (s.x0 + s.x1) / 2, (top + bot) / 2, s.y0 + dy * (i + 0.5), P.stoneCool);
       }
       const drop = s.h0 - s.h1;
       const rx = Math.atan2(drop, s.y1 - s.y0);
@@ -130,8 +136,17 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       boxL(1.6, 4.6, 1.6, x, 130.8, 0, P.stoneWarm);
       boxL(2.0, 0.35, 2.0, x, 133.2, 0, P.trim);
     }
-    H.addGeo(B, H.archGeo(5.2, 3.4, 0.9), H.xf(55, 128.5, -0.3, 0, 0), P.winDark);
-    H.addGeo(B, H.archGeo(6.0, 3.8, 0.8), H.xf(55, 128.5, -0.2, 0, 0), P.trim);
+    // 拱券用楔形块拼成环，洞口保持通透——能透过门看到里面的院子。
+    const archRing = (cx, spring, span, thick, depth, z, color, n) => {
+      const rr = span / 2 + thick / 2;
+      for (let i = 0; i < n; i++) {
+        const am = (Math.PI * (i + 0.5)) / n;
+        const seg = 2 * rr * Math.sin(Math.PI / n / 2) + 0.05;
+        boxL(seg, thick, depth, cx + Math.cos(am) * rr, spring + Math.sin(am) * rr, z,
+          color, 0, am + Math.PI / 2);
+      }
+    };
+    archRing(55, 129.9, 6.4, 0.45, 1.0, -0.15, P.trim, 9);
     H.setClass(CLS.wood);
     boxL(0.2, 2.8, 2.6, 53.2, 129.9, -0.8, P.barkDark);
     boxL(0.2, 2.8, 2.6, 56.8, 129.9, -0.8, P.barkDark);
@@ -141,7 +156,9 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       boxL(1.4, 3.8, 1.4, 0, 119.9, y, P.stoneWarm);
       boxL(1.8, 0.3, 1.8, 0, 122.0, y, P.trim);
     }
-    H.addGeo(B, H.archGeo(4.2, 3.0, 0.8), H.xf(0.4, 118.2, 129, 0, Math.PI / 2), P.winDark);
+    H.setClass(CLS.wood);
+    boxL(1.2, 0.45, 5.6, 0, 120.5, 129, P.barkDark);
+    H.setClass(CLS.stone);
 
     // 右车行口：5m 洞口 + 木梁
     for (const y of [126, 131]) {
@@ -209,6 +226,14 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
 
   H.setClass(CLS.stone);
   const mesh = H.finish(B, MAT.v, 1.0015, outlineMat);
+  // finish 的描边壳按 batch 局部原点缩放。这个 batch 的 y 是绝对标高
+  // （118~143），1.0015 会把朝上的壳面抬高约 0.19m，正好盖住 0.12/0.14m
+  // 的路板与院铺——整片院子读成墨蓝。把几何压到基准标高再抬回 mesh，
+  // 同一处偏移量就只剩 1cm 量级。
+  const BASE_Y = 118;
+  mesh.geometry.translate(0, -BASE_Y, 0);
+  mesh.geometry.computeBoundingSphere();
+  mesh.position.y = BASE_Y;
   root.add(mesh);
 
   return {

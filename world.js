@@ -8,7 +8,10 @@
 import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
 import { buildYardGrass } from './yardGrass.js?v=20261130e';
-import { estateGroundAt, estateAt, estatePathAt } from './estate-data.js?v=20261130j';
+import {
+  estateGroundAt, estateAt, estatePathAt,
+  estateContains, worldToSite, terraceHeightAt,
+} from './estate-data.js?v=20261130j';
 import { buildEstate } from './estate.js?v=20261130j';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
@@ -873,7 +876,14 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       for (let j = 0; j <= SEG; j++) {
         const a = (j / SEG) * TAU;
         const x = Math.cos(a) * r, z = Math.sin(a) * r;
-        pos.push(x, heightAt(x, z), z);
+        // 宫内地形的取高不能跟台板面持平：heightAt 在宫内返回台地/坡道标高，
+        // 与 0.6m 台板顶面共面会逐面 z-fighting，楼梯坡道段还会从下方台板里
+        // 穿出来（实测高出 3~4m，截图上是横穿院子的绿色楔形）。地形网格压到
+        // 「覆盖该点的台板顶面」以下 0.5m，正好躺在 0.6m 台板厚度里；
+        // heightAt 本身不变（骑手走的是台板面）。
+        let y = heightAt(x, z);
+        if (estateContains(x, z)) y = terraceHeightAt(worldToSite(x, z).y) - 0.5;
+        pos.push(x, y, z);
       }
     }
     // 绕序决定法线朝上还是朝下。极坐标里「环内角 + 环外角」的先后一写反，
