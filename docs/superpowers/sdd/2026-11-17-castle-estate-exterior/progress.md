@@ -215,3 +215,8 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 - 上鸟 / 下鸟（build `zb`）：F 键 + 右下角「下鸟 / 上鸟」按钮（仅 `ground` 相位显示）。复用落地走路积分，把每帧结果从 `bird` 换投到 `walker`；相机引入 `_camFocus`（空中恒等 `bird.position`），地面按人手尺度缩挂距 ×0.36 并加半径 5.5m 的鸟体圆柱避让；`setRiderPose(stand)` 手臂 −1.02 → −2.75（本地 +Y 是手的朝向）、腿 0.40 → 0.07；围巾挂在鸟局部坐标里，下鸟只能隐藏
 - 关键坑：鸟的 `position`/`quaternion` 每帧被飞行块写回航线点，下鸟后不钉住就瞬移 776m —— 用 `birdPark`/`birdParkQ` 每帧钉回；`remount` 后 `groundWalkInit` 必须置 `true`，否则下一次按键按「第一次走路」重取起点
 - 验收：`npm test` 35/35；CDP 全流程（落地 → 下鸟走 12m → 走回 → 上鸟 → 走远点起飞被拒 → 走回点起飞进 `ascend`、`mounted` 自动恢复）零 JS 异常
+- 上下鸟过场 + 人形尺度（build `zd`）：`MOUNT_DUR 1.05s` 的 `mountPath` 弧线 + `updateMountTween`，不再瞬移；`WALK_SCALE 0.45`（人形 1.74m）修「落地人是巨人」；站姿改髋关节组驱动，走路上肢反相摆臂（`groundStride` 相位｜`standDir` slerp 让马尾顺行走方向）
+- 房间可进入（build `zf`）：建筑由整块实心盒改成四片 `WALL_T=0.6` 墙 + 门洞 + 过梁（`wallShell`），五栋门扇全部改成垂直墙面的敞开状态；`estateBlocked` 分带（室内/门洞可走、墙带阻挡）；`estateFloorAt` 给室内地坪，走路高度改走 `walkGroundAt`（否则 `groundAt` 在建筑轮廓内返回屋顶）
+- 相机：室内用线段出界参数把机位收到室内矩形（离墙 0.3m）与吊顶 −0.35m 以下，`roomW` λ=7 渐入渐出；室外把落进建筑轮廓的机位二分拉回轮廓边
+- 室内铺装（计划外，用户示意不着急）：木地板／暖色吊顶／顶梁／主厅柱列与地毯 + 一盏跟随的暖色 `PointLight`，室内不再是冷灰雾
+- 验收：`npm test` 36/36；CDP 闭环走路穿后门进屋（`room='main'`、机位 camD 3.8→8.7）、室内截图 `/tmp/ghibli-room2-*.png`、走出门回院子，零 JS 异常

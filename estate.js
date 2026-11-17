@@ -5,8 +5,9 @@ import {
   SITE, ROT_Y, ESTATE_Y, siteToWorld, worldToSite, BUILDINGS, DOORS, ROADS,
   TERRACES, ENTRY_STAIR, COURTYARD, WELL, PERGOLA, BENCHES,
   FRUIT_TREES, WATER_TOWER, estateBlocked,
-  estateTopAtSite, estateContains,
-} from './estate-data.js?v=20261130y';
+  estateTopAtSite, estateContains, estateRoomAt, estateFloorAt,
+  WALL_T, BUILDING_OPENINGS,
+} from './estate-data.js?v=20261130z';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 7, 5);
@@ -31,6 +32,83 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
   const groundAtSite = (x, y) => {
     const p = plane(x, y);
     return H.heightAt(p.x, p.z);
+  };
+
+  // 外墙：四片墙 + 门洞。原先每栋建筑是一整块实心盒子，人是进不去的；
+  // 换成「洞口处断开、上面补过梁」的一圈墙之后，外观（色、描边、檐口、
+  // 窗、屋顶）一点不变，中间空出来能走进去。墙厚统一 WALL_T。
+  const wallShell = (b, y0, y1, color) => {
+    const t = WALL_T;
+    const sides = [
+      { side: 'y0', along: 'x', fixed: b.y + t / 2, a0: b.x, a1: b.x + b.w },
+      { side: 'y1', along: 'x', fixed: b.y + b.d - t / 2, a0: b.x, a1: b.x + b.w },
+      { side: 'x0', along: 'z', fixed: b.x + t / 2, a0: b.y + t, a1: b.y + b.d - t },
+      { side: 'x1', along: 'z', fixed: b.x + b.w - t / 2, a0: b.y + t, a1: b.y + b.d - t },
+    ];
+    const seg = (s, from, to, sy0, sy1) => {
+      const len = to - from;
+      if (len < 0.06 || sy1 - sy0 < 0.06) return;
+      const mid = (from + to) / 2;
+      const cy = (sy0 + sy1) / 2;
+      if (s.along === 'x') boxL(len, sy1 - sy0, t, mid, cy, s.fixed, color);
+      else boxL(t, sy1 - sy0, len, s.fixed, cy, mid, color);
+    };
+    for (const s of sides) {
+      const origin = s.along === 'x' ? b.x : b.y;
+      const list = (BUILDING_OPENINGS[b.id] || [])
+        .filter((o) => o.side === s.side)
+        .map((o) => ({
+          lo: origin + o.at - o.w / 2,
+          hi: origin + o.at + o.w / 2,
+          top: Math.min(y0 + o.h, y1),
+        }))
+        .sort((p, q) => p.lo - q.lo);
+      let cur = s.a0;
+      for (const o of list) {
+        const lo = Math.max(s.a0, o.lo);
+        const hi = Math.min(s.a1, o.hi);
+        if (hi <= lo) continue;
+        seg(s, cur, lo, y0, y1);
+        seg(s, lo, hi, o.top, y1);               // 过梁：洞口上沿到墙顶
+        cur = Math.max(cur, hi);
+      }
+      seg(s, cur, s.a1, y0, y1);
+    }
+  };
+
+  // 室内：木地板 + 顶棚 + 顶梁。原先屋里只有台基顶（深石色）和一层石带底面，
+  // 四面墙吃不到太阳，只剩蓝灰天光——进门那一屏是一片冷灰雾，读不出「有顶有地」。
+  // 这里只铺几何（地板/顶棚/梁），灯在主循环里：一盏跟着人走的暖色点光
+  // （见 main.js 的 roomLamp），几何这边不引入光源。
+  // 地板条数按短边 1.7m 一档，深浅交替，靠近看是板缝不是一整块色块。
+  const insideFit = (b, floorY, ceilY) => {
+    const t = WALL_T + 0.02;
+    const x0 = b.x + t;
+    const x1 = b.x + b.w - t;
+    const y0 = b.y + t;
+    const y1 = b.y + b.d - t;
+    const w = x1 - x0;
+    const d = y1 - y0;
+    const cx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2;
+    const n = Math.max(2, Math.round(d / 1.7));
+    const step = d / n;
+    const lite = new THREE.Color(P.bark).multiplyScalar(1.22).getHex();
+    H.setClass(CLS.wood);
+    for (let i = 0; i < n; i++) {
+      boxL(w, 0.06, step - 0.05, cx, floorY + 0.03, y0 + step * (i + 0.5),
+        i % 2 ? P.bark : lite);
+    }
+    H.setClass(CLS.stone);
+    boxL(w, 0.08, d, cx, ceilY - 0.04, cy, 0xe3ceac);
+    // 顶梁压在天花板下面：屋里抬头是深色横梁，不是一块平整白板
+    H.setClass(CLS.wood);
+    const beams = Math.max(2, Math.round(Math.max(w, d) / 6));
+    for (let i = 0; i < beams; i++) {
+      const u = (i + 0.5) / beams;
+      if (w >= d) boxL(0.34, 0.34, d - 0.2, x0 + w * u, ceilY - 0.26, cy, P.barkDark);
+      else boxL(w - 0.2, 0.34, 0.34, cx, ceilY - 0.26, y0 + d * u, P.barkDark);
+    }
   };
 
   function buildPlatforms() {
@@ -257,9 +335,20 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     H.setClass(CLS.stone);
     boxL(w + 0.8, 0.8, d + 0.8, cx, base + 0.4, cy, P.stoneDeep);
     const wallC = jit(P.stoneWarm, 0.05);
-    boxL(w, 4.1, d, cx, base + 2.85, cy, wallC);
+    // 1F 是空心的：前后各开一个门洞，人能从正门进、从后门出。
+    wallShell(b, base + 0.8, base + 4.9, wallC);
     boxL(w + 0.3, 0.3, d + 0.3, cx, base + 5.05, cy, P.trim);
     boxL(w, 3.7, d, cx, base + 7.05, cy, wallC);
+    insideFit(b, b.floor, b.ceil);
+    // 大厅两列柱 + 地毯：52×27 的空厅子只铺地板还是像仓库，
+    // 柱列是「这是个大厅」最省的一条线索；地毯给出尺度参照（人能站在上面）。
+    H.setClass(CLS.stone);
+    for (const x of [39, 47, 63, 71]) {
+      for (const y of [7.7, 32.3]) boxL(0.7, 4.1, 0.7, x, base + 0.8 + 2.05, y, P.trim);
+    }
+    H.setClass(CLS.ground);
+    boxL(16, 0.04, 9, cx, base + 0.88, cy, 0x9c4f3a);
+    boxL(14.6, 0.02, 7.6, cx, base + 0.91, cy, 0xc07a52);
     boxL(w + 0.6, 0.4, d + 0.6, cx, base + 9.1, cy, P.trim);
 
     // 山墙：两坡之间的三角端墙。三棱柱，厚 0.4，只建两个三角端面
@@ -362,10 +451,12 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       boxL(1.0, 0.3, 1.0, x, base + 4.55, 4.4, P.trim);
     }
     boxL(17, 0.3, 3.2, cx, base + 4.9, 5.0, P.roofSlate);
+    // 双开门两扇都开着：门扇垂直于墙立在外廊侧，洞口是穿得过去的。
     H.setClass(CLS.wood);
-    boxL(2.4, 3.1, 0.22, cx, base + 2.35, 5.88, P.barkDark);
+    boxL(0.18, 3.1, 1.15, cx - 1.25, base + 2.35, 5.42, P.barkDark);
+    boxL(0.18, 3.1, 1.15, cx + 1.25, base + 2.35, 5.42, P.barkDark);
     H.setClass(CLS.accent);
-    boxL(0.14, 0.14, 0.1, cx + 0.8, base + 2.35, 5.74, P.gold);
+    boxL(0.14, 0.14, 0.1, cx + 1.36, base + 2.35, 5.05, P.gold);
     H.setClass(CLS.stone);
     for (let i = 0; i < 2; i++) {
       boxL(8, 0.18, 0.6, cx, base + 0.09 + i * 0.18, 3.3 + i * 0.55, P.stoneCool);
@@ -379,7 +470,9 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     }
     boxL(12, 0.12, 0.14, cx, base + 1.6, y0 + d + 4, P.barkDark);
     H.setClass(CLS.accent);
-    boxL(3.0, 2.9, 0.2, cx, base + 2.25, y0 + d + 0.04, P.winWarm);
+    // 中间那扇拆成两片开着的玻璃门（往露台方向开），两侧固定玻璃留着。
+    boxL(0.16, 2.9, 1.4, cx - 1.55, base + 2.25, y0 + d + 0.7, P.winWarm);
+    boxL(0.16, 2.9, 1.4, cx + 1.55, base + 2.25, y0 + d + 0.7, P.winWarm);
     boxL(1.6, 2.9, 0.2, cx - 3.4, base + 2.25, y0 + d + 0.04, P.winWarm);
     boxL(1.6, 2.9, 0.2, cx + 3.4, base + 2.25, y0 + d + 0.04, P.winWarm);
     H.setClass(CLS.stone);
@@ -407,7 +500,9 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       const cx = 19, cy = 59, base = ESTATE_Y;
       H.setClass(CLS.stone);
       boxL(14.6, 0.6, 14.6, cx, base + 0.3, cy, P.stoneDeep);
-      boxL(14, 4.2, 14, cx, base + 0.6 + 2.1, cy, jit(P.stoneWarm, 0.04));
+      const bm = BUILDINGS.find((v) => v.id === 'music');
+      wallShell(bm, base + 0.6, base + 4.8, jit(P.stoneWarm, 0.04));
+      insideFit(bm, bm.floor, bm.ceil);
       boxL(14.4, 0.3, 14.4, cx, base + 4.8, cy, P.trim);
       H.setClass(CLS.roof);
       H.addGeo(B, H.coneGeo(10.4, 5.2, 8), H.xf(cx, base + 4.8 + 2.6, cy), P.roof);
@@ -420,9 +515,9 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       }
       H.setClass(CLS.accent);
       boxL(2.2, 1.8, 0.16, cx, base + 2.9, 66.06, P.winWarm);
-      // 东门 + 两级石阶
+      // 东门（门扇往外开着，洞口通到屋里）+ 两级石阶
       H.setClass(CLS.wood);
-      boxL(0.2, 2.6, 1.4, 26.04, base + 1.3, 59, P.barkDark);
+      boxL(1.3, 2.6, 0.18, 26.7, base + 1.3, 58.2, P.barkDark);
       H.setClass(CLS.stone);
       boxL(1.2, 0.18, 2.4, 26.8, base + 0.09, 59, P.stoneCool);
       boxL(1.2, 0.18, 2.4, 27.4, base + 0.27, 59, P.stoneCool);
@@ -441,7 +536,9 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       const cx = 93, cy = 58, base = ESTATE_Y;
       H.setClass(CLS.stone);
       boxL(26.6, 0.6, 12.6, cx, base + 0.3, cy, P.stoneDeep);
-      boxL(26, 4.0, 12, cx, base + 0.6 + 2.0, cy, jit(P.stoneWarm, 0.04));
+      const bg = BUILDINGS.find((v) => v.id === 'game');
+      wallShell(bg, base + 0.6, base + 4.6, jit(P.stoneWarm, 0.04));
+      insideFit(bg, bg.floor, bg.ceil);
       boxL(26.4, 0.3, 12.4, cx, base + 4.6, cy, P.trim);
       H.setClass(CLS.roof);
       const half = 6.8, rise = 2.2;
@@ -470,9 +567,9 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       for (let i = 0; i < 3; i++) {
         boxL(1.0, 0.2, 2.4, 77.6 - i * 0.35, base + 0.1 + i * 0.1, cy, P.stoneCool);
       }
-      // 门与窗
+      // 门（门扇往外开到外廊上）与窗
       H.setClass(CLS.wood);
-      boxL(0.2, 2.6, 1.8, 80.04, base + 1.3, cy, P.barkDark);
+      boxL(1.7, 2.6, 0.18, 79.2, base + 1.3, 57.1, P.barkDark);
       H.setClass(CLS.accent);
       for (const y of [54, 62]) boxL(0.16, 1.6, 2.4, 80.06, base + 1.9, y, P.winDark);
       for (const y of [56, 60]) boxL(0.16, 1.6, 2.4, 106.06, base + 1.9, y, P.winDark);
@@ -484,14 +581,18 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       const cx = 28, cy = 109, base = ESTATE_Y;
       H.setClass(CLS.stone);
       boxL(20.6, 0.6, 10.6, cx, base + 0.3, cy, P.stoneDeep);
-      boxL(20, 3.8, 10, cx, base + 0.6 + 1.9, cy, jit(P.stoneWarm, 0.05));
+      const bw = BUILDINGS.find((v) => v.id === 'workshop');
+      wallShell(bw, base + 0.6, base + 4.4, jit(P.stoneWarm, 0.05));
+      insideFit(bw, bw.floor, bw.ceil);
       boxL(20.4, 0.28, 10.4, cx, base + 4.4, cy, P.trim);
       H.setClass(CLS.roof);
       boxL(21, 0.3, 11, cx, base + 4.75, cy, P.roofAlt, -0.12);
       H.setClass(CLS.stone);
       boxL(1.5, 4.6, 1.5, 36, base + 5.6, 112, P.stoneDeep);
+      // 4m 双开门两扇都敞开（门扇贴门口立着、朝院子方向），人从洞口进出。
       H.setClass(CLS.wood);
-      boxL(4.0, 2.8, 0.22, cx, base + 1.4, 104.06, P.barkDark);
+      boxL(0.18, 2.8, 2.0, cx - 2.0, base + 1.4, 103.0, P.barkDark);
+      boxL(0.18, 2.8, 2.0, cx + 2.0, base + 1.4, 103.0, P.barkDark);
       boxL(0.16, 2.4, 0.16, cx - 2.1, base + 1.2, 104.1, P.bark);
       boxL(0.16, 2.4, 0.16, cx + 2.1, base + 1.2, 104.1, P.bark);
       // 外部堆木
@@ -751,6 +852,8 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     worldToSite,
     contains: estateContains,
     blocked: estateBlocked,
+    roomAt: estateRoomAt,
+    floorAt: estateFloorAt,
     topAt: (x, z) => {
       const p = worldToSite(x, z);
       return estateTopAtSite(p.x, p.y);
