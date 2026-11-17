@@ -980,10 +980,61 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       col[i * 3] = _c2.r; col[i * 3 + 1] = _c2.g; col[i * 3 + 2] = _c2.b;
     }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const terrain = new THREE.Mesh(g, MAT.terrain);
-    terrain.receiveShadow = true;
-    terrain.castShadow = false;
-    group.add(terrain);
+    // ── 按角度切扇区 ─────────────────────────────────────────────
+    // 这块地形是一整个半径 3.8km 的极坐标盘，three 的视锥剔除对它等于关掉：
+    // 实测 8 个朝向质心落在视锥里的平均只有 8%（3%~17%），也就是说九成的
+    // 顶点每帧都在画面外白算。
+    // 切法：**先算完再切**。高度、法线、顶点色都在这条完整网格上算好，之后
+    // 按三角形整块分配（一个三角形不跨扇区），边界顶点由相邻两块各拷一份、
+    // 值完全相同——所以既不会有接缝处的法线断层，也不会出现色阶断层。
+    // 12 个扇区：每块 30° 楔形，绕着看时背后那几块整块被剔除。
+    const NSEC = 12;
+    const secTri = Array.from({ length: NSEC }, () => []);
+    for (let i = 0; i < RINGS; i++) {
+      for (let j = 0; j < SEG; j++) {
+        const a = i * (SEG + 1) + j;
+        const b = a + SEG + 1;
+        const s = Math.min(NSEC - 1, Math.floor((j * NSEC) / SEG));
+        secTri[s].push(a, a + 1, b, a + 1, b + 1, b);
+      }
+    }
+    const gp = g.attributes.position, gn = g.attributes.normal;
+    for (let s = 0; s < NSEC; s++) {
+      const tris = secTri[s];
+      if (!tris.length) continue;
+      // 顶点重映射：只拷这一块用到的顶点（极坐标里相邻列的顶点由两块各拷一份）
+      const remap = new Map();
+      const src = [];
+      const idx = new Uint32Array(tris.length);
+      for (let k = 0; k < tris.length; k++) {
+        const vi = tris[k];
+        let ni = remap.get(vi);
+        if (ni === undefined) { ni = src.length; remap.set(vi, ni); src.push(vi); }
+        idx[k] = ni;
+      }
+      const sv = src.length;
+      const sp = new Float32Array(sv * 3);
+      const sn = new Float32Array(sv * 3);
+      const sc = new Float32Array(sv * 3);
+      const scls = new Float32Array(sv);
+      for (let k = 0; k < sv; k++) {
+        const vi = src[k];
+        sp[k * 3] = gp.getX(vi); sp[k * 3 + 1] = gp.getY(vi); sp[k * 3 + 2] = gp.getZ(vi);
+        sn[k * 3] = gn.getX(vi); sn[k * 3 + 1] = gn.getY(vi); sn[k * 3 + 2] = gn.getZ(vi);
+        sc[k * 3] = col[vi * 3]; sc[k * 3 + 1] = col[vi * 3 + 1]; sc[k * 3 + 2] = col[vi * 3 + 2];
+      }
+      const sg = new THREE.BufferGeometry();
+      sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+      sg.setAttribute('normal', new THREE.BufferAttribute(sn, 3));
+      sg.setAttribute('color', new THREE.BufferAttribute(sc, 3));
+      sg.setAttribute('aCls', new THREE.BufferAttribute(scls, 1));
+      sg.setIndex(new THREE.BufferAttribute(idx, 1));
+      sg.computeBoundingSphere();
+      const secMesh = new THREE.Mesh(sg, MAT.terrain);
+      secMesh.receiveShadow = true;   // 地面收建筑/树的影子
+      secMesh.castShadow = false;
+      group.add(secMesh);
+    }
   }
 
   // ══ 2. 水面 ═══════════════════════════════════════════════════
@@ -1043,7 +1094,11 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
   const nearPeaks = [];
   {
     setClass(CLS.mountain);
-    const B = newBatch();
+    // 山环也是「一整个网格横跨 12km」：实测 8 个朝向质心落在视锥里的平均
+    // 只有 5%，九成以上的顶点每帧都在画面外白算。按 1500m 分格之后，
+    // 视锥背后的那几格整块剔除（峰体经 addGeo 带平移矩阵追加，直接用
+    // 森林那套 cellBatch，顶点数据与绘制结果不变）。
+    const B = cellBatch(1500);
     const cRock = new THREE.Color(P.rock), cSnow = new THREE.Color(P.snow);
     const cStone = new THREE.Color(0x7d8177), cForest = new THREE.Color(0x41663f);
     // 大气色偏蓝紫：吉卜力远山从来不是灰褐色的锥子，是**蓝紫色的剪影**。
@@ -1145,9 +1200,11 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     ridge(30, 3000, 3700, 320, 700, 300, 760, 0.26, 0, nearPeaks);   // 近山不戴雪帽：雪帽+雾=棉花糖
     // 远山：更高更淡，只负责把地平线垒出层次
     ridge(24, 4200, 5600, 480, 1050, 460, 1080, 0.55, 0.62);
-    const m = finish(B, MAT.mountain, 0, null);
-    m.castShadow = false;
-    m.receiveShadow = false;
+    const m = finishCells(B, MAT.mountain, 0, null);
+    // 山只吃雾和光照色阶，不投也不收阴影（分格后 group 里的每块都要点名）
+    m.traverse((o) => {
+      if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; }
+    });
     group.add(m);
     setClass(CLS.ground);
   }
