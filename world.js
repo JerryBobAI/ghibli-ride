@@ -10,9 +10,9 @@ import { CLS } from './climate.js?v=20261119e';
 import { buildYardGrass } from './yardGrass.js?v=20261130e';
 import {
   estateGroundAt, estateAt, estatePathAt,
-  estateContains, worldToSite, terraceHeightAt,
-} from './estate-data.js?v=20261130l';
-import { buildEstate } from './estate.js?v=20261130l';
+  estateContains, terraceHeightAt,
+} from './estate-data.js?v=20261130m';
+import { buildEstate } from './estate.js?v=20261130m';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -883,14 +883,9 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         // heightAt 本身不变（骑手走的是台板面）。
         let y = heightAt(x, z);
         if (estateContains(x, z)) {
-          const sy = worldToSite(x, z).y;
-          // 台地边界是硬台阶，跨格插值会在低侧台板上鼓出 3~4m 的绿坡。
-          // 把边界上方 8m（约一格径距）内的顶点提前降到低台地：斜坡就只会
-          // 发生在台板盖住的范围内，低侧台板上不再有地形露出。
-          let h = terraceHeightAt(sy);
-          if (sy < 42 && sy > 34) h = Math.min(h, 124.5);
-          if (sy < 97 && sy > 89) h = Math.min(h, 118);
-          y = h - 0.5;
+          // 院子已压成一整块平平台，边界上不再有台地硬台阶，也就不需要
+          // 提前降坡的 8m 缓冲带。地形仍压到台板顶面以下 0.5m 防共面闪烁。
+          y = terraceHeightAt() - 0.5;
         }
         pos.push(x, y, z);
       }
