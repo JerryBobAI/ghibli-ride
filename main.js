@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130l';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130m';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261130l';
+import { buildWorld } from './world.js?v=20261130m';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -3873,9 +3873,12 @@ boot(
       // 三个圈都有一部分绕到墙外，墙外的 world 树顶 ≈155m，所以机位压到
       // 168~205m 从树冠上方看下去；主宅圈在院门一侧最容易撞树，实测 172m 才干净。
       // estate 圈的看点前移到院子（y=55），否则门一侧会把主宅切出画面。
-      house: { site: [55, 19], look: [55, 19], r: 62, y: 172, ry: 135, speed: 0.14 },
-      court: { site: [55, 70], look: [55, 70], r: 52, y: 152, ry: 126, speed: 0.16 },
-      estate: { site: [55, 70], look: [55, 55], r: 120, y: 205, ry: 126, speed: 0.08 },
+      // 院子抬到 128.5m 后，主宅檐口 137.8、屋脊 143.0，看点跟着抬；
+      // 第四个圈再退到庄园外围（r=175），整座宅子和周边一起入画。
+      house: { site: [55, 19], look: [55, 19], r: 84, y: 174, ry: 140, speed: 0.14 },
+      court: { site: [55, 70], look: [55, 60], r: 64, y: 172, ry: 135, speed: 0.16 },
+      estate: { site: [55, 70], look: [55, 52], r: 125, y: 212, ry: 135, speed: 0.08 },
+      wide: { site: [55, 77.5], look: [55, 60], r: 175, y: 240, ry: 132, speed: 0.06 },
     };
     let debugOrbit = null;
     // 返回当前生效的圈（null = 已退出）。没有庄园时返回 null，按钮点了等于没点。

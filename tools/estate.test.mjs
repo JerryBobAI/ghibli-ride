@@ -38,25 +38,30 @@ test('siteToWorld / worldToSite 往返', () => {
   }
 });
 
-test('台地标高与台阶坡道', () => {
+test('院子是一整块平平台，只有入口坡道有高差', () => {
   near(terraceHeightAt(0), 128.5);
-  near(terraceHeightAt(41.9), 128.5);
-  near(terraceHeightAt(42), 124.5);
-  near(terraceHeightAt(96.9), 124.5);
-  near(terraceHeightAt(97), 118);
-  near(terraceHeightAt(155), 118);
+  near(terraceHeightAt(77.5), 128.5);
+  near(terraceHeightAt(155), 128.5);
 
   near(g(55, 20), 128.5);
-  near(g(55, 70), 124.5);
-  near(g(55, 120), 118);
-  // 中层大台阶：y=42 -> 128.5，y=48 -> 124.5
-  near(g(55, 45), 126.5);
-  // 下层大台阶：y=97 -> 124.5，y=104 -> 118
-  near(g(55, 100.5), 121.25);
+  near(g(55, 70), 128.5);
+  near(g(55, 120), 128.5);
+  near(g(5, 150), 128.5);
   // 入口大台阶：y=-11 -> 130.2（环镇路面），y=0 -> 128.5。
   // 实测 210° 环镇路地形 129.17 + 路面抬升 1.0 ≈ 130.2，落差只有 1.7m。
   near(g(55, -5.5), 129.35);
   assert.equal(g(55, 200), null);
+});
+
+test('主宅放大到 52×28、檐口 9.3m、脊 14.5m', () => {
+  const m = BUILDINGS.find((b) => b.id === 'main');
+  assert.equal(m.w, 52);
+  assert.equal(m.d, 28);
+  assert.equal(m.wallH, 9.3);
+  assert.equal(m.roofH, 5.2);
+  near(terraceHeightAt() + m.wallH, 137.8);
+  near(terraceHeightAt() + m.wallH + m.roofH, 143.0);
+  assert.equal(m.top, 145.7, '顶取烟囱帽，不是屋脊');
 });
 
 test('庄园缓冲：内部 1、12m 外 0、边界连续', () => {
@@ -107,13 +112,13 @@ test('门锚点：外侧在墙外、内侧在建筑内、atLocal 在墙上', () 
 });
 
 test('屋面高度：建筑内返回顶、院子返回 -1e9', () => {
-  // 主宅顶取烟囱帽（base 128.5 + 14.6 + 0.3），不是屋脊：飞行净空要按最高构件算。
-  near(estateTopAtSite(55, 19), 143.4);
-  near(estateTopAtSite(19, 59), 134.6);
-  near(estateTopAtSite(93, 58), 131.6);
-  near(estateTopAtSite(28, 109), 124.0);
-  near(estateTopAtSite(53, 110.5), 122.7);
-  near(estateTopAtSite(66, 110), 128.5);
+  // 主宅顶取烟囱帽（base 128.5 + 16.75 + 0.175），不是屋脊：飞行净空要按最高构件算。
+  near(estateTopAtSite(55, 19), 145.7);
+  near(estateTopAtSite(19, 59), 138.6);
+  near(estateTopAtSite(93, 58), 135.6);
+  near(estateTopAtSite(28, 109), 134.5);
+  near(estateTopAtSite(53, 110.5), 133.2);
+  near(estateTopAtSite(66, 110), 139.0);
   assert.equal(estateTopAtSite(55, 63), -1e9);
 });
 
@@ -126,8 +131,9 @@ test('碰撞：建筑/院墙/挡土墙挡路，门洞与台阶可过', () => {
   assert.equal(at(55, 60), false, '院子中间');
   assert.equal(at(30, 0), true, '上院墙');
   assert.equal(at(55, 0), false, '主门洞');
-  assert.equal(at(30, 42), true, '4m 挡土墙');
-  assert.equal(at(55, 45), false, '中层大台阶');
+  assert.equal(at(30, 42), false, '原 4m 挡土墙已拆，平地可走');
+  assert.equal(at(55, 45), false, '平平台可走');
+  assert.equal(at(20, 90), false, '下院也是平地可走');
   assert.equal(at(0, 129), false, '左服务门');
   assert.equal(at(110, 128), false, '右车行口');
   assert.equal(at(55, 155), true, '下院墙');
@@ -136,8 +142,8 @@ test('碰撞：建筑/院墙/挡土墙挡路，门洞与台阶可过', () => {
 });
 
 test('数据表完整、尺寸与 spec 一致', () => {
-  assert.equal(TERRACES.length, 3);
-  assert.equal(TERRACE_STAIRS.length, 2);
+  assert.equal(TERRACES.length, 1);
+  assert.equal(TERRACE_STAIRS.length, 0);
   assert.equal(ENTRY_STAIR.steps, 8);
   assert.equal(COURTYARD.w, 40);
   assert.equal(COURTYARD.d, 30);
@@ -146,8 +152,8 @@ test('数据表完整、尺寸与 spec 一致', () => {
   assert.equal(FRUIT_TREES.length, 4);
   assert.equal(WATER_TOWER.r, 3);
   assert.ok(GATES.length >= 3);
-  assert.ok(WALL_BANDS.length >= 6);
-  assert.ok(Object.keys(OPENINGS).length >= 5);
+  assert.equal(WALL_BANDS.length, 4);
+  assert.equal(Object.keys(OPENINGS).length, 3);
   assert.ok(OBSTACLES.length >= 10);
   assert.ok(ROADS.length >= 6);
 });

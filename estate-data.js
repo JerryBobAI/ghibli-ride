@@ -39,24 +39,18 @@ export function worldToSite(x, z) {
 }
 
 export const TERRACES = Object.freeze([
-  Object.freeze({ id: 'upper', y0: 0, y1: 42, height: 128.5 }),
-  Object.freeze({ id: 'middle', y0: 42, y1: 97, height: 124.5 }),
-  Object.freeze({ id: 'lower', y0: 97, y1: 155, height: 118 }),
+  Object.freeze({ id: 'flat', y0: 0, y1: 155, height: 128.5 }),
 ]);
 
-export const TERRACE_STAIRS = Object.freeze([
-  Object.freeze({ x0: 51, x1: 59, y0: 42, y1: 48, h0: 128.5, h1: 124.5 }),
-  Object.freeze({ x0: 51, x1: 59, y0: 97, y1: 104, h0: 124.5, h1: 118 }),
-]);
+// 院子已压成一整块平台，院内不再有台阶；保留空数组给既有 import 与测试。
+export const TERRACE_STAIRS = Object.freeze([]);
 
 export const ENTRY_STAIR = Object.freeze({
   x0: 52, x1: 58, y0: -11, y1: 0, h0: 130.2, h1: 128.5, width: 6, steps: 8,
 });
 
-export function terraceHeightAt(y) {
-  if (y < 42) return 128.5;
-  if (y < 97) return 124.5;
-  return 118;
+export function terraceHeightAt() {
+  return 128.5;
 }
 
 export function estateGroundAt(x, z) {
@@ -114,21 +108,21 @@ const building = (id, name, x, y, w, d, wallH, roofH, roof, top) => Object.freez
 });
 
 export const BUILDINGS = Object.freeze([
-  building('main', '主宅', 33, 8, 44, 22, 6.9, 4.5, 'slate', 143.4),
-  building('music', '琴房', 12, 52, 14, 14, 4.2, 5.2, 'tile', 134.6),
-  building('game', '游戏厅', 80, 52, 26, 12, 4.0, 2.2, 'blue', 131.6),
-  building('workshop', '工坊', 18, 104, 20, 10, 3.8, 1.8, 'shed', 124.0),
-  building('carwash', '洗车间', 46, 106, 14, 9, 4.2, 0, 'canopy', 122.7),
+  building('main', '主宅', 29, 6, 52, 28, 9.3, 5.2, 'slate', 145.7),
+  building('music', '琴房', 12, 52, 14, 14, 4.2, 5.2, 'tile', 138.6),
+  building('game', '游戏厅', 80, 52, 26, 12, 4.0, 2.2, 'blue', 135.6),
+  building('workshop', '工坊', 18, 104, 20, 10, 3.8, 1.8, 'shed', 134.5),
+  building('carwash', '洗车间', 46, 106, 14, 9, 4.2, 0, 'canopy', 133.2),
 ]);
 
 export const DOORS = Object.freeze([
   Object.freeze({
-    id: 'main-entry', building: 'main', atLocal: [21, 0], outsideSite: [54, 7],
-    insideLocal: [21, 1.5], interior: 'main', spawn: 'foyer',
+    id: 'main-entry', building: 'main', atLocal: [26, 0], outsideSite: [55, 5],
+    insideLocal: [26, 1.5], interior: 'main', spawn: 'foyer',
   }),
   Object.freeze({
-    id: 'main-rear', building: 'main', atLocal: [14.5, 22], outsideSite: [47.5, 31],
-    insideLocal: [14.5, 20.8], interior: 'main', spawn: 'dining',
+    id: 'main-rear', building: 'main', atLocal: [26, 28], outsideSite: [55, 35],
+    insideLocal: [26, 26.8], interior: 'main', spawn: 'dining',
   }),
   Object.freeze({
     id: 'music-entry', building: 'music', atLocal: [14, 7], outsideSite: [27, 59],
@@ -168,14 +162,12 @@ export const FRUIT_TREES = Object.freeze([
   Object.freeze([39, 74]), Object.freeze([74, 74]),
   Object.freeze([39, 51]), Object.freeze([71, 51]),
 ]);
-export const WATER_TOWER = Object.freeze({ x: 66, y: 110, r: 3, top: 128.5 });
+export const WATER_TOWER = Object.freeze({ x: 66, y: 110, r: 3, top: 139.0 });
 
 export const OPENINGS = Object.freeze({
   'main-gate': Object.freeze({ x0: 52, y0: -2, x1: 58, y1: 2 }),
   'service-gate': Object.freeze({ x0: -2, y0: 126, x1: 2, y1: 132 }),
   'vehicle-gate': Object.freeze({ x0: 108, y0: 126, x1: 112, y1: 131 }),
-  'stair-1': Object.freeze({ x0: 51, y0: 41, x1: 59, y1: 49 }),
-  'stair-2': Object.freeze({ x0: 51, y0: 96, x1: 59, y1: 105 }),
 });
 
 export const GATES = Object.freeze(Object.entries(OPENINGS).map(([id, r]) =>
@@ -186,8 +178,6 @@ export const WALL_BANDS = Object.freeze([
   Object.freeze({ id: 'left', x0: -0.7, y0: 0, x1: 0.7, y1: 155, gate: 'service-gate' }),
   Object.freeze({ id: 'right', x0: 109.3, y0: 0, x1: 110.7, y1: 155, gate: 'vehicle-gate' }),
   Object.freeze({ id: 'bottom', x0: 0, y0: 154.3, x1: 110, y1: 155.7, gate: null }),
-  Object.freeze({ id: 'terrace-1', x0: 0, y0: 41.4, x1: 110, y1: 42.6, gate: 'stair-1' }),
-  Object.freeze({ id: 'terrace-2', x0: 0, y0: 96.4, x1: 110, y1: 97.6, gate: 'stair-2' }),
 ]);
 
 export const OBSTACLES = Object.freeze([

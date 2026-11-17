@@ -48,7 +48,8 @@ export function createPerfHud(opts = {}) {
   dbgEl.style.cssText = 'display:flex;gap:4px;margin-top:4px';
   dbgEl.hidden = true;
   const orbitBtns = new Map();
-  for (const [key, label] of [['house', '环·主宅'], ['court', '环·庭院'], ['estate', '环·庄园']]) {
+  for (const [key, label] of [['house', '环·主宅'], ['court', '环·庭院'],
+    ['estate', '环·庄园'], ['wide', '环·周边']]) {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = label;
