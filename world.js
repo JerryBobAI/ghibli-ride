@@ -7,7 +7,7 @@
 // 城堡/民居/树用「模板几何 + 实例变换」合批。
 import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
-import { buildYardGrass, buildShoreGrass } from './yardGrass.js?v=20261128a';
+import { buildYardGrass, buildShoreGrass } from './yardGrass.js?v=20261129a';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -393,7 +393,7 @@ function template(parts) {
   return g;
 }
 
-export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassClumps, noGrass = false }) {
+export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassClumps, shoreDensity = 1, noGrass = false }) {
   const toon = (c, extra = {}) =>
     new THREE.MeshToonMaterial({ color: c, gradientMap: RAMP, ...extra });
   const vmat = () =>
@@ -1475,12 +1475,15 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     // 院子共用草叶材质（同一份 shader/uniform，省一次编译）。岸线由
     // traceShoreline 沿等高线追踪：湖按湖心射线二分找 heightAt 过 0.45
     // 的上穿点，再在切向铺撮。
-    group.add(buildShoreGrass({
+    // ?nograss 必须把这一份也关掉——岸带实测 95 万根 / 382 万三角，
+    // 比院子那份还大，只关院子那量的是「少了一半的草」，不是「没草」。
+    if (!noGrass) group.add(buildShoreGrass({
       rng: rng.fork(7708),
       heightAt,
       sun,
       mat: grassMat,
       lake: LAKE,
+      density: shoreDensity,
     }));
   }
 
