@@ -2205,6 +2205,9 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         for (let gz = -N; gz <= N; gz++) {
           if (hash2(gx * 19 + 3, gz * 23 + 11) > 0.34) continue;
           const c = fieldCell(gx, gz, tmp);
+          // RNG 敏感：命中时整段跳过下面的 putTree（连同一串 vrng 抽取），
+          // 会改变之后所有树与民居的序列。当前布局 205 个候选格 0 触发；
+          // 改 SITE / CEREMONIAL_PATH / FCELL 后必须重新复算。
           if (estateAt(c.cx, c.cz) > 0 || estatePathAt(c.cx, c.cz)) continue;
           if (Math.hypot(c.cx, c.cz) > 1500) continue;
           if (woodMask(c.cx, c.cz) > 0.06) continue;
