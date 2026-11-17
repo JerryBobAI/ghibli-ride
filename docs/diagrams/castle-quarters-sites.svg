@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1300" viewBox="0 0 1200 1300" font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif">
+<defs>
+  <pattern id="hatch" width="8" height="8" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
+    <line x1="0" y1="0" x2="0" y2="8" stroke="#9a948a" stroke-width="1.2" opacity=".55"/>
+  </pattern>
+  <pattern id="hatchA" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
+    <line x1="0" y1="0" x2="0" y2="7" stroke="#e07a4f" stroke-width="1.4" opacity=".65"/>
+  </pattern>
+  <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" fill="#2f2a24"/>
+  </marker>
+  <marker id="arrowA" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" fill="#e07a4f"/>
+  </marker>
+  <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+    <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000" flood-opacity=".13"/>
+  </filter>
+</defs>
+<rect width="1200" height="1300" fill="#f6f1e6"/>
+<text x="600" y="44" text-anchor="middle" font-size="26" font-weight="700" fill="#2f2a24">城堡周边 · 建筑群选址示意</text>
+<text x="600" y="72" text-anchor="middle" font-size="14" fill="#6b6257">俯视，世界坐标 · 同心环间距 = 真实米数 · 方位角 0° = 正东（屏幕右），角度顺时针</text>
+
+<path d="M 140.00,580.00 a 360.00,360.00 0 1,0 720.00,0 a 360.00,360.00 0 1,0 -720.00,0 M 399.20,580.00 a 100.80,100.80 0 1,0 201.60,0 a 100.80,100.80 0 1,0 -201.60,0" fill="url(#hatch)" fill-rule="evenodd" opacity=".5"/>
+<circle cx="500" cy="580" r="360.00" fill="none" stroke="#b9b3a8" stroke-width="1.2" stroke-dasharray="3 5" opacity=".7"/>
+<text x="250.00" y="208.00" font-size="13" fill="#6b6257">镇子民居分布带 r=168–928（图中截到 600）</text>
+<circle cx="500" cy="580" r="180.00" fill="none" stroke="#bda67f" stroke-width="2" stroke-dasharray="10 7"/>
+<text x="637.28" y="442.72" font-size="13" fill="#6b6257">台地边缘 r=300</text>
+<text x="637.28" y="459.72" font-size="11.5" fill="#6b6257">（之外开始下坡）</text>
+<circle cx="500" cy="580" r="84.60" fill="#cfe0b4" opacity=".55"/>
+<circle cx="500" cy="580" r="43.20" fill="none" stroke="#9dbb77" stroke-width="1.3" stroke-dasharray="4 4"/>
+<circle cx="500" cy="580" r="90.00" fill="none" stroke="#8d7a5e" stroke-width="8"/>
+<circle cx="500" cy="580" r="90.00" fill="none" stroke="#6f6049" stroke-width="1" opacity=".6"/>
+<circle cx="500" cy="580" r="30.00" fill="#d9c7a5" stroke="#8d7a5e" stroke-width="2"/>
+<circle cx="500" cy="580" r="18.00" fill="#bda67f" opacity=".65"/>
+<text x="500" y="585.00" text-anchor="middle" font-size="15" font-weight="700" fill="#2f2a24">主堡</text>
+<g transform="translate(563.64,643.64) rotate(45)"><rect x="-11" y="-8" width="22" height="16" fill="#f6f1e6" stroke="#8d7a5e" stroke-width="3"/><rect x="-8" y="-5" width="16" height="10" fill="#4b3f33"/></g>
+<line x1="571.64" y1="651.64" x2="625.64" y2="685.64" stroke="#2f2a24" stroke-width="1.1" opacity=".55"/>
+<text x="629.64" y="689.64" font-size="12.5" font-weight="700" fill="#2f2a24">城门 45°</text>
+<polyline points="567.03,647.03 568.10,649.09 569.15,651.16 570.17,653.24 571.17,655.34 572.16,657.44 573.12,659.56 574.07,661.69 575.00,663.83 575.91,665.97 576.81,668.12 577.69,670.28 578.56,672.45 579.42,674.62 580.27,676.79 581.10,678.96 581.93,681.14 582.75,683.31 583.57,685.49 584.38,687.66 585.19,689.84 585.99,692.01 586.79,694.18 587.60,696.34 588.40,698.50 589.21,700.65 590.03,702.79 590.85,704.93 591.68,707.06 592.51,709.18 593.36,711.29 594.22,713.39 595.09,715.48 595.97,717.56 596.87,719.62 597.79,721.68 598.73,723.72 599.68,725.74 600.66,727.75 601.66,729.74 602.68,731.72 603.72,733.68 604.79,735.63 605.89,737.55 607.01,739.46 608.16,741.35 609.34,743.22 610.55,745.07 611.79,746.90 613.06,748.71 614.36,750.50 615.70,752.26 617.06,754.01 618.47,755.73 619.90,757.43 621.37,759.10 622.88,760.75 624.42,762.37 625.99,763.97 627.60,765.55 629.25,767.10 630.93,768.62 632.65,770.12 634.40,771.59 636.19,773.03 638.02,774.45 639.88,775.84 641.77,777.20 643.70,778.53 645.66,779.84 647.65,781.12 649.68,782.37 651.74,783.59 653.83,784.79 655.95,785.96 658.11,787.10 660.29,788.21 662.50,789.29 664.74,790.35 667.00,791.38 669.29,792.38 671.61,793.36 673.95,794.31 676.31,795.23 678.70,796.13 681.10,797.01 683.53,797.86 685.97,798.69 688.43,799.49 690.91,800.27 693.40,801.03 695.91,801.77 698.43,802.49 700.96,803.19 703.50,803.87 706.05,804.54 708.61,805.18 711.17,805.82 713.74,806.44 716.31,807.04 718.89,807.63 721.47,808.22 724.05,808.79 726.63,809.35 729.20,809.91 731.78,810.46 734.35,811.00 736.91,811.54 739.47,812.08 742.02,812.62 744.57,813.16 747.10,813.70 749.63,814.24 752.14,814.79 754.64,815.34 757.13,815.90 759.61,816.47 762.06,817.05 764.51,817.64 766.94,818.24 769.35,818.86" fill="none" stroke="#d8c39a" stroke-width="8" stroke-linecap="round" opacity=".95"/>
+<polyline points="567.03,647.03 568.10,649.09 569.15,651.16 570.17,653.24 571.17,655.34 572.16,657.44 573.12,659.56 574.07,661.69 575.00,663.83 575.91,665.97 576.81,668.12 577.69,670.28 578.56,672.45 579.42,674.62 580.27,676.79 581.10,678.96 581.93,681.14 582.75,683.31 583.57,685.49 584.38,687.66 585.19,689.84 585.99,692.01 586.79,694.18 587.60,696.34 588.40,698.50 589.21,700.65 590.03,702.79 590.85,704.93 591.68,707.06 592.51,709.18 593.36,711.29 594.22,713.39 595.09,715.48 595.97,717.56 596.87,719.62 597.79,721.68 598.73,723.72 599.68,725.74 600.66,727.75 601.66,729.74 602.68,731.72 603.72,733.68 604.79,735.63 605.89,737.55 607.01,739.46 608.16,741.35 609.34,743.22 610.55,745.07 611.79,746.90 613.06,748.71 614.36,750.50 615.70,752.26 617.06,754.01 618.47,755.73 619.90,757.43 621.37,759.10 622.88,760.75 624.42,762.37 625.99,763.97 627.60,765.55 629.25,767.10 630.93,768.62 632.65,770.12 634.40,771.59 636.19,773.03 638.02,774.45 639.88,775.84 641.77,777.20 643.70,778.53 645.66,779.84 647.65,781.12 649.68,782.37 651.74,783.59 653.83,784.79 655.95,785.96 658.11,787.10 660.29,788.21 662.50,789.29 664.74,790.35 667.00,791.38 669.29,792.38 671.61,793.36 673.95,794.31 676.31,795.23 678.70,796.13 681.10,797.01 683.53,797.86 685.97,798.69 688.43,799.49 690.91,800.27 693.40,801.03 695.91,801.77 698.43,802.49 700.96,803.19 703.50,803.87 706.05,804.54 708.61,805.18 711.17,805.82 713.74,806.44 716.31,807.04 718.89,807.63 721.47,808.22 724.05,808.79 726.63,809.35 729.20,809.91 731.78,810.46 734.35,811.00 736.91,811.54 739.47,812.08 742.02,812.62 744.57,813.16 747.10,813.70 749.63,814.24 752.14,814.79 754.64,815.34 757.13,815.90 759.61,816.47 762.06,817.05 764.51,817.64 766.94,818.24 769.35,818.86" fill="none" stroke="#b99f73" stroke-width="1.1" stroke-dasharray="5 6" opacity=".8"/>
+<line x1="699.40" y1="779.40" x2="755.40" y2="813.40" stroke="#2f2a24" stroke-width="1.1" opacity=".55"/>
+<text x="759.40" y="817.40" font-size="12.5" fill="#6b6257">上山路</text>
+<rect x="549.30" y="558.50" width="26.2" height="26.2" rx="4" fill="#c2925f" stroke="#8b6240" stroke-width="2" transform="rotate(-8 562.40 571.60)"/>
+<line x1="576.40" y1="557.60" x2="610.40" y2="525.60" stroke="#6b4a2a" stroke-width="1.1" opacity=".6"/>
+<text x="614.40" y="521.60" font-size="12.5" font-weight="700" fill="#6b4a2a">降落台</text>
+<path d="M 585.10,550.70 L 616.30,539.96 A 123.00,123.00 0 0 1 622.70,588.58 L 589.78,586.28 A 90.00,90.00 0 0 0 585.10,550.70 Z" fill="#b44f6b" stroke="none" stroke-width="1.4" stroke-dasharray="6 5" opacity="0.1"/>
+<path d="M 585.10,550.70 L 616.30,539.96 A 123.00,123.00 0 0 1 622.70,588.58 L 589.78,586.28 A 90.00,90.00 0 0 0 585.10,550.70 Z" fill="none" stroke="#b44f6b" stroke-width="1.4" stroke-dasharray="6 5" opacity="0.55"/>
+<circle cx="500" cy="580" r="123.00" fill="none" stroke="#b44f6b" stroke-width="1.3" stroke-dasharray="7 6" opacity=".5"/>
+<line x1="622.54" y1="560.24" x2="678.54" y2="498.24" stroke="#b44f6b" stroke-width="1.1" opacity=".7"/>
+<text x="682.54" y="494.24" font-size="12" fill="#b44f6b">降落进近走廊</text>
+<text x="682.54" y="510.24" font-size="11" fill="#b44f6b">-19°～+4° · 避开建筑</text>
+<circle cx="569.55" cy="582.61" r="3.4" fill="#7d6a4f" stroke="#f6f1e6" stroke-width="1.2"/>
+<circle cx="570.78" cy="581.83" r="3.4" fill="#7d6a4f" stroke="#f6f1e6" stroke-width="1.2"/>
+<circle cx="559.91" cy="583.35" r="3.4" fill="#7d6a4f" stroke="#f6f1e6" stroke-width="1.2"/>
+<circle cx="568.81" cy="585.17" r="3.4" fill="#7d6a4f" stroke="#f6f1e6" stroke-width="1.2"/>
+<circle cx="574.08" cy="586.87" r="3.4" fill="#7d6a4f" stroke="#f6f1e6" stroke-width="1.2"/>
+<g transform="translate(599.70,679.70) rotate(45)" filter="url(#shadow)">
+<rect x="-27.00" y="-33.00" width="54.00" height="66.00" fill="#fbf7ee" stroke="#e07a4f" stroke-width="2.6"/>
+<rect x="-10.80" y="-14.40" width="21.60" height="28.80" fill="#cfe0b4" opacity=".95"/>
+<rect x="-27.00" y="-3.00" width="54.00" height="6.00" fill="#d8c39a" opacity=".95"/>
+<rect x="-18.00" y="-30.00" width="15.00" height="9.00" fill="#e8c9a8" stroke="#e07a4f" stroke-width="1.3"/>
+<rect x="-18.00" y="21.00" width="15.00" height="9.00" fill="#e8c9a8" stroke="#e07a4f" stroke-width="1.3"/>
+<rect x="-25.80" y="-30.00" width="7.20" height="13.20" fill="#d9c3e2" stroke="#e07a4f" stroke-width="1.3"/>
+<rect x="-25.80" y="16.80" width="7.20" height="13.20" fill="#c3d9e2" stroke="#e07a4f" stroke-width="1.3"/>
+<rect x="18.00" y="-30.00" width="7.80" height="18.00" fill="#d8d2c4" stroke="#e07a4f" stroke-width="1.3"/>
+<rect x="18.00" y="12.00" width="7.80" height="18.00" fill="#d8d2c4" stroke="#e07a4f" stroke-width="1.3"/>
+</g>
+<circle cx="597.70" cy="681.70" r="17" fill="#e07a4f" stroke="#fffaf0" stroke-width="2.5"/>
+<text x="597.70" y="687.70" text-anchor="middle" font-size="20" font-weight="700" fill="#fffaf0">A</text>
+<path d="M 596.23,629.03 L 660.38,661.72 A 180.00,180.00 0 0 1 581.72,740.38 L 549.03,676.23 A 108.00,108.00 0 0 0 596.23,629.03 Z" fill="url(#hatchA)" stroke="#e07a4f" stroke-width="1.1" stroke-dasharray="6 5" opacity=".42"/>
+<text x="593.60" y="749.73" font-size="11.5" fill="#e07a4f">民居排除区</text>
+<g transform="translate(562.31,605.17) rotate(22)" filter="url(#shadow)">
+<rect x="-18.60" y="-16.80" width="37.20" height="33.60" fill="#eef4f8" stroke="#4f7fa8" stroke-width="2.2" stroke-dasharray="7 4"/>
+<rect x="-13.20" y="-11.40" width="26.40" height="22.80" fill="#cfe0b4" opacity=".7"/>
+<rect x="-12.00" y="-15.60" width="8.40" height="8.40" fill="#c9dceb" stroke="#4f7fa8" stroke-width="1.1"/>
+<rect x="-12.00" y="7.20" width="8.40" height="8.40" fill="#c9dceb" stroke="#4f7fa8" stroke-width="1.1"/>
+<rect x="3.60" y="-15.60" width="8.40" height="9.60" fill="#d9c3e2" stroke="#4f7fa8" stroke-width="1.1"/>
+<rect x="3.60" y="6.00" width="8.40" height="9.60" fill="#c3d9e2" stroke="#4f7fa8" stroke-width="1.1"/>
+</g>
+<circle cx="584.31" cy="583.17" r="14" fill="#4f7fa8" stroke="#fffaf0" stroke-width="2.2"/>
+<text x="584.31" y="588.17" text-anchor="middle" font-size="16" font-weight="700" fill="#fffaf0">B</text>
+<g transform="translate(255.78,439.00) rotate(210)" filter="url(#shadow)">
+<rect x="-45.00" y="-36.00" width="90.00" height="72.00" rx="3.60" fill="none" stroke="#8a9b6a" stroke-width="1.1" stroke-dasharray="4 5" opacity="0.55"/>
+<rect x="-43.20" y="-34.20" width="86.40" height="68.40" rx="3.60" fill="none" stroke="#8a9b6a" stroke-width="1.1" stroke-dasharray="4 5" opacity="0.43000000000000005"/>
+<rect x="-41.40" y="-32.40" width="82.80" height="64.80" rx="3.60" fill="none" stroke="#8a9b6a" stroke-width="1.1" stroke-dasharray="4 5" opacity="0.31000000000000005"/>
+<rect x="-40.80" y="-31.20" width="81.60" height="62.40" fill="#f4f1e4" stroke="#7a9a52" stroke-width="2.4"/>
+<rect x="-14.40" y="-13.20" width="28.80" height="26.40" fill="#cfe0b4" opacity=".85"/>
+<rect x="-36.00" y="-27.60" width="32.40" height="18.00" fill="#dfe8c8" stroke="#7a9a52" stroke-width="1.1"/>
+<rect x="-36.00" y="9.60" width="32.40" height="18.00" fill="#dfe8c8" stroke="#7a9a52" stroke-width="1.1"/>
+<rect x="1.20" y="-27.60" width="16.80" height="20.40" fill="#d9c3e2" stroke="#7a9a52" stroke-width="1.1"/>
+<rect x="1.20" y="7.20" width="16.80" height="20.40" fill="#c3d9e2" stroke="#7a9a52" stroke-width="1.1"/>
+<rect x="21.60" y="-18.00" width="14.40" height="36.00" fill="#d8d2c4" stroke="#7a9a52" stroke-width="1.1"/>
+</g>
+<circle cx="255.78" cy="439.00" r="15" fill="#7a9a52" stroke="#fffaf0" stroke-width="2.2"/>
+<text x="255.78" y="444.00" text-anchor="middle" font-size="17" font-weight="700" fill="#fffaf0">C</text>
+<g transform="translate(62,140)"><circle r="32" fill="#fffaf0" stroke="#bda67f" stroke-width="1.4"/><line x1="0" y1="17" x2="0" y2="-17" stroke="#2f2a24" stroke-width="2.1" marker-end="url(#arrow)"/><text x="0" y="-23" text-anchor="middle" font-size="14" font-weight="700" fill="#2f2a24">N</text><text x="0" y="33" text-anchor="middle" font-size="11" fill="#6b6257">0°=东</text></g>
+<g transform="translate(62,985)"><line x1="0" y1="0" x2="60.00" y2="0" stroke="#2f2a24" stroke-width="3.5"/><line x1="0" y1="-6" x2="0" y2="6" stroke="#2f2a24" stroke-width="1.8"/><line x1="60.00" y1="-6" x2="60.00" y2="6" stroke="#2f2a24" stroke-width="1.8"/><text x="30.00" y="-9" text-anchor="middle" font-size="12" fill="#2f2a24">100 m</text></g>
+<rect x="900" y="106" width="270" height="190" rx="10" fill="#fffaf0" stroke="#d6cbb8" stroke-width="1.2"/>
+<rect x="900" y="106" width="6" height="190" rx="3" fill="#e07a4f"/>
+<text x="918" y="132" font-size="17" font-weight="700" fill="#e07a4f">A · 城门外下院</text>
+<rect x="1092" y="117" width="58" height="20" rx="10" fill="#e07a4f" opacity=".15"/>
+<text x="1121" y="132" text-anchor="middle" font-size="11" font-weight="700" fill="#e07a4f">推荐</text>
+<text x="918" y="154" font-size="12.5" fill="#2f2a24">r=190–280 · 90×110m · 平顶台地</text>
+<text x="918" y="178" font-size="12" fill="#6b6257">五栋功能楼围合中庭，上山路穿院</text>
+<text x="918" y="198" font-size="12" fill="#6b6257">不动土：r=300 内高度 151–154m</text>
+<text x="918" y="218" font-size="12" fill="#6b6257">与降落进近走廊（27°偏差）互不干扰</text>
+<text x="918" y="238" font-size="12" fill="#6b6257">需给镇子民居留扇区排除区</text>
+<rect x="900" y="316" width="270" height="176" rx="10" fill="#fffaf0" stroke="#d6cbb8" stroke-width="1.2"/>
+<rect x="900" y="316" width="6" height="176" rx="3" fill="#4f7fa8"/>
+<text x="918" y="342" font-size="17" font-weight="700" fill="#4f7fa8">B · 城墙内回廊院</text>
+<text x="918" y="364" font-size="12.5" fill="#2f2a24">r=78–140 · 62×56m · 院内环带</text>
+<text x="918" y="388" font-size="12" fill="#6b6257">完全复用现有院子，零新建道路</text>
+<text x="918" y="408" font-size="12" fill="#6b6257">环带仅 ~63m 深，只能压到 3–4 栋</text>
+<text x="918" y="428" font-size="12" fill="#6b6257">与降落台 / 晾衣绳 / 草垛争地</text>
+<text x="918" y="448" font-size="12" fill="#6b6257">洗车间放院内偏怪，需往外迁</text>
+<rect x="900" y="512" width="270" height="176" rx="10" fill="#fffaf0" stroke="#d6cbb8" stroke-width="1.2"/>
+<rect x="900" y="512" width="6" height="176" rx="3" fill="#7a9a52"/>
+<text x="918" y="538" font-size="17" font-weight="700" fill="#7a9a52">C · 山脚镇边庄园</text>
+<text x="918" y="560" font-size="12.5" fill="#2f2a24">r≈400–540 · 140×110m · 缓坡</text>
+<text x="918" y="584" font-size="12" fill="#6b6257">场地最大，可做多进院与花园</text>
+<text x="918" y="604" font-size="12" fill="#6b6257">需筑台：45°方向 152→122m</text>
+<text x="918" y="624" font-size="12" fill="#6b6257">离城堡约 400m，关卡往返成本高</text>
+<text x="918" y="644" font-size="12" fill="#6b6257">更强「城外领地」感，弱化城堡地标</text>
+<rect x="900" y="708" width="270" height="182" rx="10" fill="#f0e9db" stroke="#d6cbb8" stroke-width="1.2"/>
+<text x="918" y="734" font-size="14" font-weight="700" fill="#2f2a24">读图要点</text>
+<text x="918" y="758" font-size="11.5" fill="#6b6257">· 圆环是真实半径：城墙 150m，院带 72–141m</text>
+<text x="918" y="779" font-size="11.5" fill="#6b6257">· 城外 161–300m 是平顶台地，A 直接落在这圈</text>
+<text x="918" y="800" font-size="11.5" fill="#6b6257">· 进近走廊在 -19°～+4°，A 在 27°～63°</text>
+<text x="918" y="821" font-size="11.5" fill="#6b6257">· 镇子民居 r 从 168m 起撒，A 需排除</text>
+<text x="918" y="842" font-size="11.5" fill="#6b6257">· B 的虚线框是「概念占位」，实际会被道具挤</text>
+<text x="918" y="863" font-size="11.5" fill="#6b6257">· 院内小点：井 / 马厩 / 菜圃 / 草垛 / 晾衣绳</text>
+<rect x="60" y="1050" width="500" height="200" fill="#fffaf0" stroke="#bda67f" stroke-width="1.2"/>
+<line x1="60" y1="1223.33" x2="560" y2="1223.33" stroke="#d8cfbd" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="52" y="1227.33" text-anchor="end" font-size="11" fill="#6b6257">100m</text>
+<line x1="60" y1="1170.00" x2="560" y2="1170.00" stroke="#d8cfbd" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="52" y="1174.00" text-anchor="end" font-size="11" fill="#6b6257">120m</text>
+<line x1="60" y1="1116.67" x2="560" y2="1116.67" stroke="#d8cfbd" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="52" y="1120.67" text-anchor="end" font-size="11" fill="#6b6257">140m</text>
+<line x1="60" y1="1063.33" x2="560" y2="1063.33" stroke="#d8cfbd" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="52" y="1067.33" text-anchor="end" font-size="11" fill="#6b6257">160m</text>
+<line x1="185.00" y1="1050" x2="185.00" y2="1250" stroke="#c9bda6" stroke-width="1" stroke-dasharray="4 4"/>
+<text x="185.00" y="1266" text-anchor="middle" font-size="11" fill="#6b6257">r=150</text>
+<line x1="310.00" y1="1050" x2="310.00" y2="1250" stroke="#c9bda6" stroke-width="1" stroke-dasharray="4 4"/>
+<text x="310.00" y="1266" text-anchor="middle" font-size="11" fill="#6b6257">r=300</text>
+<line x1="451.67" y1="1050" x2="451.67" y2="1250" stroke="#c9bda6" stroke-width="1" stroke-dasharray="4 4"/>
+<text x="451.67" y="1266" text-anchor="middle" font-size="11" fill="#6b6257">r=470</text>
+<rect x="185.00" y="1074.00" width="125.00" height="16.00" fill="#e07a4f" opacity=".14"/>
+<text x="247.50" y="1066.00" text-anchor="middle" font-size="12" font-weight="700" fill="#e07a4f">平顶台地</text>
+<polyline points="60.00,1084.67 64.17,1084.67 68.33,1084.67 72.50,1084.67 76.67,1084.67 80.83,1084.67 85.00,1084.67 89.17,1084.67 93.33,1084.67 97.50,1084.67 101.67,1084.67 105.83,1084.67 110.00,1084.67 114.17,1084.67 118.33,1084.67 122.50,1084.67 126.67,1084.67 130.83,1084.67 135.00,1084.67 139.17,1084.67 143.33,1084.67 147.50,1084.67 151.67,1084.67 155.83,1084.67 160.00,1084.67 164.17,1084.67 168.33,1084.67 172.50,1084.67 176.67,1084.67 180.83,1084.67 185.00,1084.67 189.17,1084.67 193.33,1084.67 197.50,1084.67 201.67,1084.67 205.83,1084.57 210.00,1084.31 214.17,1083.90 218.33,1083.42 222.50,1082.95 226.67,1082.61 230.83,1082.46 235.00,1082.58 239.17,1082.99 243.33,1083.66 247.50,1084.51 251.67,1085.44 255.83,1086.21 260.00,1086.66 264.17,1086.62 268.33,1086.00 272.50,1084.85 276.67,1083.31 280.83,1081.65 285.00,1080.23 289.17,1079.49 293.33,1079.75 297.50,1080.82 301.67,1082.46 305.83,1084.50 310.00,1086.71 314.17,1088.91 318.33,1091.00 322.50,1092.93 326.67,1094.71 330.83,1096.37 335.00,1097.97 339.17,1099.44 343.33,1100.64 347.50,1101.94 351.67,1103.64 355.83,1105.93 360.00,1108.92 364.17,1112.53 368.33,1116.55 372.50,1120.64 376.67,1124.36 380.83,1127.33 385.00,1129.40 389.17,1130.95 393.33,1132.38 397.50,1134.03 401.67,1136.16 405.83,1138.92 410.00,1142.30 414.17,1146.16 418.33,1150.24 422.50,1154.17 426.67,1157.74 430.83,1160.92 435.00,1164.16 439.17,1167.64 443.33,1171.33 447.50,1175.10 451.67,1178.70 455.83,1181.90 460.00,1184.52 464.17,1186.56 468.33,1188.05 472.50,1189.03 476.67,1189.48 480.83,1189.17 485.00,1188.30 489.17,1187.23 493.33,1186.31 497.50,1185.78 501.67,1185.75 505.83,1186.25 510.00,1187.24 514.17,1188.65 518.33,1190.33 522.50,1192.16 526.67,1194.49 530.83,1197.46 535.00,1200.93 539.17,1204.81 543.33,1209.03 547.50,1213.46 551.67,1217.98 555.83,1222.53 560.00,1227.05" fill="none" stroke="#e07a4f" stroke-width="2.4"/>
+<polyline points="60.00,1084.67 64.17,1084.67 68.33,1084.67 72.50,1084.67 76.67,1084.67 80.83,1084.67 85.00,1084.67 89.17,1084.67 93.33,1084.67 97.50,1084.67 101.67,1084.67 105.83,1084.67 110.00,1084.67 114.17,1084.67 118.33,1084.67 122.50,1084.67 126.67,1084.67 130.83,1084.67 135.00,1084.67 139.17,1084.67 143.33,1084.67 147.50,1084.67 151.67,1084.67 155.83,1084.67 160.00,1084.67 164.17,1084.67 168.33,1084.67 172.50,1084.67 176.67,1084.67 180.83,1084.67 185.00,1084.67 189.17,1084.67 193.33,1084.67 197.50,1084.67 201.67,1084.67 205.83,1084.77 210.00,1085.08 214.17,1085.63 218.33,1086.39 222.50,1087.26 226.67,1088.20 230.83,1089.16 235.00,1090.11 239.17,1091.07 243.33,1092.09 247.50,1093.29 251.67,1094.81 255.83,1096.56 260.00,1098.45 264.17,1100.52 268.33,1102.78 272.50,1105.20 276.67,1107.73 280.83,1110.32 285.00,1112.94 289.17,1115.43 293.33,1117.17 297.50,1118.00 301.67,1118.03 305.83,1117.38 310.00,1116.31 314.17,1115.21 318.33,1114.47 322.50,1114.20 326.67,1114.39 330.83,1115.09 335.00,1116.40 339.17,1118.35 343.33,1120.90 347.50,1123.90 351.67,1127.11 355.83,1130.40 360.00,1133.73 364.17,1136.90 368.33,1139.78 372.50,1142.10 376.67,1143.74 380.83,1144.75 385.00,1145.32 389.17,1145.54 393.33,1145.52 397.50,1145.43 401.67,1145.34 405.83,1145.21 410.00,1145.20 414.17,1145.49 418.33,1146.20 422.50,1147.55 426.67,1149.41 430.83,1151.52 435.00,1153.70 439.17,1155.84 443.33,1157.80 447.50,1159.50 451.67,1161.04 455.83,1162.33 460.00,1163.44 464.17,1164.50 468.33,1165.66 472.50,1167.16 476.67,1169.19 480.83,1171.55 485.00,1174.14 489.17,1176.81 493.33,1179.38 497.50,1181.68 501.67,1183.68 505.83,1185.46 510.00,1187.19 514.17,1189.11 518.33,1191.33 522.50,1193.54 526.67,1195.92 530.83,1198.65 535.00,1201.86 539.17,1205.64 543.33,1209.92 547.50,1214.51 551.67,1219.12 555.83,1223.65 560.00,1227.82" fill="none" stroke="#7a9a52" stroke-width="2.4"/>
+<line x1="74" y1="1072" x2="98" y2="1072" stroke="#e07a4f" stroke-width="2.8"/><text x="104" y="1076" font-size="12" fill="#e07a4f">45° 城门方向</text>
+<line x1="74" y1="1092" x2="98" y2="1092" stroke="#7a9a52" stroke-width="2.8"/><text x="104" y="1096" font-size="12" fill="#7a9a52">210° C 方向</text>
+<text x="60" y="1040" font-size="14" font-weight="700" fill="#2f2a24">高度剖面：为什么 A 不用动土</text>
+<rect x="600" y="1050" width="282" height="250" fill="#fbf7ee" stroke="#e07a4f" stroke-width="1.4"/>
+<text x="614" y="1072" font-size="13.5" font-weight="700" fill="#e07a4f">A 局部：下院布局（90×110m）</text>
+<rect x="643.25" y="1099.75" width="139.50" height="170.50" fill="none" stroke="#e07a4f" stroke-width="2.2"/>
+<rect x="685.10" y="1138.50" width="55.80" height="93.00" fill="#cfe0b4" stroke="#9dbb77" stroke-width="1"/>
+<rect x="643.25" y="1175.70" width="139.50" height="18.60" fill="#d8c39a" stroke="#c4ae82" stroke-width="1"/>
+<rect x="666.50" y="1107.50" width="38.75" height="23.25" fill="#e8c9a8" stroke="#e07a4f" stroke-width="1.2"/>
+<rect x="666.50" y="1239.25" width="38.75" height="23.25" fill="#e8c9a8" stroke="#e07a4f" stroke-width="1.2"/>
+<rect x="646.35" y="1107.50" width="18.60" height="34.10" fill="#d9c3e2" stroke="#e07a4f" stroke-width="1.2"/>
+<rect x="646.35" y="1228.40" width="18.60" height="34.10" fill="#c3d9e2" stroke="#e07a4f" stroke-width="1.2"/>
+<rect x="759.50" y="1107.50" width="20.15" height="46.50" fill="#d8d2c4" stroke="#e07a4f" stroke-width="1.2"/>
+<rect x="759.50" y="1216.00" width="20.15" height="46.50" fill="#d8d2c4" stroke="#e07a4f" stroke-width="1.2"/>
+<rect x="640.92" y="1174.15" width="4.65" height="21.70" fill="#fbf7ee" stroke="#e07a4f" stroke-width="1"/>
+<rect x="780.42" y="1174.15" width="4.65" height="21.70" fill="#fbf7ee" stroke="#e07a4f" stroke-width="1"/>
+<text x="643.25" y="1176.00" text-anchor="middle" font-size="10" fill="#6b6257">城堡</text>
+<text x="782.75" y="1176.00" text-anchor="middle" font-size="10" fill="#6b6257">山路</text>
+<circle cx="685.88" cy="1119.90" r="8.5" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.3"/>
+<text x="685.88" y="1123.40" text-anchor="middle" font-size="10" font-weight="700" fill="#e07a4f">1</text>
+<circle cx="685.88" cy="1250.10" r="8.5" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.3"/>
+<text x="685.88" y="1253.60" text-anchor="middle" font-size="10" font-weight="700" fill="#e07a4f">2</text>
+<circle cx="655.65" cy="1124.55" r="8.5" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.3"/>
+<text x="655.65" y="1128.05" text-anchor="middle" font-size="10" font-weight="700" fill="#e07a4f">3</text>
+<circle cx="655.65" cy="1245.45" r="8.5" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.3"/>
+<text x="655.65" y="1248.95" text-anchor="middle" font-size="10" font-weight="700" fill="#e07a4f">4</text>
+<circle cx="769.58" cy="1130.75" r="8.5" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.3"/>
+<text x="769.58" y="1134.25" text-anchor="middle" font-size="10" font-weight="700" fill="#e07a4f">5</text>
+<circle cx="769.58" cy="1239.25" r="8.5" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.3"/>
+<text x="769.58" y="1242.75" text-anchor="middle" font-size="10" font-weight="700" fill="#e07a4f">6</text>
+<circle cx="713.00" cy="1185.00" r="8.5" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.3"/>
+<text x="713.00" y="1188.50" text-anchor="middle" font-size="10" font-weight="700" fill="#e07a4f">7</text>
+<text x="894" y="1074" font-size="13" font-weight="700" fill="#2f2a24">房间分组</text>
+<circle cx="902" cy="1096" r="7" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.1"/>
+<text x="902" y="1099.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="#e07a4f">1</text>
+<text x="916" y="1100" font-size="11.5" fill="#6b6257">起居翼：小套房 / 卧室 / 读书室</text>
+<circle cx="902" cy="1118" r="7" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.1"/>
+<text x="902" y="1121.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="#e07a4f">2</text>
+<text x="916" y="1122" font-size="11.5" fill="#6b6257">膳食翼：厨房 / 餐厅</text>
+<circle cx="902" cy="1140" r="7" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.1"/>
+<text x="902" y="1143.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="#e07a4f">3</text>
+<text x="916" y="1144" font-size="11.5" fill="#6b6257">琴房（独立，隔声）</text>
+<circle cx="902" cy="1162" r="7" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.1"/>
+<text x="902" y="1165.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="#e07a4f">4</text>
+<text x="916" y="1166" font-size="11.5" fill="#6b6257">游戏厅</text>
+<circle cx="902" cy="1184" r="7" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.1"/>
+<text x="902" y="1187.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="#e07a4f">5</text>
+<text x="916" y="1188" font-size="11.5" fill="#6b6257">工坊</text>
+<circle cx="902" cy="1206" r="7" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.1"/>
+<text x="902" y="1209.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="#e07a4f">6</text>
+<text x="916" y="1210" font-size="11.5" fill="#6b6257">洗车间</text>
+<circle cx="902" cy="1228" r="7" fill="#fffaf0" stroke="#e07a4f" stroke-width="1.1"/>
+<text x="902" y="1231.5" text-anchor="middle" font-size="9.5" font-weight="700" fill="#e07a4f">7</text>
+<text x="916" y="1232" font-size="11.5" fill="#6b6257">中庭 · 院子</text>
+<text x="894" y="1272" font-size="11" fill="#6b6257">室内细节后续切场景单独渲染；</text>
+<text x="894" y="1288" font-size="11" fill="#6b6257">外景只做体块、屋顶、门窗与挂牌。</text>
+</svg>
