@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261128a';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261129a';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261128a';
+import { buildWorld } from './world.js?v=20261129a';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -792,6 +792,10 @@ boot(
       // 院子草：手机上撮数砍半——实测这一份草单帧 6.8M 三角，占整帧四成，
       // 而飞行时单根草叶不足一个像素。?nograss 是给真机测成本用的开关。
       grassClumps: MOBILE ? 225000 : undefined,
+      // 岸带草同样按设备降密度：桌面 95 万根 / 382 万三角，手机上跟院子
+      // 那份额度一个量级，之前却完全没降。0.55 是「岸线还是那条绿边、
+      // 但少一半实例」的档位，贴地看才分得出疏密。
+      shoreDensity: MOBILE ? 0.55 : 1,
       noGrass: !DIAG.grass,
     });
     const castle = world.group;

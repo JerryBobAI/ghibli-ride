@@ -311,9 +311,18 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
     geo.instanceCount = n;   // 撒不满不补：instanceCount 收实际数量
   }
 
-  geo.setAttribute('aOffset', new THREE.InstancedBufferAttribute(offsets, 3));
-  geo.setAttribute('aParams', new THREE.InstancedBufferAttribute(params, 4));
-  geo.setAttribute('aTintHue', new THREE.InstancedBufferAttribute(tintHue, 2));
+  // 撒不满时把数组裁到实际长度再挂属性。InstancedBufferAttribute 保存的是
+  // 整块 ArrayBuffer 的视图，不裁的话没用上的那一截会跟着页面活到关闭——
+  // 岸带草实测分配 134MB、实际只用 33MB，剩下 101MB 是纯占位。iOS 上
+  // 页面内存是有硬上限的，这种占位就是「莫名其妙整页被杀」的来源之一。
+  const used = n < MAX_BLADES;
+  const aOff = used ? offsets.slice(0, n * 3) : offsets;
+  const aPar = used ? params.slice(0, n * 4) : params;
+  const aTin = used ? tintHue.slice(0, n * 2) : tintHue;
+
+  geo.setAttribute('aOffset', new THREE.InstancedBufferAttribute(aOff, 3));
+  geo.setAttribute('aParams', new THREE.InstancedBufferAttribute(aPar, 4));
+  geo.setAttribute('aTintHue', new THREE.InstancedBufferAttribute(aTin, 2));
 
   const mat = new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
@@ -592,7 +601,7 @@ function traceShoreline(heightAt, LAKE) {
   return shore;
 }
 
-export function buildShoreGrass({ rng, heightAt, sun, mat, lake }) {
+export function buildShoreGrass({ rng, heightAt, sun, mat, lake, density = 1 }) {
   const shore = traceShoreline(heightAt, lake);
 
   // 预算：湖岸 ~5.5 撮/m² × 14m 带（岸带 5.9 万 m²，gate 前 ≈ 32.5 万撮），
@@ -600,6 +609,7 @@ export function buildShoreGrass({ rng, heightAt, sun, mat, lake }) {
   const CLUMPS = 620000;
   const MAX_BLADES = CLUMPS * 6;
   const BAND = 14;           // 草带宽度（岸线向外）
+  const DEN = Math.max(0.05, Math.min(1, density));   // 逐点密度系数（按设备给）
   const geo = makeBladeGeometry();
   const offsets = new Float32Array(MAX_BLADES * 3);
   const params = new Float32Array(MAX_BLADES * 4);
@@ -607,8 +617,10 @@ export function buildShoreGrass({ rng, heightAt, sun, mat, lake }) {
 
   let n = 0;
   for (const p of shore) {
-    // 每岸点在自己段长 × 带宽的矩形里铺撮；sqrt 采样让撒点沿带面均匀
-    const perPoint = Math.max(1, Math.round(5.5 * p.along * BAND));
+    // 每岸点在自己段长 × 带宽的矩形里铺撮；sqrt 采样让撒点沿带面均匀。
+    // 密度只能在**逐点撮数**上降：MAX_BLADES 是容量兜底，loop 撞上它直接
+    // break，岸线会在某一处硬生生断掉——那是一条没草的岸，不是稀疏的岸。
+    const perPoint = Math.max(1, Math.round(5.5 * p.along * BAND * DEN));
     for (let k = 0; k < perPoint; k++) {
       const at = rng.next() * p.along;
       const d = 0.5 + Math.sqrt(rng.next()) * (BAND - 0.5);
@@ -645,10 +657,12 @@ export function buildShoreGrass({ rng, heightAt, sun, mat, lake }) {
   }
   if (n === 0) return new THREE.Group();
 
+  // 同 buildYardGrass：裁到实际长度，别让没用到的那几千万字节陪着页面活。
+  // 这里原来是 subarray——视图更便宜，但底层 ArrayBuffer 一分不省。
   const inst = geo;
-  inst.setAttribute('aOffset', new THREE.InstancedBufferAttribute(offsets.subarray(0, n * 3), 3));
-  inst.setAttribute('aParams', new THREE.InstancedBufferAttribute(params.subarray(0, n * 4), 4));
-  inst.setAttribute('aTintHue', new THREE.InstancedBufferAttribute(tintHue.subarray(0, n * 2), 2));
+  inst.setAttribute('aOffset', new THREE.InstancedBufferAttribute(offsets.slice(0, n * 3), 3));
+  inst.setAttribute('aParams', new THREE.InstancedBufferAttribute(params.slice(0, n * 4), 4));
+  inst.setAttribute('aTintHue', new THREE.InstancedBufferAttribute(tintHue.slice(0, n * 2), 2));
 
   const mesh = new THREE.Mesh(inst, mat);
   mesh.frustumCulled = false;
