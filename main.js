@@ -3697,6 +3697,9 @@ boot(
     let routePending = -1;      // 过渡中又收到选圈：等这段走完再执行
     let routeLegEnd = -1;       // 本段结束时的圈序号（flightT / lapSec，可带小数）
     let routePickArmed = false; // 握过舵、还没按位置选过圈
+    // 角标里点过某条环就锁住：调试时想「钉在这一条上」比对，随机游走必须停。
+    // 锁上后 ① 松手接环、② 随机换圈都不再动它，只有再点「自动」才恢复。
+    let ringLock = false;
     // 相位偏移：三条环的 u=0 起点在各自环上的位置完全不同（城堡圈起在东侧
     // 草地，湖圈起在湖西南），所以**同一个 u 落在环上的点能差一公里多**。
     // 换圈时必须先把目标环转一个相位、让两环「在同一处」对上，见
@@ -6529,8 +6532,8 @@ boot(
       //    最近（全环取最近点）」加权随机接环——在很远的地方松手，大概率接大圈继续
       //    绕；在湖边松手就接湖圈。飞出去多远直接变成「接下来绕哪一圈」的
       //    倾向，而不是飞出去再被拽回原来那条线。
-      if (kYaw) routePickArmed = true;
-      else if (driving && routePickArmed && turnIdle > TUNING.hold) {
+      if (!ringLock && kYaw) routePickArmed = true;
+      else if (!ringLock && driving && routePickArmed && turnIdle > TUNING.hold) {
         routePickArmed = false;
         const pick = pickRingByRadius();
         // 过渡中先把选择存着：插值到一半没有「从中间换目标」的合法起点，
@@ -6542,7 +6545,9 @@ boot(
       // ② 随机圈数：每 1~3 圈换到另外两条里随机的一条。
       //    首段只有 0.10~0.35 圈（6~22 秒）：开场要是先绕满一整圈，
       //    读起来仍然是一条固定航线——换圈要早一点发生，人才看得见「它在挑路」。
-      if (routeLegEnd < 0) routeLegEnd = lapPos + routeRng.range(0.10, 0.35);
+      if (ringLock) {
+        // 锁定期间不换圈：routeLegEnd 停在远处，解锁时（setRingAuto）重新起算
+      } else if (routeLegEnd < 0) routeLegEnd = lapPos + routeRng.range(0.10, 0.35);
       else if (!kYaw && turnIdle > TUNING.hold && lapPos >= routeLegEnd) {
         if (routeMorphing) routePending = pickOtherRing();
         else startRingMorph(pickOtherRing());
@@ -8059,13 +8064,21 @@ boot(
     let ringBtnTimer = 0;
     const pickRingUI = (i) => {
       const to = THREE.MathUtils.clamp(Math.round(i), 0, RING_COUNT - 1);
+      // 点了就锁：调试时「钉在这条环上」才成立，否则随机游走走完 1~3 圈
+      // 就自己换走了。锁到再点「自动」为止（stepRoute ①② 都跳过）。
+      ringLock = true;
       if (routeMorphing) routePending = to;
       else if (to !== routeRing) startRingMorph(to);
-      // 自动换圈的下一段推到这个点之后：刚点完就被随机拽走的话，这个入口
-      // 在真机上等于没有（一次换圈 14~30s，1~3 圈够看清一圈的帧率）。
-      routeLegEnd = flightT / lapSec + nextRouteSpan();
+      routeLegEnd = Infinity;
       routePickArmed = false;
       return routeMorphing ? routeTarget : routeRing;
+    };
+    // 恢复随机游走：解锁并重新起算这一段的圈数（1~3 圈后自己挑下一条）
+    const setRingAuto = () => {
+      ringLock = false;
+      routeLegEnd = flightT / lapSec + nextRouteSpan();
+      routePickArmed = false;
+      return true;
     };
     const ringShort = { castle: '城堡圈', lake: '湖圈', outer: '大圈' };
     window.__rings = {
@@ -8073,22 +8086,32 @@ boot(
       // 过渡中报目标环（排队等落地的那条优先）：高亮的按钮就是鸟正飞向的那条
       get index() { return routePending >= 0 ? routePending : (routeMorphing ? routeTarget : routeRing); },
       get morphing() { return routeMorphing; },
+      get locked() { return ringLock; },
       pick: pickRingUI,
+      auto: setRingAuto,
     };
     if (ctx.perfHud?.addAction) {
       const btns = RING_SPECS.map((s, i) => ctx.perfHud.addAction(
         ringShort[s.key] || s.label,
         () => { pickRingUI(i); syncRingBtns(); },
       ));
+      const autoBtn = ctx.perfHud.addAction('自动', () => { setRingAuto(); syncRingBtns(); });
       // 高亮跟着实际所在环走：自动游走换完一圈、排队的那条落地，都要跟上。
+      // 「自动」按钮单独表示是否在随机游走，和环高亮互不替代。
       // 借 400ms 的轻定时器而不是另接一套事件——三种状态变化全在 stepRoute
       // 里，逐处埋回调只会漏掉某一条路径。值没变时不碰 DOM。
       let shown = -2;
+      let shownLock = null;
       const syncRingBtns = () => {
         const cur = routePending >= 0 ? routePending : (routeMorphing ? routeTarget : routeRing);
-        if (cur === shown) return;
-        shown = cur;
-        btns.forEach((b, i) => b.setActive(i === cur));
+        if (cur !== shown) {
+          shown = cur;
+          btns.forEach((b, i) => b.setActive(i === cur));
+        }
+        if (ringLock !== shownLock) {
+          shownLock = ringLock;
+          autoBtn.setActive(!ringLock);
+        }
       };
       syncRingBtns();
       ringBtnTimer = setInterval(syncRingBtns, 400);
@@ -8126,6 +8149,8 @@ boot(
         // 巡航选圈：routeRing→routeTarget 混到 routeW；QA 靠这几个数判断
         // 「有没有被硬拉回轨道」、换圈时是不是平滑过渡。
         routeRing, routeTarget, routeW, routeMorphing, routeLegEnd,
+        // 角标里点过环之后就锁住（false = 正在随机游走）
+        routeRingAuto: !ringLock,
         ringLabel: routeMorphing
         ? `${rings[routeRing].label}→${rings[routeTarget].label}`
         : rings[routeRing].label,
