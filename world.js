@@ -244,6 +244,37 @@ function newBatch() {
     cls: new VBuf(Uint8Array, 1),
   };
 }
+// 空间分格批次：把「一整片森林」拆成按 500m 网格分开的十几个批次，
+// 视锥与阴影视锥各剔各的。
+// 为什么要拆：合并成一个批次时 three 只能按一个包围球整体剔除，而森林横跨
+// 4km——实测 8 个朝向里真正落在视锥内的三角只占 **1%~11%**，其余九成顶点
+// 处理全是白做（主 pass 与阴影 pass 各付一遍）。按**实例原点**分格而不是按
+// 顶点位置：一棵树绝不会被劈到两个格子。
+function cellBatch(cell = 500) {
+  const cells = new Map();
+  const router = {
+    pos: null, nor: null, col: null, cls: null,
+    cells,
+    begin(m) {
+      const e = m.elements;
+      const key = Math.floor(e[12] / cell) * 4096 + Math.floor(e[14] / cell);
+      let c = cells.get(key);
+      if (!c) { c = newBatch(); cells.set(key, c); }
+      router.pos = c.pos; router.nor = c.nor; router.col = c.col; router.cls = c.cls;
+    },
+  };
+  return router;
+}
+
+function finishCells(router, mat, lineScale, outlineMat) {
+  const g = new THREE.Group();
+  for (const c of router.cells.values()) {
+    if (!c.pos.n) continue;
+    g.add(finish(c, mat, lineScale, outlineMat));
+  }
+  return g;
+}
+
 function xf(x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx) {
   _e.set(rx, ry, rz);
   _q.setFromEuler(_e);
@@ -258,6 +289,7 @@ function addGeo(B, geo, m, color) {
   const useVC = color === null && !!srcCol;
   const idx = geo.index;
   _m3.getNormalMatrix(m);
+  B.begin?.(m);                 // 分格批次靠这一步换格子（普通批次没有这个方法）
   if (!useVC) _c2.set(color);
   const n = idx ? idx.count : pos.count;
   for (let k = 0; k < n; k++) {
@@ -280,6 +312,7 @@ function addGeoVC(B, geo, m, mul = 1, tint = null) {
   const ac = geo.attributes.aCls;
   const idx = geo.index;
   _m3.getNormalMatrix(m);
+  B.begin?.(m);                 // 分格批次靠这一步换格子（普通批次没有这个方法）
   const n = idx ? idx.count : pos.count;
   const tr = tint ? tint.r * mul : mul, tg = tint ? tint.g * mul : mul, tb = tint ? tint.b * mul : mul;
   for (let k = 0; k < n; k++) {
@@ -2106,7 +2139,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       treeGeosNear.push(template(parts));
     }
 
-    const B = newBatch();
+    const B = cellBatch(500);
     // 树冠单独一批（描边粗一点，剪影更清楚）
     const L = newBatch();
     // 逐棵的色相偏移：林子要从黄绿摆到深蓝绿，一片全是同一个绿也假
@@ -2177,8 +2210,9 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
       putTree(x, z, vrng.range(0.7, 1.15));
     }
-    // 树同理：批次横跨 4km，描边壳会整体偏离，交给雾与色块分层
-    group.add(finish(B, MAT.v, 0, null));
+    // 树同理：描边壳会整体偏离，交给雾与色块分层
+    // 分格后每格各自剔除、各自投阴影：主 pass 与阴影 pass 都只处理看得见的那些。
+    group.add(finishCells(B, MAT.v, 0, null));
     // 注：树冠已在同一批次里（顶点色区分），L 留作扩展位
 
     // 城堡里那棵大树：拉普达式的城市之树
