@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130za';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261130zb';
+import { buildWorld } from './world.js?v=20261133a';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -3599,7 +3599,19 @@ boot(
       // 手臂前压 -1.02 按在羽毛上）；站姿收腿垂手。k 在 0..1 之间给中间值，
       // 上下鸟的过场就是逐帧 lerp 这一套（不是两帧之间硬切）。
       const RIDE_POSE = { legX: 0.20, legZ: 0.40, armX: -1.02, armZ: 0.24 };
-      const STAND_POSE = { legX: 0.02, legZ: 0.07, armX: -2.78, armZ: 0.12 };
+      // armZ 0.12→0.38：站着时手臂贴得太死，读起来像两块板；外张一点才有
+      // 「人站着」的轮廓，也让手在背影机位下探出躯干外——摆动才看得见。
+      // armX 取 -3.02（≈173°，略前于垂直）给摆臂留对称余量：以 -2.78
+      // （159°）为中心再叠 ±0.92，一端会到 -1.86（106°，手臂水平指向前方），
+      // 背面看只剩一根被透视压扁的短桩。走路摆幅见 setRiderWalk。
+      // 手臂的挂点也跟着两套姿态走：骑姿挂在 z=-0.74（胸前、按着鸟背），
+      // 站姿必须收到体侧（z≈-0.16）——只改旋转不改挂点的话，垂下来的
+      // 手臂仍然在胸前，背影机位被躯干完全挡住，走路只看得到两条腿。
+      // 躯干是底半径 0.84 的钟形圆柱：站姿挂点必须放到钟外（0.78）才看得见，
+      // 挂在 0.52 时整条手臂（半径 0.17）埋在毛衣里，影子都不露。
+      const ARM_RIDE = { x: 0.58, z: -0.74 };
+      const ARM_STAND = { x: 0.76, z: -0.10 };
+      const STAND_POSE = { legX: 0.02, legZ: 0.07, armX: -3.05, armZ: 0.32 };
       setRiderPose = (k) => {
         const kk = THREE.MathUtils.clamp(k, 0, 1);
         const legX = RIDE_POSE.legX + (STAND_POSE.legX - RIDE_POSE.legX) * kk;
@@ -3612,8 +3624,14 @@ boot(
           riderLimbs.legs[i].rotation.set(legX, 0, legZ * (i === 0 ? -1 : 1));
         }
         for (let i = 0; i < riderLimbs.arms.length; i++) {
+          const sgn = i === 0 ? -1 : 1;
+          riderLimbs.arms[i].position.set(
+            (ARM_RIDE.x + (ARM_STAND.x - ARM_RIDE.x) * kk) * sgn,
+            riderLimbs.arms[i].position.y,
+            ARM_RIDE.z + (ARM_STAND.z - ARM_RIDE.z) * kk,
+          );
           riderLimbs.arms[i].rotation.x = armX;
-          riderLimbs.arms[i].rotation.z = armZ * (i === 0 ? -1 : 1);
+          riderLimbs.arms[i].rotation.z = armZ * sgn;
         }
         for (const t of riderLimbs.tails) {
           t.mount.quaternion.slerpQuaternions(t.rideQ, t.standQ, kk);
@@ -3624,14 +3642,21 @@ boot(
       setRiderWalk = (phase, w) => {
         const sw = Math.sin(phase) * w;
         const cw = Math.cos(phase * 2) * w;
+        // 躯干随步伐轻微侧倾：只摆手不晃身，整个人读起来像挂在原地摆的
+        // 木偶；0.04rad 的侧倾在背影机位就够把「在走」写出来。
+        rider.rotation.z = sw * 0.04;
         for (let i = 0; i < riderLimbs.legs.length; i++) {
           const d = i === 0 ? 1 : -1;
-          riderLimbs.legs[i].rotation.x = STAND_POSE.legX + sw * 0.42 * d;
+          riderLimbs.legs[i].rotation.x = STAND_POSE.legX + sw * 0.52 * d;
         }
         for (let i = 0; i < riderLimbs.arms.length; i++) {
           const d = i === 0 ? 1 : -1;
-          riderLimbs.arms[i].rotation.x = STAND_POSE.armX - sw * 0.55 * d;
-          riderLimbs.arms[i].rotation.z = (STAND_POSE.armZ + cw * 0.05) * (i === 0 ? -1 : 1);
+          // 摆幅 ±0.55rad（31°）：绕接近垂直的 armX 前后摆，手在髋侧划弧。
+          // 加大到 0.92 反而糟——那会让一个极端越过水平线，手臂变成朝前
+          // 伸的横杆。手臂是整根胶囊，没有肘，靠前后摆 + 外张的呼吸分量
+          // 给「挥舞」感。
+          riderLimbs.arms[i].rotation.x = STAND_POSE.armX - sw * 0.42 * d;
+          riderLimbs.arms[i].rotation.z = (STAND_POSE.armZ + cw * 0.10) * (i === 0 ? -1 : 1);
         }
       };
 
@@ -4479,6 +4504,11 @@ boot(
     // 地面追尾机位的方位：null = 还没接上（每次进入 ground 复位，见 setRest）。
     // 停着时用固定机位 azG；玩家一走路它就绕到行走方向背后（见相机段）。
     let groundCamAz = null;
+    // 自动走过去上鸟：玩家点了「上鸟」但站在 MOUNT_REACH 外时记下鸟的位置，
+    // 走路积分接管方向，走到跟前自动完成（不用他自己挪过去）。
+    let autoMountTarget = null;
+    let autoMountT0 = 0;
+    let autoCancelT = 0;                       // 玩家持续推方向键的时长（>0.35s 交还控制权）
     // 人在庄园房间里的权重 0~1：进出门口那一下机位从室外挂距收到室内，
     // 用这个权重渐入渐出，不硬切（见相机段的庄园室内机位）。
     let roomW = 0;
@@ -4534,6 +4564,29 @@ boot(
       }
       return false;
     };
+    // 撞墙兜底。分轴滑动只在「撞上去的那一帧」有效：正对墙推时两个轴
+    // 分解都为 0，人会被钉在原地；另外人一旦踩进阻挡带边沿（庄园的墙带
+    // 是墙厚 0.6 + 外沿 0.5，厚 1.1m），之后每一步的检查点都在带里，
+    // 分轴也全部失败——两种读起来都是「有堵隐形墙」。
+    // 兜底分两步：沿墙切向滑一步（记住上次方向，免得左右抖），
+    // 切向也不通就沿八向找最近的能站点滚出去。
+    // 撞墙兜底。分轴滑动只在「撞上去的那一帧」有效：正对墙推时两个轴分解
+    // 都为 0，人会被钉在原地；踩进阻挡带边沿之后每一步都在带里，分轴也全
+    // 失败——两种读起来都是「有堵隐形墙」。滑动本身（沿庄园轴、朝最近门洞）
+    // 在 estate-data 里，纯函数、Node 可测；这里只兜底庄园之外的东西
+    // （院外圆域、台面环带），四向都不通时按八向找最近的能站点。
+    const wallSlide = (px0, pz0, dirX, dirZ, st) => {
+      const s = world.estate?.slideAlongWalls?.(px0, pz0, dirX, dirZ, st);
+      if (s && !walkBlocked(s.x, s.z)) return [s.x, s.z];
+      for (const r of [0.06, 0.15, 0.35, 0.7]) {
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4;
+          const x = px0 + Math.cos(a) * r, z = pz0 + Math.sin(a) * r;
+          if (!walkBlocked(x, z)) return [x, z];
+        }
+      }
+      return [px0, pz0];
+    };
     const _walkF = new THREE.Vector3();
     const _walkR = new THREE.Vector3();
     const _walkDir = new THREE.Vector3();
@@ -4552,6 +4605,53 @@ boot(
     const walkGroundAt = (x, z) => {
       const f = world.estate?.floorAt?.(x, z);
       return f == null ? groundAt(x, z) : f;
+    };
+    // ── 门口吸附 ──
+    // 庄园的门只有 2.6~3.2m 宽，主宅的墙却有 52m 长、28m 进深：按住 W 直着
+    // 走过去，九成会先撞在墙上，再被分轴滑动钉在原地——读起来就是「有堵
+    // 隐形墙，进门出不去」。走到门轴附近时把横向偏移往门心收敛：偏移按
+    // 距离衰减，收敛量按 dt 走，读作「脚下自然拐进门」。
+    // 门轴 = 门外点指向建筑中心（DOORS 给了 outsideSite，建筑给了中心）。
+    const DOOR_SNAP = (() => {
+      const est = world.estate;
+      if (!est?.doors || !est?.buildings) return [];
+      const out = [];
+      for (const d of est.doors) {
+        const b = est.buildings.find((v) => v.id === d.building);
+        if (!b || !d.outsideSite) continue;
+        const o = d.outsideSite;
+        let ax = b.x + b.w / 2 - o[0];
+        let ay = b.y + b.d / 2 - o[1];
+        const L = Math.hypot(ax, ay) || 1;
+        out.push({ ox: o[0], oy: o[1], ax: ax / L, ay: ay / L });
+      }
+      return out;
+    })();
+    const doorSnap = (dt) => {
+      const est = world.estate;
+      if (!DOOR_SNAP.length || !est?.worldToSite) return;
+      const q = est.worldToSite(groundPos.x, groundPos.z);
+      let best = null;
+      for (const m of DOOR_SNAP) {
+        const rx = q.x - m.ox, ry = q.y - m.oy;
+        const along = rx * m.ax + ry * m.ay;        // 沿门轴：>0 朝屋里
+        const lat = -rx * m.ay + ry * m.ax;         // 横向偏移（带符号）
+        const alat = Math.abs(lat);
+        if (along < -3.4 || along > 4.2 || alat > 4.2) continue;
+        // 门内的门口不算（屋里往门口走同样该被扶正），但别把人从厅中央拉走
+        const w = (1 - alat / 4.2) * (1 - Math.max(0, Math.abs(along) - 2.4) / 2.2);
+        if (w <= 0) continue;
+        if (!best || w > best.w) best = { w, lat, m };
+      }
+      if (!best) return;
+      const pull = Math.min(0.85, 7 * dt) * best.w;
+      const dLat = -best.lat * pull;
+      const sx = q.x + dLat * -best.m.ay;
+      const sy = q.y + dLat * best.m.ax;
+      const p0 = est.siteToWorld(q.x, q.y);
+      const p1 = est.siteToWorld(sx, sy);
+      groundPos.x += p1.x - p0.x;
+      groundPos.z += p1.z - p0.z;
     };
     // 鸟的原点在腹下 1.6m：脚底踩到地面 = 原点抬高 1.62（与起降架同一口径）
     const STAND_OFF = 1.62;
@@ -4652,6 +4752,8 @@ boot(
       if (tw.t >= 1) finishMount(tw.up);
     };
     const dismount = () => {
+      autoMountTarget = null;
+
       if (!mounted) return false;
       if (mountTween) return false;
       if (restPhase !== 'ground') { toast('先落地才能下鸟'); return false; }
@@ -4691,16 +4793,34 @@ boot(
       if (mountTween) return false;
       if (restPhase !== 'ground') { toast('先落地才能上鸟'); return false; }
       // 判定用水平距离：鸟的原点在肚子里，人的根在脚底，差一截不影响「够不够近」。
-      const dx = walker.position.x - bird.position.x;
-      const dz = walker.position.z - bird.position.z;
+      // 但「鸟在哪」必须读下鸟时钉住的站位：ground 相里飞行积分每帧先把
+      // bird.position 写到巡航航线上，走路代码之后才钉回 birdPark——自动
+      // 上鸟从走路积分里调到这里时，bird.position 是 1.7km 外的航线点
+      // （实测目标被改写，人扭头往世界尽头走）。
+      const home = (!mounted && restPhase === 'ground') ? birdPark : bird.position;
+      const dx = walker.position.x - home.x;
+      const dz = walker.position.z - home.z;
       if (Math.hypot(dx, dz) > MOUNT_REACH) {
-        toast('走近大鸟再上鸟');
-        return false;
+        // 远的时候不再让他自己挪：他按下「上鸟」就是要上鸟。记下鸟的位置，
+        // 走路积分接管方向（见 ground 相那段），走到 MOUNT_REACH 内自动完成。
+        autoMountTarget = { x: home.x, z: home.z };
+        autoMountT0 = t;
+        if (!groundWalkInit) {
+          groundWalkInit = true;
+          groundPos.set(walker.position.x, walker.position.y + STAND_OFF, walker.position.z);
+          groundPos.y = walkGroundAt(groundPos.x, groundPos.z) + STAND_OFF;
+          groundWalkYaw = Math.atan2(-(autoMountTarget.x - groundPos.x),
+            -(autoMountTarget.z - groundPos.z));
+        }
+        groundManual = true;
+        toast(`走过去上鸟 · ${Math.round(Math.hypot(dx, dz))}m`);
+        return true;
       }
       // 围巾等上鸟走完（finishMount）再露出来——人还在地上时它已经挂在
       // 鸟背上了，看着像一根红飘带浮在鞍座上方。
       scene.attach(rider);
       rider.scale.setScalar(WALK_SCALE);
+      rider.rotation.z = 0;          // 清掉走路时的躯干侧倾，过场从正姿起
       setRiderPose(1);
       mountTween = { t: 0, up: true };
       return true;
@@ -7815,16 +7935,41 @@ boot(
           _walkF.normalize();
           _walkR.crossVectors(_walkF, _gUp).normalize();
           _walkDir.set(0, 0, 0).addScaledVector(_walkF, mv).addScaledVector(_walkR, ms);
-          const moving = _walkDir.lengthSq() > 1e-6;
+          let moving = _walkDir.lengthSq() > 1e-6;
           if (moving) _walkDir.normalize();
+          // 点「上鸟」但站得远：这里接管方向直接朝鸟走，到位自动完成上鸟
+          // （写入端见 remount）。玩家一推方向键超过 0.35s 就交还控制权——
+          // 遥控不能跟玩家抢摇杆；target 清了之后这段整体不再跑。
+          let autoActive = false;
+          if (autoMountTarget) {
+            if (mv || ms) autoCancelT += dt; else autoCancelT = 0;
+            if (autoCancelT > 0.35) {
+              autoMountTarget = null;
+              toast('已取消上鸟');
+            } else {
+              const adx = autoMountTarget.x - groundPos.x;
+              const adz = autoMountTarget.z - groundPos.z;
+              const ad = Math.hypot(adx, adz);
+              if (ad <= MOUNT_REACH * 0.85) {
+                autoMountTarget = null;
+                moving = false;
+                remount();
+              } else {
+                _walkDir.set(adx / ad, 0, adz / ad);
+                moving = true;
+                autoActive = true;
+              }
+            }
+          }
           if (dt > 0) {
             // 摇杆只推一半就走一半：方向被 normalize 掉了，速度得自己按幅度算
-            const mag = Math.min(1, Math.hypot(mv, ms));
+            const mag = autoActive ? 1 : Math.min(1, Math.hypot(mv, ms));
             const spd = TUNING.walkSpeed * mag
               * ((keys.has('fast') || walkFastHold) ? 2 : 1);
             const px0 = groundPos.x, pz0 = groundPos.z;
             if (moving) {
               groundPos.addScaledVector(_walkDir, spd * dt);
+              if (groundFree) doorSnap(dt);
               const wantYaw = Math.atan2(-_walkDir.x, -_walkDir.z);
               let dyaw = wantYaw - groundWalkYaw;
               dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
@@ -7853,9 +7998,8 @@ boot(
                 groundPos.z = groundAnchor.z + (dz / d) * TUNING.walkRange;
               }
               if (walkBlocked(groundPos.x, groundPos.z)) {
-                if (!walkBlocked(groundPos.x, pz0)) groundPos.z = pz0;
-                else if (!walkBlocked(px0, groundPos.z)) groundPos.x = px0;
-                else { groundPos.x = px0; groundPos.z = pz0; }
+                const h = wallSlide(px0, pz0, _walkDir.x, _walkDir.z, spd * dt);
+                groundPos.x = h[0]; groundPos.z = h[1];
               }
               // 上台基/进门是一级 0.6~0.8m 的台阶：一步跨过去会「弹」一下，
               // 差得多的按指数靠近（读成抬脚），坡地那种小起伏照旧直接贴。
@@ -7873,9 +8017,8 @@ boot(
                 groundPos.z *= rrC / rr;
               }
               if (walkBlocked(groundPos.x, groundPos.z)) {
-                if (!walkBlocked(groundPos.x, pz0)) groundPos.z = pz0;
-                else if (!walkBlocked(px0, groundPos.z)) groundPos.x = px0;
-                else { groundPos.x = px0; groundPos.z = pz0; }
+                const h = wallSlide(px0, pz0, _walkDir.x, _walkDir.z, spd * dt);
+                groundPos.x = h[0]; groundPos.z = h[1];
                 rr = Math.hypot(groundPos.x, groundPos.z);
                 rrC = THREE.MathUtils.clamp(rr, YARD_WALK_IN, YARD_WALK_OUT);
                 if (rrC !== rr) {
@@ -8160,12 +8303,16 @@ boot(
         const groundW = restPhase === 'ground' ? 1 : 0;
         if (groundW && groundStrideW > 0.05) {
           if (groundCamAz === null) groundCamAz = azG;
-          // 机位不在鸟正后方：横向错开 8+8·restW=16m、挂距 24m，视线中轴比
-          // 机位方位偏 atan(16/24)≈34°。追尾要追的是**屏幕中轴**，所以目标
-          // 方位得减掉这个偏角——不减的话，按 W 走路的方向（按视线算）永远
-          // 比机位多偏 34°，镜头会一直原地打转，走直线也在转圈。
-          const azSide = Math.atan2(8.0 + 8.0 * restW, 24);
-          let dW = (groundWalkYaw - azSide) - groundCamAz;
+          // 追尾要追的是**屏幕中轴**，不是机位方位。原来按「侧挂 16m /
+          // 挂距 24m → 偏 34°」推常数偏角，只对台面那套机位成立：人一进
+          // 屋，房间把挂距压到 7m 上下，偏角立刻对不上，追尾永远差一截，
+          // 而走路方向是按相机前向算的——闭环把偏差一直续上，镜头在屋里
+          // 原地打转、人也跟着满屋乱窜，读作「进屋就走不出去」。
+          // 改成直接用上一帧实拍的前向做误差：屏幕中轴该对准行走方向，
+          // 偏差多大就补多大，任何挂距/侧挂配置下都自洽。
+          const fwdAz = Math.atan2(_walkF.x, _walkF.z);
+          const wantAz = Math.atan2(_walkDir.x, _walkDir.z);
+          let dW = wantAz - fwdAz;
           dW = Math.atan2(Math.sin(dW), Math.cos(dW));
           // 差角超过 ~100°（按 S 倒退）不追：镜头留在原地看它朝自己走来，
           // 比甩 180° 自然。限速 1.4rad/s → 压着 A/D 走出来的是一道弧，
@@ -8329,6 +8476,13 @@ boot(
         // 墙带判据按鸟在哪一侧：鸟在院内 → 机位必须 r≤137；在墙外 → r≥178
         // （角塔占位最远到 174）。只在 ground 相位做：descend 有 tuck、
         // ascend 有专门的院墙收法。
+        // 人站在地上 = 这套机位是给「人」的：判断机位埋没埋进实体时，脚下的
+        // 高度口径必须换成 walkGroundAt（室内地坪），不能是 groundAt（含屋顶）。
+        // 用 groundAt 的话，人走进主宅后「理想机位」有一半落在屋顶轮廓里，
+        // 墙扫描把镜头绕着人甩到房子外面，房间夹取又把它拉回来——两套规则
+        // 每帧拉锯，镜头在屋里三个机位之间乱跳（实测 fwd 在
+        // (0.68,0.70)/(-0.89,0.41)/(-0.13,-0.96) 之间翻转），人也跟着乱走。
+        const personNow = !mounted && restPhase === 'ground' && !mountTween;
         if (groundW) {
           const bx = _camFocus.x, bz = _camFocus.z;
           const br = Math.hypot(bx, bz);
@@ -8339,7 +8493,7 @@ boot(
             const x = bx + Math.sin(ang) * L, z = bz + Math.cos(ang) * L;
             const r = Math.hypot(x, z);
             if (br < 136 ? r > 137 : r < 178) return null;
-            if (cy < groundAt(x, z) + 1.2) return null;
+            if (cy < (personNow ? walkGroundAt(x, z) : groundAt(x, z)) + 1.2) return null;
             return [x, z];
           };
           const want = Math.atan2(dx, dz);
@@ -8381,7 +8535,6 @@ boot(
         // 「鸟→机位」连线二分收回来，收到出实体为止。
         // 室内换成 walkGroundAt（地坪而不是屋顶），否则人一进主宅就成了
         // 「机位在屋顶下 12m」——这一路会一路收到底。
-        const personNow = !mounted && restPhase === 'ground' && !mountTween;
         const camGround = personNow ? walkGroundAt : groundAt;
         if (_camGoal.y < camGround(_camGoal.x, _camGoal.z) + 1.2) {
           // lo 从 0 起：鸟站的地方一定不在实体里（walkBlocked 保证的），
