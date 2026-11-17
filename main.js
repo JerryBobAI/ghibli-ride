@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130u';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261130x';
+import { buildWorld } from './world.js?v=20261130y';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -8156,11 +8156,17 @@ boot(
       auto: setRingAuto,
     };
     if (ctx.perfHud?.addAction) {
-      const btns = RING_SPECS.map((s, i) => ctx.perfHud.addAction(
-        ringShort[s.key] || s.label,
-        () => { pickRingUI(i); syncRingBtns(); },
-      ));
+      // 按钮顺序按外→内读：自动 / 大圈 / 城堡圈 / 湖圈。RING_SPECS 的顺序是
+      // 索引（castle=0、lake=1、outer=2），不能动——它同时是航线数组的索引。
+      const BTN_ORDER = [2, 0, 1];
+      const btns = [];
       const autoBtn = ctx.perfHud.addAction('自动', () => { setRingAuto(); syncRingBtns(); });
+      for (const i of BTN_ORDER) {
+        btns[i] = ctx.perfHud.addAction(
+          ringShort[RING_SPECS[i].key] || RING_SPECS[i].label,
+          () => { pickRingUI(i); syncRingBtns(); },
+        );
+      }
       // 高亮跟着实际所在环走：自动游走换完一圈、排队的那条落地，都要跟上。
       // 「自动」按钮单独表示是否在随机游走，和环高亮互不替代。
       // 借 400ms 的轻定时器而不是另接一套事件——三种状态变化全在 stepRoute
@@ -8168,7 +8174,12 @@ boot(
       let shown = -2;
       let shownLock = null;
       const syncRingBtns = () => {
-        const cur = routePending >= 0 ? routePending : (routeMorphing ? routeTarget : routeRing);
+        // 环按钮亮着 = 「正钉在这条环上」，和「自动」互斥。原来自动游走走到
+        // 哪条就把哪条点亮，会出现「大圈 + 自动」同时亮，读起来像两条规则
+        // 打架；自动模式下游走的目标仍然由 window.__rings.index 给出。
+        const cur = ringLock
+          ? (routePending >= 0 ? routePending : (routeMorphing ? routeTarget : routeRing))
+          : -1;
         if (cur !== shown) {
           shown = cur;
           btns.forEach((b, i) => b.setActive(i === cur));

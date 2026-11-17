@@ -6,7 +6,7 @@ import {
   TERRACES, ENTRY_STAIR, COURTYARD, WELL, PERGOLA, BENCHES,
   FRUIT_TREES, WATER_TOWER, estateBlocked,
   estateTopAtSite, estateContains,
-} from './estate-data.js?v=20261130x';
+} from './estate-data.js?v=20261130y';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 7, 5);
