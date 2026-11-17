@@ -133,6 +133,19 @@ boot(
   async (ctx) => {
     const { scene, camera, renderer, rng } = ctx;
 
+    // ── 阴影图降频 ───────────────────────────────────────────────
+    // 阴影 pass 每帧把整个世界的投影体再渲一遍（实测 88 个 draw call、
+    // 230 万三角，占桌面整帧 47%），而世界和太阳都是静止的，里面真正会动
+    // 的只有主角和旗帜。移动端改成 3 帧一刷：13fps 下 ≈ 4Hz，鸟在高空时
+    // 落在地上的影子本来就看不出来，旗帜影子掉到 4Hz 也读不出抖动。
+    // `?shadowsync` 恢复逐帧（真机单变量对照用）。
+    const SHADOW_EVERY = MOBILE && !new URLSearchParams(location.search).has('shadowsync') ? 3 : 1;
+    let shadowTick = 0;
+    if (SHADOW_EVERY > 1) {
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = true;   // 首帧必须先刷一次，否则头三帧无影
+    }
+
     // 渲染后同帧钩子：截图必须落在 pipeline.render 的同一个任务里。
     // WebGL 的 drawing buffer 一旦交给合成器就被清空，等到下一帧再
     // toDataURL 只会拿到一张黑图；preserveDrawingBuffer 常开会白白吃掉
@@ -6695,6 +6708,11 @@ boot(
     }
 
     function update(t, dt = 0) {
+      // 阴影图按节拍刷新（autoUpdate 已在建场景时关掉）。截图必须逐帧都刷：
+      // 出片是「状态 = t 的纯函数」，不能带着上一帧的影子。
+      if (SHADOW_EVERY > 1) {
+        renderer.shadowMap.needsUpdate = isCapture || (shadowTick++ % SHADOW_EVERY) === 0;
+      }
       // 起降/落地段的速度由航线独占，这里只给环境音一个「慢下来了」的近似值；
       // 空中每帧由下面的 vDrv 覆盖。
       if (restPhase !== 'air') speedMps = lapSpeedBase() * 0.22;
