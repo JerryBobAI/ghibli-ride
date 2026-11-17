@@ -11,8 +11,8 @@ import { buildYardGrass } from './yardGrass.js?v=20261130e';
 import {
   estateGroundAt, estateAt,
   estateContains, terraceHeightAt,
-} from './estate-data.js?v=20261130r';
-import { buildEstate } from './estate.js?v=20261130r';
+} from './estate-data.js?v=20261130t';
+import { buildEstate } from './estate.js?v=20261130t';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -350,6 +350,67 @@ function archGeo(w, h, depth) {
     s.closePath();
     g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 8 });
     archCache.set(k, g);
+  }
+  return g;
+}
+
+// 拱形轮廓，**逆时针**——给 Shape 当洞用。archGeo 是实心面板，
+// 当门用只能贴在墙面上；要挖出真门洞得走 Shape.holes。
+function archHolePath(w, h, y0) {
+  const r = w / 2;
+  const p = new THREE.Path();
+  p.moveTo(-r, y0);
+  p.lineTo(r, y0);
+  p.lineTo(r, y0 + h - r);
+  p.absarc(0, y0 + h - r, r, 0, Math.PI, false);
+  p.lineTo(-r, y0);
+  p.closePath();
+  return p;
+}
+
+// 门楼：矩形外轮廓 + 拱形穿透洞，沿 +z 挤出后径向居中。
+// 以前的写法是实心盒子 + 一块 archGeo 面板，面板整个埋在实心体里，
+// 门就读成了一堵空白墙（拱面板半径 149，盒子占 r139~161）。
+const gateHouseCache = new Map();
+function gateHouseGeo(w, h, depth, openW, openH, openY) {
+  const k = `${w}|${h}|${depth}|${openW}|${openH}|${openY}`;
+  let g = gateHouseCache.get(k);
+  if (!g) {
+    const hw = w / 2;
+    const s = new THREE.Shape();
+    s.moveTo(-hw, 0);
+    s.lineTo(-hw, h);
+    s.lineTo(hw, h);
+    s.lineTo(hw, 0);
+    s.closePath();
+    s.holes.push(archHolePath(openW, openH, openY));
+    g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 10 });
+    g.translate(0, 0, -depth / 2);
+    gateHouseCache.set(k, g);
+  }
+  return g;
+}
+
+// 门洞外沿的石材拱边：外拱挖内拱，薄薄一层贴在外立面上。
+// 外拱底边比门洞底低 m，藏住接缝，不会露出一道横缝。
+const archFrameCache = new Map();
+function archFrameGeo(iw, ih, y0, m, depth) {
+  const k = `${iw}|${ih}|${y0}|${m}|${depth}`;
+  let g = archFrameCache.get(k);
+  if (!g) {
+    const ow = iw + 2 * m;
+    const ob = y0 - m;           // 外拱底（略低于门槛）
+    const ot = y0 + ih + m;      // 外拱顶
+    const or = ow / 2;
+    const s = new THREE.Shape();
+    s.moveTo(-or, ob);
+    s.lineTo(-or, ot - or);
+    s.absarc(0, ot - or, or, Math.PI, 0, true);
+    s.lineTo(or, ob);
+    s.closePath();
+    s.holes.push(archHolePath(iw, ih, y0));
+    g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 10 });
+    archFrameCache.set(k, g);
   }
   return g;
 }
@@ -1270,6 +1331,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
   const WALL_R = 150;
   const WALL_H = 26;
   const KEEP_Y = PLATEAU_Y;
+  // 城门方位。门楼在 §8 才建，但墙芯在这里就得先让开——否则墙的石层会
+  // 正好堵在拱洞里，从外面看是一堵插进来的石墙，门洞等于白挖。
+  const CASTLE_GATE_A = Math.PI * 0.25;
+  const nearGate = (a, w) => Math.abs(((a - CASTLE_GATE_A + Math.PI * 3) % TAU) - Math.PI) < w;
   let keepTop = KEEP_Y;
   // 城堡的三维占位（自动避让用）。只收「高过净空带」的体量：主堡、八座角塔、
   // 城墙环——院子里的井/马厩/民居、镇上的房子、树和风车都在 55m 净空带以下，
@@ -1301,6 +1366,9 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     const courseH = 6.2;
     for (let i = 0; i < N; i++) {
       const a = (i / N) * TAU;
+      // 门楼那三跨的墙芯让开（门楼宽 34m ≈ ±0.113rad；取 0.13 正好吃掉 11–13 跨，
+      // 留下的最边上一跨已经落在门洞两侧的实心墩身后面）
+      if (nearGate(a, 0.13)) continue;
       const cx = Math.cos(a) * WALL_R, cz = Math.sin(a) * WALL_R;
       const tx = -Math.sin(a), tz = Math.cos(a);
       const ry = -a + Math.PI / 2;
@@ -1577,15 +1645,36 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     const B = newBatch();
     const gateA = Math.PI * 0.25;
     const gx = Math.cos(gateA) * WALL_R, gz = Math.sin(gateA) * WALL_R;
-    box(B, 34, 40, 22, gx, KEEP_Y + 22, gz, -gateA + Math.PI / 2, P.stoneWarm);
-    box(B, 38, 1.6, 25, gx, KEEP_Y + 42.4, gz, -gateA + Math.PI / 2, P.trim);
-    addGeo(B, archGeo(14, 22, 1.4), xf(gx * 0.995, KEEP_Y + 6, gz * 0.995, 0, Math.PI / 2 - gateA), P.winDark);
-    addGeo(B, archGeo(16.5, 24, 1.0), xf(gx * 0.99, KEEP_Y + 5.4, gz * 0.99, 0, Math.PI / 2 - gateA), P.trim);
+    // 门楼本体是带真门洞的挤出体：34×40×22，中间一口气挖穿 14 宽、24 高的拱门。
+    // 洞底与门楼底面同高（正对城墙外的石台肩），洞顶离檐口还有 16m。
+    const gateRy = Math.PI / 2 - gateA;
+    addGeo(B, gateHouseGeo(34, 40, 22, 14, 24, 0),
+      xf(gx, KEEP_Y + 2, gz, 0, gateRy), P.stoneWarm);
+    box(B, 38, 1.6, 25, gx, KEEP_Y + 42.4, gz, gateRy, P.trim);
+    // 外立面的石材拱边（外拱 18 宽，内拱贴着门洞 14）
+    addGeo(B, archFrameGeo(14.06, 24.06, 0, 1.97, 1.4),
+      xf(Math.cos(gateA) * (WALL_R + 11.1), KEEP_Y + 2, Math.sin(gateA) * (WALL_R + 11.1), 0, gateRy), P.trim);
+    // 门扇：靠外立面 4m 处。放太深会整天在阴影里，木色被天光染成深蓝，
+    // 门洞又读成一个空洞。
+    addGeo(B, archGeo(13.4, 23, 0.5),
+      xf(Math.cos(gateA) * (WALL_R + 6.5), KEEP_Y + 2.4, Math.sin(gateA) * (WALL_R + 6.5), 0, gateRy), P.bark);
+    // 门扇上的两道铁箍：远看是一条淡淡的横线，近看才认出是包铁的门
+    box(B, 12.9, 0.35, 0.7, Math.cos(gateA) * (WALL_R + 6.8), KEEP_Y + 8.0, Math.sin(gateA) * (WALL_R + 6.8), gateRy, P.trim);
+    box(B, 12.9, 0.35, 0.7, Math.cos(gateA) * (WALL_R + 6.8), KEEP_Y + 17.5, Math.sin(gateA) * (WALL_R + 6.8), gateRy, P.trim);
+    // 门槛石：路面顶 1.1，门洞底 2.0，垫一块把台阶抹平
+    box(B, 14.2, 1.4, 3.4, Math.cos(gateA) * (WALL_R + 9.4), KEEP_Y + 1.2, Math.sin(gateA) * (WALL_R + 9.4), gateRy, P.roadEdge);
     for (const s of [-1, 1]) {
       addTower(B, gx + Math.cos(gateA + Math.PI / 2) * 19 * s, gz + Math.sin(gateA + Math.PI / 2) * 19 * s,
         KEEP_Y + 5, 8.5, [{ h: 48, shrink: 0.9 }], { roofC: P.roofAlt });
     }
-    group.add(finish(B, MAT.v, 1.005, outlineMat));
+    // 描边壳按 mesh 局部原点等比放大。这批几何在世界坐标里，原点离城门 150m，
+    // 1.005 就是 0.75m 的位移——放大后的壳会把新挖的拱洞整片糊住。把几何压到
+    // 门楼中心、再抬回 mesh position，缩放就只剩厘米级，洞保持通透。
+    const gateMesh = finish(B, MAT.v, 1.005, outlineMat);
+    gateMesh.geometry.translate(-gx, -(KEEP_Y + 22), -gz);
+    gateMesh.geometry.computeBoundingSphere();
+    gateMesh.position.set(gx, KEEP_Y + 22, gz);
+    group.add(gateMesh);
 
     // 山路：螺旋下降，贴地铺一条 12m 宽的土路
     setClass(CLS.ground);
