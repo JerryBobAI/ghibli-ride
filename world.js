@@ -1740,6 +1740,8 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         const cos = Math.cos(c.ang), sin = Math.sin(c.ang);
         const cTop = new THREE.Color(jit(P.hedge, 0.26));
         const cSide = cTop.clone().multiplyScalar(0.72);
+        // 庄园轮廓（含缓冲带）与仪式步道内不立田埂树篱
+        if (estateAt(c.cx, c.cz) > 0 || estatePathAt(c.cx, c.cz)) continue;
         // 四条边各自 26% 概率不立：留出敞口与机耕道，拼布不会成一张规整的网
         const edges = [
           { lz: -0.5, ax: 1, len: c.w }, { lz: 0.5, ax: 1, len: c.w },
@@ -1757,6 +1759,12 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
           for (let k = 0; k <= segN; k++) {
             const off = (k / segN - 0.5) * ed.len;
             const x = bx0 + dx * off, z = bz0 + dz * off;
+            // 树篱线穿过庄园边界时在边界处断开，不整条丢弃
+            if (estateAt(x, z) > 0 || estatePathAt(x, z)) {
+              if (pts.length > 2) wall(pts.slice(), 1.2, hedgeH, cTop, cSide);
+              pts.length = 0;
+              continue;
+            }
             // 偶发缺口：树篱不该像用尺子画的，一处缺口就是一处院门
             if (k > 0 && k < segN && hash2(k * 13 + gx + e * 5, gz) < 0.05) {
               if (pts.length > 2) wall(pts.slice(), 1.2, hedgeH, cTop, cSide);
@@ -1925,17 +1933,26 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         const s = vrng.range(1.8, 4.4);
         const bx = vrng.range(0, 1);
         const col = bx < 0.4 ? cBushA : bx < 0.75 ? cBushB : cBushC;
-        _c2.copy(col).multiplyScalar(vrng.range(0.86, 1.14));
+        const mul = vrng.range(0.86, 1.14);
+        const rx = vrng.range(-0.14, 0.14), ry = vrng.range(0, TAU), rz = vrng.range(-0.14, 0.14);
+        const sy = s * vrng.range(0.62, 0.86);
+        _c2.copy(col).multiplyScalar(mul);
+        // 庄园轮廓与仪式步道内不撒灌木
+        if (estateAt(x, z) > 0 || estatePathAt(x, z)) continue;
         setClass(CLS.foliage);
-        addGeo(B, ICO, xf(x, y + s * 0.52, z, vrng.range(-0.14, 0.14), vrng.range(0, TAU),
-          vrng.range(-0.14, 0.14), s, s * vrng.range(0.62, 0.86), s), _c2.getHex());
+        addGeo(B, ICO, xf(x, y + s * 0.52, z, rx, ry, rz, s, sy, s), _c2.getHex());
       } else {
         // 石头：小的多、大的少，露一半埋一半
         const s = vrng.range(0.9, 3.0);
-        _c2.copy(vrng.chance(0.5) ? cRock : cRockD).multiplyScalar(vrng.range(0.9, 1.1));
+        const col = vrng.chance(0.5) ? cRock : cRockD;
+        const mul = vrng.range(0.9, 1.1);
+        const rx = vrng.range(0, TAU), ry = vrng.range(0, TAU), rz = vrng.range(0, TAU);
+        const sy = s * vrng.range(0.55, 0.9), sz = s * vrng.range(0.8, 1.2);
+        _c2.copy(col).multiplyScalar(mul);
+        // 庄园轮廓与仪式步道内不撒石头
+        if (estateAt(x, z) > 0 || estatePathAt(x, z)) continue;
         setClass(CLS.stone);
-        addGeo(B, ICO, xf(x, y + s * 0.26, z, vrng.range(0, TAU), vrng.range(0, TAU),
-          vrng.range(0, TAU), s, s * vrng.range(0.55, 0.9), s * vrng.range(0.8, 1.2)), _c2.getHex());
+        addGeo(B, ICO, xf(x, y + s * 0.26, z, rx, ry, rz, s, sy, sz), _c2.getHex());
       }
     }
     // 干草垛：圆柱 + 圆锥顶，麦收之后山坡上最显眼的暖色点
@@ -1946,7 +1963,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       const y = heightAt(x, z);
       if (y < 14) continue;
       const rr = vrng.range(2.6, 4.2), hh = vrng.range(3.4, 5.6);
-      _c2.set(P.hayStack).multiplyScalar(vrng.range(0.92, 1.08));
+      const mul = vrng.range(0.92, 1.08);
+      _c2.set(P.hayStack).multiplyScalar(mul);
+      // 庄园轮廓与仪式步道内不放草垛
+      if (estateAt(x, z) > 0 || estatePathAt(x, z)) continue;
       setClass(CLS.ground);
       addGeo(B, cylGeo(rr, rr * 0.96, hh, 12), xf(x, y + hh * 0.5, z), _c2.getHex());
       addGeo(B, coneGeo(rr * 1.12, rr * 1.5, 12), xf(x, y + hh + rr * 0.72, z), _c2.getHex());
