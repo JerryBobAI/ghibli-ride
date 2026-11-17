@@ -60,7 +60,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     // 右边界低 1~11m，墙脚必须逐段下到 groundAtSite 以下，否则外侧会露出
     // 悬空的台板。门洞按 cuts 精确切开，不靠「整段跳过」。
     const edgeWall = (axis, fixed, from, to, topFn, gaps = []) => {
-      const cuts = [from, to];
+      const cuts = [from, to, ...(axis === 'z' ? [42, 97] : [])];
       for (const [g0, g1] of gaps) {
         if (g0 > from && g0 < to) cuts.push(g0);
         if (g1 > from && g1 < to) cuts.push(g1);
@@ -69,6 +69,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       for (let c = 0; c < cuts.length - 1; c++) {
         const ca = cuts[c];
         const cb = cuts[c + 1];
+        if (cb - ca < 0.5) continue;
         if (gaps.some(([g0, g1]) => ca >= g0 && cb <= g1)) continue;
         const n = Math.max(1, Math.ceil((cb - ca) / 8));
         for (let i = 0; i < n; i++) {
@@ -96,11 +97,11 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       }
     };
     // 上边界：4m 挡土墙兼院墙，中间切 6m 主门洞。
-    edgeWall('x', 0, 0, SITE.w, () => 132.2, [[52, 58]]);
+    edgeWall('x', 0, 0, SITE.w, () => 132.2, [[51.8, 58.2]]);
     // 左右侧墙：台面以上 2.2m，墙脚贴地形下探；下层留服务门 / 车行口。
     edgeWall('z', 0, 0, SITE.d, (y) => terraceHeightAt(y) + 2.2, [[126, 132]]);
     edgeWall('z', SITE.w, 0, SITE.d, (y) => terraceHeightAt(y) + 2.2, [[126, 131]]);
-    // 下边界：填方最深（约 12m），顶上加 1.1m 矮墙，院子仍能看出去。
+    // 下边界：填方最深（约 12m），顶上加 1.5m 矮墙，院子仍能看出去。
     edgeWall('x', SITE.d, 0, SITE.w, () => 119.5);
   }
 
@@ -156,7 +157,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       const b0 = SPRING + (0.05 + i * 0.85);
       const b1 = b0 + 0.85;
       const yc = (b0 + b1) / 2;
-      const half = Math.sqrt(Math.max(0, R_OUT * R_OUT - (yc - SPRING) ** 2));
+      const half = Math.sqrt(Math.max(0, R_OUT * R_OUT - (b1 - SPRING) ** 2));
       const w = 55 - half - 51.8;          // 左肩：门墩内侧面 51.8 → 环外缘
       if (w > 0.05) {
         boxL(w, b1 - b0, 1.0, 51.8 + w / 2, yc, -0.15, P.stoneWarm);
@@ -167,7 +168,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     boxL(0.2, 2.8, 2.6, 53.2, 129.9, -0.8, P.barkDark);
     boxL(0.2, 2.8, 2.6, 56.8, 129.9, -0.8, P.barkDark);
 
-    // 左服务门：4m 洞口（下层台地 118m）
+    // 左服务门：6m 切口、净宽 4.6m（下层台地 118m）
     for (const y of [126, 132]) {
       boxL(1.4, 3.8, 1.4, 0, 119.9, y, P.stoneWarm);
       boxL(1.8, 0.3, 1.8, 0, 122.0, y, P.trim);

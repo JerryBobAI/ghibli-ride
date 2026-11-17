@@ -882,7 +882,16 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         // 「覆盖该点的台板顶面」以下 0.5m，正好躺在 0.6m 台板厚度里；
         // heightAt 本身不变（骑手走的是台板面）。
         let y = heightAt(x, z);
-        if (estateContains(x, z)) y = terraceHeightAt(worldToSite(x, z).y) - 0.5;
+        if (estateContains(x, z)) {
+          const sy = worldToSite(x, z).y;
+          // 台地边界是硬台阶，跨格插值会在低侧台板上鼓出 3~4m 的绿坡。
+          // 把边界上方 8m（约一格径距）内的顶点提前降到低台地：斜坡就只会
+          // 发生在台板盖住的范围内，低侧台板上不再有地形露出。
+          let h = terraceHeightAt(sy);
+          if (sy < 42 && sy > 34) h = Math.min(h, 124.5);
+          if (sy < 97 && sy > 89) h = Math.min(h, 118);
+          y = h - 0.5;
+        }
         pos.push(x, y, z);
       }
     }
