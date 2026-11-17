@@ -210,3 +210,8 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 - 调试角标：选环按钮改序为「自动 / 大圈 / 城堡圈 / 湖圈」并与「自动」互斥高亮；盘旋入口只留庭院圈；`RING_SPECS` 索引不动
 - 降落点选择（build `z`）：新增 `buildEstateLandRoute()`（环绕庄园中心 r=190 / 安全高度 +200 / 沿院中轴俯冲 / 落点 site (55,56) 面朝主宅），落地复用「就地落脚」的 `groundFree` 地面逻辑；点「降落」弹两行选择面板，L 键仍直接落城堡
 - 验证：`npm test` 35/35；CDP 全流程（面板开合、城堡降落回归、庭院降落 + 行走 + 起飞）零异常
+- 降落相机归属 + 调试面板整理（build `za`）：`endDebugOrbit()` 抽出，`setFollow(on)` 与 `enterFree()` 入口统一先退盘旋（原先降落时相机仍被整屏盘旋接管，实测 `dCamBird` 1355m）；`perf.js` 删除被同名函数遮蔽的旧 `setOrbitHandler`/`setOrbitActive`（引用未定义 `dbgEl`），两组按钮之间加「盘旋」分隔标签
+- 验证：`npm test` 35/35；CDP 复跑 `dCamBird` 1355 → 44m
+- 上鸟 / 下鸟（build `zb`）：F 键 + 右下角「下鸟 / 上鸟」按钮（仅 `ground` 相位显示）。复用落地走路积分，把每帧结果从 `bird` 换投到 `walker`；相机引入 `_camFocus`（空中恒等 `bird.position`），地面按人手尺度缩挂距 ×0.36 并加半径 5.5m 的鸟体圆柱避让；`setRiderPose(stand)` 手臂 −1.02 → −2.75（本地 +Y 是手的朝向）、腿 0.40 → 0.07；围巾挂在鸟局部坐标里，下鸟只能隐藏
+- 关键坑：鸟的 `position`/`quaternion` 每帧被飞行块写回航线点，下鸟后不钉住就瞬移 776m —— 用 `birdPark`/`birdParkQ` 每帧钉回；`remount` 后 `groundWalkInit` 必须置 `true`，否则下一次按键按「第一次走路」重取起点
+- 验收：`npm test` 35/35；CDP 全流程（落地 → 下鸟走 12m → 走回 → 上鸟 → 走远点起飞被拒 → 走回点起飞进 `ascend`、`mounted` 自动恢复）零 JS 异常

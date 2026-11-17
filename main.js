@@ -3298,10 +3298,21 @@ boot(
     rider.position.set(0, 0.92, -0.60);
     rider.scale.setScalar(0.85);
     bird.add(rider);
+    // 下鸟要把骑姿换成站姿：四肢的句柄留在这里，切姿态只改旋转和脚的位置，
+    // 不重建网格、不动材质。s 的顺序就是建模时的 [-1, 1]（左 / 右）。
+    const riderLimbs = { legs: [], boots: [], arms: [] };
+    // 站姿下 rider 原点到脚底的距离（世界单位）：脚底在 rider 本地
+    // y≈−1.09 × 0.85 缩放。姿态函数在建模块里赋值，句柄留到外面给下鸟用。
+    const RIDER_FEET = 0.93;
+    let setRiderPose = () => {};
 
     let updateScarf = () => {};
     let updateSkirtHem = () => {};
     let hairStrandsRef = null;
+    // 围巾挂在**鸟**的局部坐标里（顶点按「骑手脖子 → 后上方 3.5m」写死），
+    // 不是 rider 的子节点。下鸟时 rider 搬走，围巾留在原地会浮在鸟背上，
+    // 所以人在地上时直接收起来——3.5m 的飘带在一个人身上也没法复用。
+    let scarfMesh = null;
     {
       // 肩到腰压一道顶点色（腰 0.90）：追尾机位里后背是最大的一块浅色面，
       // 压出上亮下沉的走向，这块面才有「布裹着身体往下坠」的意思，
@@ -3538,6 +3549,7 @@ boot(
         hand.scale.set(1.08, 0.66, 1.20);
         armG.add(hand);
         rider.add(armG);
+        riderLimbs.arms.push(armG);
       }
 
       // 腿：跨在鸟背两侧往下垂。同样换成胶囊，露出裙摆的那一截才有弧度
@@ -3551,7 +3563,29 @@ boot(
         boot.position.set(0.90 * s, -0.82, 0.04);
         boot.scale.set(1.0, 0.86, 1.18);
         rider.add(boot);
+        riderLimbs.legs.push(leg);
+        riderLimbs.boots.push(boot);
       }
+
+      // 骑姿 ↔ 站姿。骑姿是建模时的原位（腿外张 0.40 跨在鸟背两侧、手臂
+      // 前压 -1.02 按在羽毛上）；站姿收腿垂手，脚落在身体正下方。
+      // 蹲、走这类动作没有骨骼可做，站姿本身就该是「立正」，
+      // 走路由整个人轻微起伏 + 上下颠来读（见走路段的 bob）。
+      setRiderPose = (stand) => {
+        for (let i = 0; i < riderLimbs.legs.length; i++) {
+          const s = i === 0 ? -1 : 1;
+          const leg = riderLimbs.legs[i], boot = riderLimbs.boots[i];
+          leg.rotation.x = stand ? 0.02 : 0.20;
+          leg.rotation.z = (stand ? 0.07 : 0.40) * s;
+          boot.position.set((stand ? 0.70 : 0.90) * s, -0.82, 0.04);
+        }
+        for (let i = 0; i < riderLimbs.arms.length; i++) {
+          const s = i === 0 ? -1 : 1;
+          // 手臂的建模朝向是「手在 +Y 那头」：骑姿 -1.02 是把手按到鸟背上，
+          // 站姿要转到接近 180°（-2.75）才垂下来。写 -0.10 的话手会朝天举着。
+          riderLimbs.arms[i].rotation.x = stand ? -2.75 : -1.02;
+        }
+      };
 
       // 围巾：每帧重建顶点的飘带（15×2 个顶点，CPU 开销可忽略）
       const SEG = 15;
@@ -3590,6 +3624,7 @@ boot(
       const scarf = new THREE.Mesh(scarfGeo, MR.scarf);
       scarf.frustumCulled = false;
       bird.add(scarf);
+      scarfMesh = scarf;
 
       const scarfOrigin = new THREE.Vector3(0, 3.02, -0.86); // 骑手颈后（bird 局部）
       updateScarf = (t) => {
@@ -3823,6 +3858,11 @@ boot(
     const _camGoal = new THREE.Vector3();
     const _look = new THREE.Vector3();
     const _toBird = new THREE.Vector3();
+    // 跟随镜头的「主体」。鸟背上有人时就是鸟本人；下鸟之后换成站地上的人，
+    // 否则人走出去二十米，镜头还挂在鸟身上，画面里只剩一只空鸟。
+    // 只在 ground 相位生效——空中那些 bird.position 的用法全都乘了 (1−groundW)，
+    // 换成这个向量在空中的结果完全一样。
+    const _camFocus = new THREE.Vector3();
     const _toCastle = new THREE.Vector3();
     const _lat = new THREE.Vector3();
     const _fwdH = new THREE.Vector3();
@@ -4390,6 +4430,23 @@ boot(
     // 停着时用固定机位 azG；玩家一走路它就绕到行走方向背后（见相机段）。
     let groundCamAz = null;
     const groundPos = new THREE.Vector3();     // 手动走路的脚底锚点
+    // ── 上鸟 / 下鸟 ────────────────────────────────────────────
+    // 落地后人是能下来的：鸟原地停住，人接管上面这套走路积分（方向键/摇杆、
+    // 边界、挡路物全都现成），相机跟着人走（见相机段的 _camFocus）。
+    // 空中不给下：人没有飞行动画，摘下来只剩「往下掉」这一个结局。
+    let mounted = true;
+    let mountBtn = null;          // 「下鸟 / 上鸟」按钮，DOM 建好后接上（见 syncMountBtn）
+    // 人站在地上时的根节点。rider 是整体搬进来的（围巾/裙摆的每帧更新都在
+    // rider 自己的局部坐标里算，换爹不用改），上鸟时再挂回鸟背上。
+    const walker = new THREE.Group();
+    walker.visible = false;
+    scene.add(walker);
+    const birdPark = new THREE.Vector3();   // 下鸟后鸟停在哪儿（只给它原地呼吸用）
+    const birdParkQ = new THREE.Quaternion();   // 同上，姿态也要钉住
+    // 从鸟的右侧下来。2.6m 会落在收起来的翅膀上（鸟身本体就有 3~4m 宽），
+    // 4.4m 才踩到翅膀外的地面；仍远小于上鸟判定 7.5m，下鸟立刻 F 就能回去。
+    const DISMOUNT_SIDE = 4.4;
+    const MOUNT_REACH = 7.5;     // 走到这个距离内才能上鸟（翼展 22m，站到翼下就算）
     // 走路速度走手感参数（走路速度），不再写死常量：4m/s 对翼展 22m 的鸟
     // 太慢，默认 6，面板里 1.5~20 随便调；⇧ 仍然 ×2。
     // 台面是 20.8m×20.8m 的方板（半宽 10.4）：按**方板**判在不在台上，
@@ -4432,6 +4489,85 @@ boot(
     );
     // 鸟的原点在腹下 1.6m：脚底踩到地面 = 原点抬高 1.62（与起降架同一口径）
     const STAND_OFF = 1.62;
+
+    // 下鸟：人从鸟的右侧落到地面，鸟停在原地。
+    // groundPos 一直用「鸟」的口径（脚底 + STAND_OFF），所以人的脚底 = groundPos.y − STAND_OFF，
+    // 走路积分一行都不用改，只是每帧把结果写给 walker 而不是鸟。
+    const syncMountBtn = () => {
+      if (!mountBtn) return;
+      // 空中根本没有「下鸟」这回事，按钮留在那儿只会让人一直点。
+      mountBtn.hidden = restPhase !== 'ground';
+      const lb = mountBtn.querySelector('.lbl');
+      // 字面用「下鸟 / 上鸟」：和旁边的「降落 / 起飞」分开念，
+      // 否则两行都读作起降动作，看着像同一件事的两颗按钮。
+      if (lb) lb.textContent = mounted ? '下鸟' : '上鸟';
+      mountBtn.setAttribute('aria-label', mounted ? '从大鸟背上下来' : '回到大鸟背上');
+      mountBtn.classList.toggle('is-away', !mounted);
+    };
+    const dismount = () => {
+      if (!mounted) return false;
+      if (restPhase !== 'ground') { toast('先落地才能下鸟'); return false; }
+      // 鸟停在当前站位：手动走路已经初始化过就沿用它，没初始化过
+      // （刚落地的自动碎步）就用鸟此刻的位置接住。
+      const yaw = groundWalkYaw || groundYaw || Math.atan2(-_gFwd.x, -_gFwd.z);
+      const rx = Math.cos(yaw), rz = -Math.sin(yaw);        // 本地 +X（鸟的右侧）
+      walker.position.set(
+        bird.position.x + rx * DISMOUNT_SIDE,
+        bird.position.y - STAND_OFF,
+        bird.position.z + rz * DISMOUNT_SIDE,
+      );
+      walker.rotation.set(0, yaw, 0);
+      walker.visible = true;
+      birdPark.copy(bird.position);
+      birdParkQ.copy(bird.quaternion);
+      // 人接着走：起点就是他脚踩的地方，别让他一按键就滑回鸟身边。
+      groundPos.copy(walker.position);
+      groundPos.y += STAND_OFF;
+      groundWalkYaw = yaw;
+      groundManual = true;
+      groundWalkInit = true;
+      groundStrideW = 0;
+      // rider 整体搬到人身上：脚底对齐人根节点，姿态换成站姿。
+      walker.add(rider);
+      rider.position.set(0, RIDER_FEET, 0);
+      rider.rotation.set(0, 0, 0);
+      setRiderPose(true);
+      if (scarfMesh) scarfMesh.visible = false;   // 见 scarfMesh 的注释
+      mounted = false;
+      groundCamAz = null;          // 机位重新接方位，别从鸟那边甩过来
+      syncMountBtn();
+      toast('下鸟 · 方向键走走 · F 上鸟');
+      return true;
+    };
+    const remount = () => {
+      if (mounted) return false;
+      if (restPhase !== 'ground') { toast('先落地才能上鸟'); return false; }
+      // 判定用水平距离：鸟的原点在肚子里，人的根在脚底，差 1.6m 不影响「够不够近」。
+      const dx = walker.position.x - bird.position.x;
+      const dz = walker.position.z - bird.position.z;
+      if (Math.hypot(dx, dz) > MOUNT_REACH) {
+        toast('走近大鸟再上鸟');
+        return false;
+      }
+      bird.add(rider);
+      rider.position.set(0, 0.92, -0.60);   // 建模时的骑坐原位（见建模块）
+      rider.rotation.set(0, 0, 0);
+      setRiderPose(false);
+      if (scarfMesh) scarfMesh.visible = true;
+      walker.visible = false;
+      mounted = true;
+      // 走路积分交回鸟：站到鸟身上之后，位置以鸟为准，而且**算已接住**
+      // ——置回 false 的话下一次按键会按「第一次走路」重新取起点（落点锚点
+      // 或台面椭圆），鸟会瞬移回刚落地的地方。
+      groundPos.copy(bird.position);
+      groundWalkInit = true;
+      groundStrideW = 0;
+      groundCamAz = null;
+      syncMountBtn();
+      toast('上鸟 · 起飞吧');
+      return true;
+    };
+    const toggleMount = () => { (mounted ? dismount() : remount()); };
     // 院墙内表面在 r≈145。机位在起飞段必须留在墙里头——墙的描边壳有 5m 厚，
     // 相机贴着墙飞过去就是满屏墨色（见相机段「起飞段不许把机位挂到院墙外」）。
     const YARD_R = 128;
@@ -4790,6 +4926,8 @@ boot(
         if (lb) lb.textContent = up ? '起飞' : '降落';
         landBtn.setAttribute('aria-label', up ? '起飞' : '降落');
       }
+      // 上下鸟按钮跟着相位走：只有 ground 才露出来
+      syncMountBtn();
       // 驾驶偏置不在相位切换时硬清零：正按着 A 去点降落的话，硬清零会让
       // 机位方位在**一帧**里从 azG+35° 跳回 azG。update 里 `!driving` 分支
       // 用 6/s 的斜坡收回，0.5 秒走完——那才是这一下该有的长度。
@@ -4876,6 +5014,11 @@ boot(
     };
     const startTakeoff = () => {
       if (restPhase !== 'ground') return;
+      // 人还在鸟背上才谈得上起飞。下鸟之后点「起飞」，鸟自己飞走、
+      // 人被留在地上——那就不是「起飞」，是把人丢下了。
+      if (!mounted) {
+        if (!remount()) return;
+      }
       // 把航线时钟拨到「离落脚点最近」的那一段：起飞是往上飞回航线，
       // 不是倒着飞回几百米外它落地时的那一点。世界时钟不动，天不会跳。
       // 就地落地的落脚点在草地上，用 groundAnchor 才对得上。
@@ -4973,6 +5116,11 @@ boot(
     // 键盘 L 仍然直接落城堡——肌肉记忆里 L 就是「落下去」，选院子是
     // 按钮上的附加分支，不往键位上加修饰键。
     const landBtn = document.getElementById('land-btn');
+    // 上下鸟：状态由 syncMountBtn 统一推（相位一变就调一次），
+    // 这里只接一条点击。按键 F 在下面一并接（见 keydown）。
+    mountBtn = document.getElementById('mount-btn');
+    mountBtn?.addEventListener('click', () => { toggleMount(); });
+    syncMountBtn();   // 首帧相位是 air：按钮该是藏着的
     const landPanel = document.getElementById('land-panel');
     const closeLandPanel = () => {
       if (!landPanel || landPanel.hidden) return;
@@ -5790,6 +5938,9 @@ boot(
         return;
       }
       if (e.code === 'KeyT' && !e.repeat) { startTakeoff(); return; }
+      // F = 上鸟 / 下鸟。选 F 是因为起降那排全被占了（L/T/I/O/R/M/P），
+      // 而 F 在「fly」上正好记得住；单手驾驶时左手够得到。
+      if (e.code === 'KeyF' && !e.repeat) { toggleMount(); return; }
       // 视角两键：I = 跟随大鸟（收回默认取景），O = 自由视野（就地脱离）
       if (e.code === 'KeyI' && !e.repeat) {
         if (!followCam) { setFollow(true); toast('跟随镜头 · 大鸟视角'); }
@@ -7618,12 +7769,30 @@ boot(
               groundStepT = stepGap;   // 站住：下一步一迈腿就响
             }
           }
-          bird.position.copy(groundPos);
           // 呼吸 bob：abs(sin) 在过零处速度不连续（坠-弹），16cm 幅度站
           // 草地上读成「海浪颠簸」。平滑正弦 + 5cm 才是站着喘气；走路
           // 的 stride 起伏保留（那是步伐，不是呼吸）
-          bird.position.y += (Math.sin(t * 2.1) * 0.5 + 0.5) * 0.05 * er
+          const bob = (Math.sin(t * 2.1) * 0.5 + 0.5) * 0.05 * er
             + Math.abs(Math.sin(groundStride)) * 0.1 * groundStrideW;
+          // 下鸟之后这套积分驱动的是人：鸟停在原地只保留自己的呼吸，
+          // 人走在 groundPos 上——人的根在脚底，所以比 groundPos 低一个 STAND_OFF。
+          // 人的手脚没有骨骼，走路的「在动」靠上下颠（0.6 倍鸟的幅度，
+          // 两米高的人颠 10cm 已经很明显）。
+          if (mounted) {
+            bird.position.copy(groundPos);
+            bird.position.y += bob;
+          } else {
+            walker.position.set(groundPos.x, groundPos.y - STAND_OFF + bob * 0.6, groundPos.z);
+            walker.rotation.y = groundWalkYaw;
+            // 鸟必须每帧钉回下鸟时那个位置：飞行块的积分每帧都先跑一遍，
+            // 会把 bird.position 写到航线上（实测不钉就瞬移 776m 到航线点，
+            // 顺便把「走近再上鸟」的距离判定一起废掉）。
+            bird.position.set(birdPark.x,
+              birdPark.y + (Math.sin(t * 2.1) * 0.5 + 0.5) * 0.05 * er, birdPark.z);
+            // 姿态同理：飞行块每帧按航线摆机头，不钉住的话鸟会在原地
+            // 慢慢转到「航线朝向」，看起来像它在等人。
+            bird.quaternion.copy(birdParkQ);
+          }
           _restE.set(0.05, groundWalkYaw, Math.sin(t * 0.9) * 0.03);
         } else if (groundFree) {
           // 就地落脚不散步：山是斜的，4.2×2.9 的椭圆一步就踩进土里。
@@ -7640,7 +7809,9 @@ boot(
           _walkV.set(-Math.sin(w) * 4.2, 0, Math.cos(w) * 2.9).normalize();
           _restE.set(0.05, Math.atan2(-_walkV.x, -_walkV.z), Math.sin(t * 0.9) * 0.03);
         }
-        bird.quaternion.setFromEuler(_restE);
+        // 人在地上走的时候，鸟是停着的：不能再按走路朝向转它，
+        // 否则「人往哪走，鸟就在原地跟着转到哪」。
+        if (mounted) bird.quaternion.setFromEuler(_restE);
         restW = _s01((t - groundT0) / 1.5);
         legW = 1; foldW = 1;
       } else if (restPhase === 'ascend') {
@@ -7795,6 +7966,13 @@ boot(
         );
         camera.lookAt(debugOrbit.lookX, debugOrbit.lookY, debugOrbit.lookZ);
       } else if (followCam) {
+        // 镜头主体：默认是鸟。下鸟之后换成站在地上的人——用 +STAND_OFF 把
+        // 人的脚底抬到「鸟原点」那个高度口径，机位的高度和挂距一套参数
+        // 原样复用，不用为人在另调一套构图。
+        _camFocus.copy(bird.position);
+        if (!mounted && restPhase === 'ground') {
+          _camFocus.set(walker.position.x, walker.position.y + STAND_OFF, walker.position.z);
+        }
         // 机位基：空中沿航线（与原来逐像素一致），落地切到「固定朝向」。
         // 鸟在院子里会转圈，相机要是跟着它的机头转，画面就成了绕着鸟公转；
         // 落地之后该是「一架架好的摄影机」，只跟位置不跟朝向。
@@ -7936,15 +8114,20 @@ boot(
         // 「飞不动」。按画幅整体后退（back/high/side 同比缩，构图不变只是站远）。
         // 横屏 aspect ≥ 1.35 时 frameK = 1，桌面端构图一点不动。
         const frameK = THREE.MathUtils.clamp(1.35 / Math.min(camera.aspect || 1.78, 1.35), 1, 1.62);
+        // 人在地上时整套挂距按 0.36 缩：24m 挂距是给翼展 22m 的鸟定的，
+        // 套在两米高的人身上等于用望远镜看蚂蚁——人在画面里只剩几个像素。
+        const footK = (!mounted && restPhase === 'ground') ? 0.36 : 1;
         _camGoal
-          .copy(bird.position)
-          .addScaledVector(_camFwd, -back * frameK)
-          .addScaledVector(_camUp, high * frameK)
-          .addScaledVector(_camRight, (8.0 + 8.0 * restW) * frameK);
+          .copy(_camFocus)
+          .addScaledVector(_camFwd, -back * frameK * footK)
+          .addScaledVector(_camUp, high * frameK * footK)
+          .addScaledVector(_camRight, (8.0 + 8.0 * restW) * frameK * footK);
 
-        // 手持感：两个不同周期的微小抖动，比单正弦更像呼吸
-        _camGoal.x += Math.sin(t * 0.63) * 0.55 + Math.sin(t * 1.47) * 0.22;
-        _camGoal.y += Math.sin(t * 0.91 + 1.3) * 0.42;
+        // 手持感：两个不同周期的微小抖动，比单正弦更像呼吸。
+        // 人在地上时跟着 footK 一起缩：11m 的机位配 0.55m 的抖动，
+        // 人这个尺度上读成镜头在晃。
+        _camGoal.x += (Math.sin(t * 0.63) * 0.55 + Math.sin(t * 1.47) * 0.22) * footK;
+        _camGoal.y += Math.sin(t * 0.91 + 1.3) * 0.42 * footK;
 
         // 用户偏移：绕鸟做 yaw/pitch（默认视角已经不错，这里只是微调）
         // 停手 `lookBack` 秒后慢慢转回预设角：环顾是「临时看一眼」，
@@ -7961,10 +8144,10 @@ boot(
           if (Math.abs(viewYawOff) < 2e-3) viewYawOff = 0;
           if (Math.abs(viewPitch) < 2e-3) viewPitch = 0;
         }
-        _camGoal.sub(bird.position);
+        _camGoal.sub(_camFocus);
         _camGoal.applyAxisAngle(_up, viewYaw + viewYawOff);
         _camGoal.applyAxisAngle(_right, viewPitch);
-        _camGoal.add(bird.position);
+        _camGoal.add(_camFocus);
 
         // 侧滑时相机只跟 35%：鸟在画框里偏出去一点，侧飞才读得出来；
         // 全跟等于没发生，一点不跟又会把鸟甩出画面。
@@ -7986,7 +8169,7 @@ boot(
         // （角塔占位最远到 174）。只在 ground 相位做：descend 有 tuck、
         // ascend 有专门的院墙收法。
         if (groundW) {
-          const bx = bird.position.x, bz = bird.position.z;
+          const bx = _camFocus.x, bz = _camFocus.z;
           const br = Math.hypot(bx, bz);
           const dx = _camGoal.x - bx, dz = _camGoal.z - bz;
           const L = Math.hypot(dx, dz);
@@ -8042,12 +8225,31 @@ boot(
           let lo = 0, hi = 1;
           for (let i = 0; i < 7; i++) {
             const m = (lo + hi) * 0.5;
-            const x = bird.position.x + (_camGoal.x - bird.position.x) * m;
-            const y = bird.position.y + (_camGoal.y - bird.position.y) * m;
-            const z = bird.position.z + (_camGoal.z - bird.position.z) * m;
+            const x = _camFocus.x + (_camGoal.x - _camFocus.x) * m;
+            const y = _camFocus.y + (_camGoal.y - _camFocus.y) * m;
+            const z = _camFocus.z + (_camGoal.z - _camFocus.z) * m;
             if (y < groundAt(x, z) + 1.2) hi = m; else lo = m;
           }
-          _camGoal.sub(bird.position).multiplyScalar(lo).add(bird.position);
+          _camGoal.sub(_camFocus).multiplyScalar(lo).add(_camFocus);
+        }
+        // ── 人在地上时，机位不许钻进鸟里 ──────────────────────────
+        // 鸟还停在原地、翼展 22m：人绕着它走一圈，机位就会从翅膀里穿过去
+        // （实测 dCamBird=2.7，整屏是翅膀内侧的羽毛）。把停着的鸟当成一根
+        // 竖着的圆柱，机位水平落进半径 5.5m 就沿「鸟→机位」推到柱面上；
+        // 方向退化（正好在轴上）时用「鸟→人」的反方向兜底。
+        if (footK < 1) {
+          const dx = _camGoal.x - birdPark.x, dz = _camGoal.z - birdPark.z;
+          const dh = Math.hypot(dx, dz);
+          if (dh < 5.5) {
+            let ux = dh > 0.4 ? dx / dh : 0, uz = dh > 0.4 ? dz / dh : 0;
+            if (dh <= 0.4) {
+              const wx = walker.position.x - birdPark.x, wz = walker.position.z - birdPark.z;
+              const wl = Math.hypot(wx, wz);
+              if (wl > 0.4) { ux = -wx / wl; uz = -wz / wl; } else { ux = 1; uz = 0; }
+            }
+            _camGoal.x = birdPark.x + ux * 5.5;
+            _camGoal.z = birdPark.z + uz * 5.5;
+          }
         }
 
         // 看点不能用「鸟与城堡在世界坐标里按比例插值」——两者相距四百多米，
@@ -8057,9 +8259,9 @@ boot(
         // 掠到城堡跟前就收掉偏置，否则相机会向下压、鸟被顶到画面顶端。
         // 看点用鸟的真实位置（不减掉上下浮动）：它该在画框里轻轻起伏，
         // 把 bob 也跟住等于把它熨平。
-        _toBird.copy(bird.position).sub(_camGoal).normalize();
+        _toBird.copy(_camFocus).sub(_camGoal).normalize();
         _toCastle.subVectors(CASTLE_FOCUS, _camGoal).normalize();
-        const dCastle = Math.hypot(bird.position.x, bird.position.z);
+        const dCastle = Math.hypot(_camFocus.x, _camFocus.z);
         const bias = 12 * THREE.MathUtils.clamp((dCastle - 260) / 380, 0, 1);
         _look.copy(_camGoal).addScaledVector(_toBird, 100).addScaledVector(_toCastle, bias);
         _look.y -= 2.0;
@@ -8092,7 +8294,9 @@ boot(
         }
         // 落地时把视点抬一点：站在台面上的鸟只有画面下三分之一，
         // 抬 7m 让它陪着主堡和天空一起入画
-        _look.y += 12.0 * restW;
+        // 抬视点同样是给「落地那只 22m 的鸟」定的：人在地上时按同一比例缩，
+        // 否则镜头一直仰着看人头顶上方 12m 的天空，人被压到画框最下沿。
+        _look.y += 12.0 * restW * footK;
 
         // ── 抬头一拍 ────────────────────────────────────────────
         // 整圈只有一次：镜头抬到接近水平，太阳和云隙光扇才真正进画。
@@ -8403,6 +8607,8 @@ boot(
         boost, diveK, steer, steerV, elapsed, fov: camera.fov,
         followCam, freeYaw, freePitch, viewYaw, viewYawOff, viewPitch,
         restPhase, restK, restW, foldW, legW, flightT, lapSec, restLen, restDur,
+        // 上/下鸟（QA 验这个状态机用）
+        mounted, walkerPos: walker.visible ? walker.position.toArray() : null,
         restBoost, ascendOrigin, boostHold,
         turnDir, turnAge,
         driveYaw, driveLat, driveLatV, driveFwd, driveLift, liftV, liftRate, driveThr,
@@ -9762,7 +9968,7 @@ boot(
   // 键盘操作也出声，但别把 WASD / 升降 / 俯冲这些持续驾驶键变成打字机。
   const KEY_CUES = new Set([
     'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6',
-    'KeyL', 'KeyT', 'KeyI', 'KeyO', 'KeyR', 'KeyM', 'KeyP', 'Comma', 'Escape', 'Enter', 'Tab',
+    'KeyL', 'KeyT', 'KeyF', 'KeyI', 'KeyO', 'KeyR', 'KeyM', 'KeyP', 'Comma', 'Escape', 'Enter', 'Tab',
   ]);
   window.addEventListener('keydown', (e) => {
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;

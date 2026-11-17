@@ -159,6 +159,13 @@
      那行常驻在画面上像页脚，反而没人读。收成 i 图标，点开/悬停是一张
      分组多行的卡片（驾驶 / 视角 / 起降 / 气候 / 面板），每组一行一条。 -->
 <div class="hud hud-helpbar">
+  <!-- 上下鸟：只有落地时才出现（空中没得下）。放在起降左边，
+       和它同一排——手机上没有键盘，这是唯一的下鸟入口。 -->
+  <button class="hud-btn hud-mount" id="mount-btn" type="button" aria-label="从大鸟背上下来" hidden>
+    <span class="ico ico-off" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8.6" cy="5.4" r="1.9"/><path d="M8.6 7.9v5.4"/><path d="M5.8 19.8l2.8-6.5 2.8 6.5"/><path d="M17.4 6.6v8.2"/><path d="M14.9 12.2l2.5 2.6 2.5-2.6"/></svg></span>
+    <span class="ico ico-on" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8.6" cy="5.4" r="1.9"/><path d="M8.6 7.9v5.4"/><path d="M5.8 19.8l2.8-6.5 2.8 6.5"/><path d="M17.4 14.8V6.6"/><path d="M14.9 9.2l2.5-2.6 2.5 2.6"/></svg></span>
+    <span class="lbl">下鸟</span>
+  </button>
   <button class="hud-btn hud-rest" id="land-btn" type="button" aria-label="降落" aria-expanded="false" aria-controls="land-panel">
     <span class="ico ico-land" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M5 20h14"/></svg></span>
     <span class="ico ico-takeoff" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20V9"/><path d="M7.5 13.5 12 9l4.5 4.5"/><path d="M5 4h14"/></svg></span>
@@ -217,9 +224,10 @@
       <div class="help-row help-kb"><span class="help-key">L / T</span><span class="help-dsc">降落 / 起飞</span></div>
       <div class="help-row help-kb"><span class="help-key">最低净空 + L</span><span class="help-dsc">就地落脚（水面/屋顶除外）</span></div>
       <div class="help-row help-kb"><span class="help-key">落地后 W A S D</span><span class="help-dsc">走路（⇧ 快走）</span></div>
+      <div class="help-row help-kb"><span class="help-key">F</span><span class="help-dsc">下鸟 / 上鸟（落地后；走近鸟才能上）</span></div>
       <div class="help-row help-touch"><span class="help-key">压到最低后点「降落」</span><span class="help-dsc">就地落脚（水面/屋顶除外）</span></div>
       <div class="help-row help-touch"><span class="help-key">落地后 左指拖</span><span class="help-dsc">走路（拖得越远走得越快）</span></div>
-      <div class="help-row"><span class="help-key">右下角按钮</span><span class="help-dsc">降落（城堡 / 庭院）/ 起飞</span></div>
+      <div class="help-row"><span class="help-key">右下角按钮</span><span class="help-dsc">降落（城堡 / 庭院）/ 起飞 / 下鸟</span></div>
     </div>
     <div class="help-grp">
       <div class="help-grp-k">气候</div>
@@ -610,6 +618,16 @@ input, textarea, [contenteditable] {
 .hud-rest .ico-takeoff { display: none; }
 .hud-rest.is-takeoff .ico-land { display: none; }
 .hud-rest.is-takeoff .ico-takeoff { display: inline-flex; }
+/* 上下鸟：落地才出现（空中没得下，见 main.js 的 syncMountBtn）。
+   图标是「人 + 箭头」而不是光一根箭头——和起降那颗区分开，
+   两颗都是箭头的话读起来像同一件事的两步。 */
+.hud-mount { border-color: rgba(216,201,166,0.45); }
+.hud-mount[hidden] { display: none; }
+.hud-mount .ico-on { display: none; }
+.hud-mount.is-away .ico-off { display: none; }
+.hud-mount.is-away .ico-on { display: inline-flex; }
+/* 人已经在地上：这颗按钮变绿边，提示「还能回去」 */
+.hud-mount.is-away { border-color: rgba(150,205,175,0.6); }
 /* 右下角常驻条：起降 + 说明，两颗一排。底部对齐，说明在右——手指/鼠标
    最后落的位置就是这两个高频道具。 */
 .hud-helpbar {
@@ -1149,6 +1167,9 @@ body.is-cine #scene { pointer-events: none; }
      平时是纯图标，处于「正在发生」的状态时补一个词，和实心高亮同一时刻出现。 */
   .hud-btn[aria-expanded="true"] .lbl,
   .hud-btn.is-busy .lbl { display: inline; }
+  /* 「上鸟」带文字：人已经下来了，这颗按钮决定还能不能飞回去——
+     只看箭头朝上朝下分不清，得给个词。 */
+  .hud-mount.is-away .lbl { display: inline; }
   /* 手机上「点击 i 固定 · Esc 关闭」是句废话：没有 Esc，点 i 本来就会开合。
      留白给标题，别让一行小字把卡片头部挤满。 */
   .help-head span { display: none; }
@@ -1531,6 +1552,6 @@ body.is-cine #scene { pointer-events: none; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261130za"></script>
+<script type="module" src="./main.js?v=20261130zb"></script>
 </body>
 </html>
