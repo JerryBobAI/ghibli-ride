@@ -21,10 +21,11 @@
 
 ## v3 落位（2026-11-17，用户截图指定，见 ledger）
 
-1. 庄园整体搬到**风车前空地**：`SITE.angle = 252°`、`centerR = 1030`、`topR/bottomR = 952.5/1107.5`；`AXIS_X/AXIS_Y/ROT_Y = 162°/252°/−162°`。
-2. 平台标高改为 **62m**，统一由 `ESTATE_Y` 推导；下文所有「128.5」按 `ESTATE_Y` 读，`BUILDINGS.top`/`WATER_TOWER.top` 已改成 `ESTATE_Y + 相对高`。
-3. 入口大台阶改为 59.5 → 62（上坡）；`CEREMONIAL_PATH` 固定回城堡 210° 门，不再跟随 `SITE.angle`。
-4. Task 6 起的 `const base = 124.5/128.5` 一律按 **`ESTATE_Y`** 读。
+1. 庄园整体搬到**风车前空地**：`SITE.angle = 256°`、`centerR = 1050`、`topR/bottomR = 972.5/1127.5`；`AXIS_X/AXIS_Y/ROT_Y = 166°/256°/−166°`。最近土路（`world.js` CUTS[1]）净距 38.7m。
+2. 平台标高改为 **70m**（墙外草地 59.6–68.2m，地基全周露出草地），统一由 `ESTATE_Y` 推导；下文所有「128.5」按 `ESTATE_Y` 读，`BUILDINGS.top`/`WATER_TOWER.top` 已改成 `ESTATE_Y + 相对高`。
+3. 院墙沿草面加 2.2m 石砌基脚（外凸 0.2m，露草约 1.2m）。
+4. 入口大台阶改为 67.8 → 70（上坡）；`CEREMONIAL_PATH` 固定回城堡 210° 门，不再跟随 `SITE.angle`。
+5. Task 6 起的 `const base = 124.5/128.5` 一律按 **`ESTATE_Y`** 读。
 
 ## Global Constraints
 
