@@ -10,7 +10,7 @@
   const p = (x, y) => w.estate.siteToWorld(x, y);
   // 机位高度一律按「平台上面多少米」算：庄园搬家后平台只有 62m，
   // 写死绝对值会拍到天上。
-  const gy = w.estate.groundY ?? 62;
+  const gy = w.estate.groundY ?? 70;
   const poses = {
     overview: { eye: [55, 245], h: gy + 71.5, look: [55, 55], lh: gy + 3.5, fov: 52 },
     // 空地是敞开的，站位退到台阶脚下 y=-28 就能看见整个门楼。

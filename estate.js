@@ -6,7 +6,7 @@ import {
   TERRACES, ENTRY_STAIR, COURTYARD, WELL, PERGOLA, BENCHES,
   FRUIT_TREES, WATER_TOWER, estateBlocked,
   estateTopAtSite, estateContains,
-} from './estate-data.js?v=20261130n';
+} from './estate-data.js?v=20261130q';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 7, 5);
@@ -81,6 +81,16 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
           // 逐段微差，避免一整面 19m 高的墙读成一块纯色板。
           const c = jit(P.stoneDeep, 0.05);
           const c2 = jit(P.stoneDeep, 0.05);
+          // 基脚：沿草面一道略外凸的石砌地基，露出草地约 1.2m。
+          // 没有它，台地在下坡侧是十米高的挡墙、上坡侧却直接埋进草里，
+          // 「院子垫在基座上」读不出来。
+          const cf = jit(P.stoneWarm, 0.04);
+          const fh = 2.2;
+          if (axis === 'x') {
+            boxL(run, fh, 1.8, mx, gy + fh / 2, my, cf);
+          } else {
+            boxL(1.8, fh, run, mx, gy + fh / 2, my, cf);
+          }
           if (axis === 'x') {
             boxL(run, h, 1.4, mx, gy + h / 2, my, c);
             boxL(run + 0.4, 0.3, 1.8, mx, top + 0.15, my, P.trim);
