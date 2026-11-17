@@ -30,11 +30,21 @@ export function createPerfHud(opts = {}) {
     'pointer-events:none',
     'text-shadow:0 1px 2px rgba(0,0,0,0.5)',
   ].join(';');
-  el.textContent = 'perf …';
+  // 文字单独放一个节点：角标里还要挂按钮行（见 addAction），直接写
+  // el.textContent 会把整行按钮一起清掉。
+  const textEl = document.createElement('div');
+  textEl.textContent = 'perf …';
+  el.appendChild(textEl);
   // 挂在标题下方：标题是左上角的品牌块，角标放同一角会盖住它。
   // 顶距按标题块高算：12px 顶距 + 小字 ~14px + h1（手机 20 / 桌面 26px）
   // ≈ 56~62px，留 76px 让 h1 的下沿和角标之间有一道气口。
   el.style.top = 'calc(env(safe-area-inset-top, 0px) + 76px)';
+  // 调试按钮行：挂在角标内部，跟着角标一起显隐，点标题打开就能点到。
+  // el 本体是 pointer-events:none（不挡画面触摸），这一行单独开回 auto。
+  const bar = document.createElement('div');
+  bar.style.cssText = 'display:flex;gap:4px;margin-top:5px;pointer-events:auto';
+  bar.hidden = true;
+  el.appendChild(bar);
   el.hidden = true;
 
   let sum = 0;
@@ -53,7 +63,7 @@ export function createPerfHud(opts = {}) {
     stats.drops = governor?.drops ?? 0;
     // 隐藏时只更新数字不动 DOM：`?perf` 关掉之后角标还要给脚本读
     if (el.hidden) return;
-    el.textContent = `${String(stats.fps).padStart(2, ' ')} fps · ${stats.avgMs.toFixed(1)}ms (worst ${worst.toFixed(1)}) · dpr ${stats.dpr}\n${stats.buf} · 降档 ${stats.drops}${note ? ' · ' + note : ''}${tag ? '\n' + tag : ''}`;
+    textEl.textContent = `${String(stats.fps).padStart(2, ' ')} fps · ${stats.avgMs.toFixed(1)}ms (worst ${worst.toFixed(1)}) · dpr ${stats.dpr}\n${stats.buf} · 降档 ${stats.drops}${note ? ' · ' + note : ''}${tag ? '\n' + tag : ''}`;
   }
 
   // 打开的那一下不要等 500ms 的刷新窗：拿上一帧的引用立刻画一次
@@ -78,6 +88,42 @@ export function createPerfHud(opts = {}) {
     },
     get visible() { return !el.hidden; },
     toggle() { setVisible(el.hidden); },
+    // 角标里的调试按钮（本项目用来选盘旋环）。
+    // 返回句柄而不是裸节点：选中态的高亮样式留在这里，调用方只管说
+    // 「现在这条是选中的」，不重复一份颜色。
+    addAction(label, onClick) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.style.cssText = [
+        'font:inherit',
+        'padding:1px 7px',
+        'border-radius:999px',
+        'border:1px solid rgba(255,255,255,0.24)',
+        'background:rgba(255,255,255,0.10)',
+        'color:inherit',
+        'cursor:pointer',
+        'pointer-events:auto',
+      ].join(';');
+      // 按钮不在 canvas 上，画面手势收不到这一下；stopPropagation 只用来
+      // 拦住 document 上「点空白关面板」那一类监听。
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onClick();
+      });
+      const handle = {
+        el: b,
+        setActive(v) {
+          b.style.background = v ? 'rgba(122,192,255,0.42)' : 'rgba(255,255,255,0.10)';
+          b.style.borderColor = v ? 'rgba(160,215,255,0.85)' : 'rgba(255,255,255,0.24)';
+          b.setAttribute('aria-pressed', v ? 'true' : 'false');
+        },
+      };
+      handle.setActive(false);
+      bar.hidden = false;
+      bar.appendChild(b);
+      return handle;
+    },
     tick(ms, renderer, governor) {
       lastRenderer = renderer;
       lastGov = governor;

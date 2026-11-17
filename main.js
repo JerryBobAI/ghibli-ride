@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130h';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130i';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261130j';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
@@ -8006,6 +8006,7 @@ boot(
 
     // ── 释放 ────────────────────────────────────────────────────
     function dispose() {
+      if (ringBtnTimer) { clearInterval(ringBtnTimer); ringBtnTimer = 0; }
       const seenGeo = new Set();
       const seenMat = new Set();
       scene.traverse((o) => {
@@ -8050,6 +8051,48 @@ boot(
         return !!yardGrass;
       },
     };
+    // ── 选圈调试入口（挂在性能角标里）────────────────────────────
+    // 三条环：城堡草地圈 / 湖圈 / 大圈。真机上地址栏加不了 `?ring=N`，
+    // 而「钉在指定那条环上比帧率」只能靠现场点一下。走的是和随机游走
+    // 完全同一条 startRingMorph —— 相位对齐、14~30s 平滑过渡、过渡中再点
+    // 就排队（routePending），全部沿用。
+    let ringBtnTimer = 0;
+    const pickRingUI = (i) => {
+      const to = THREE.MathUtils.clamp(Math.round(i), 0, RING_COUNT - 1);
+      if (routeMorphing) routePending = to;
+      else if (to !== routeRing) startRingMorph(to);
+      // 自动换圈的下一段推到这个点之后：刚点完就被随机拽走的话，这个入口
+      // 在真机上等于没有（一次换圈 14~30s，1~3 圈够看清一圈的帧率）。
+      routeLegEnd = flightT / lapSec + nextRouteSpan();
+      routePickArmed = false;
+      return routeMorphing ? routeTarget : routeRing;
+    };
+    const ringShort = { castle: '城堡圈', lake: '湖圈', outer: '大圈' };
+    window.__rings = {
+      list: RING_SPECS.map((s, i) => ({ i, key: s.key, label: s.label })),
+      // 过渡中报目标环（排队等落地的那条优先）：高亮的按钮就是鸟正飞向的那条
+      get index() { return routePending >= 0 ? routePending : (routeMorphing ? routeTarget : routeRing); },
+      get morphing() { return routeMorphing; },
+      pick: pickRingUI,
+    };
+    if (ctx.perfHud?.addAction) {
+      const btns = RING_SPECS.map((s, i) => ctx.perfHud.addAction(
+        ringShort[s.key] || s.label,
+        () => { pickRingUI(i); syncRingBtns(); },
+      ));
+      // 高亮跟着实际所在环走：自动游走换完一圈、排队的那条落地，都要跟上。
+      // 借 400ms 的轻定时器而不是另接一套事件——三种状态变化全在 stepRoute
+      // 里，逐处埋回调只会漏掉某一条路径。值没变时不碰 DOM。
+      let shown = -2;
+      const syncRingBtns = () => {
+        const cur = routePending >= 0 ? routePending : (routeMorphing ? routeTarget : routeRing);
+        if (cur === shown) return;
+        shown = cur;
+        btns.forEach((b, i) => b.setActive(i === cur));
+      };
+      syncRingBtns();
+      ringBtnTimer = setInterval(syncRingBtns, 400);
+    }
     window.__world = world;
     // 季节 uniform 的对外把手：截图/调试可以直接推值，不必改代码等重编译
     window.__worldUniforms = world.uniforms;
