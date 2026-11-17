@@ -330,7 +330,9 @@ boot(
           const cy = r * CH + CH * 0.5;
           const warm = 1 + (h1(i + 5) - 0.5) * 0.02;
           // 一针两道斜线，交于下方：下压的暗边
-          g.strokeStyle = `rgba(${Math.round(168 * warm)},${Math.round(138 * warm)},${Math.round(122 * warm)},0.11)`;
+          // 0.11 在成片里等于没画：追尾机位一整块后背是光滑的奶油面，
+          // 和旁边有羽片的鸟身是两种材质语言。提到 0.17 才有「毛线」的颗粒。
+          g.strokeStyle = `rgba(${Math.round(168 * warm)},${Math.round(138 * warm)},${Math.round(122 * warm)},0.17)`;
           g.lineWidth = 2.0;
           g.beginPath();
           g.moveTo(cx - CW * 0.42, cy - CH * 0.42);
@@ -2908,7 +2910,9 @@ boot(
         // 被吃掉（品红探针只剩零星划痕），法线给多少抖动都没用。每片
         // 绕前缘翘 0.28~0.58，前半片压进板里、后半片像瓦一样浮起，
         // 羽尖离板 0.1 上下——掠射角下也有厚度。
-        const COVER = { n: 3400, tries: 18000, x0: 0.12, x1: 6.84, len: 0.32 };
+        // 0.38 而不是 0.32：0.32 的覆羽之间留缝，缝隙露出冷色底板，
+        // 近景读成一张网格；加大一档让相邻羽片互相压住，板色只在深处透。
+        const COVER = { n: 3400, tries: 18000, x0: 0.12, x1: 6.84, len: 0.38 };
         let cover = 0;
         for (let i = 0; i < COVER.tries && cover < COVER.n; i++) {
           const x = COVER.x0 + h1(i * 3.1 + 11) * (COVER.x1 - COVER.x0);
@@ -2919,9 +2923,10 @@ boot(
           const t = 0.24 + h1(i * 3.7 + 5) * 0.26;
           N.set(-s + (h1(i * 4.3 + 7) - 0.5) * 0.26, 1, -t).normalize();
           // 比翼板底色亮一档：同色系的平面羽片叠在平面上等于没叠，
-          // 只有明度差能把「片」从「板」里拉出来。亮一点也正合羽面的读法
-          // （贴图里画的长羽本来就是近白的）。
-          wingCol(x, z, 1.30);
+          // 只有明度差能把「片」从「板」里拉出来。但 1.30 在近景里是一片
+          // 白叶片撒在青底上，像碎瓷；1.14 加 ±5% 的逐片色温抖动，
+          // 羽片之间才有绒面该有的细落差，而不是一张亮度完全一致的网格。
+          wingCol(x, z, 1.14 * (0.95 + h1(i * 9.1 + 31) * 0.10));
           const len = COVER.len * (0.78 + h1(i * 1.7 + 3) * 0.44);
           // 羽尖略有散开（不是一排排平行线），远看才像绒
           const dv = new THREE.Vector3((h1(i * 5.1 + 9) - 0.5) * 0.40, 0, 1).normalize();
@@ -3188,14 +3193,19 @@ boot(
       // 深赭黄在背光那一侧整块沉下去，跟亮奶油色的大鸟差出两个档，
       // 远看就是人身上压了一块黑影。浅奶油黄把明度抬回场景这一档；
       // 珊瑚粉试过，又回到「胳膊像没穿衣服」的老问题。
-      sweater: toonC(0xf2d79a, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
+      // 躯干挂顶点色渐变（见下方 torso）：后背是一大块正对镜头的浅色面，
+      // toon 的色阶和针织贴图都在这块上抹平，需要一点「肩亮腰沉」的
+      // 几何明暗把布的体积托起来。
+      sweater: toonC(0xf2d79a, { map: knitTex, bumpMap: knitTex, bumpScale: 0.038, vertexColors: true }),
       // 袖子只深一档，深多了胳膊就成另一件衣服
-      sweaterD: toonC(0xe6c88a, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
+      sweaterD: toonC(0xe6c88a, { map: knitTex, bumpMap: knitTex, bumpScale: 0.038 }),
       // 顶点色：裙摆往下压一档暗（几何那边写 color 属性），
       // toon 把褶子的明暗抹平之后，这是布还能读出「垂」的唯一办法
       skirt: toonC(0x4f6f9f, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020, vertexColors: true }),
       skirtD: toonC(0x3b5680, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
-      skin: toonC(0xf8d6b6),
+      // 肤色要比鸟身（0xf0ddba 奶油）深且粉一档：同明度同色相时，
+      // 近景里手和胳膊直接读成鸟的羽毛，人兽粘成一块。
+      skin: toonC(0xf0be95),
       // 深棕，不是纯黑：纯黑会把发丝贴图整片吃掉，只剩一颗塑料头盔。
       // 发丝贴图 + 低顶色阶 + 弱一档的逆光镶边（见下面的 addBackRim 列表）：
       // 三样合起来，近景才读成「有发束的头发」而不是「上了釉的黑球」。
@@ -3210,7 +3220,12 @@ boot(
       blush: toonC(0xe89b86),
       // 围巾压深到砖红：上身已经是浅暖色，围巾不压深就粘在一起；
       // 飘带是整身唯一的大块动态，必须自己跳出来
-      scarf: toonC(0xb04a36, { map: scarfTex, bumpMap: scarfTex, bumpScale: 0.024, side: THREE.DoubleSide }),
+      // 飘带挂顶点色：纯色平面在 toon 下只有两档，风一吹还是一张硬纸板。
+      // 尾端压暗 14%、两列再差 4%，布翻过来时明暗有过渡，才有厚度。
+      scarf: toonC(0xb04a36, {
+        map: scarfTex, bumpMap: scarfTex, bumpScale: 0.024,
+        side: THREE.DoubleSide, vertexColors: true,
+      }),
       boot: toonC(0x6b4a34, { map: leatherTex, bumpMap: leatherTex, bumpScale: 0.018 }),
     };
 
@@ -3235,7 +3250,21 @@ boot(
     let updateSkirtHem = () => {};
     let hairStrandsRef = null;
     {
-      const torso = part(new THREE.CylinderGeometry(0.62, 0.84, 1.6, 20), MR.sweater, 0.04);
+      // 肩到腰压一道顶点色（腰 0.90）：追尾机位里后背是最大的一块浅色面，
+      // 压出上亮下沉的走向，这块面才有「布裹着身体往下坠」的意思，
+      // 而不是一堵刷了奶油漆的墙。和裙摆的垂坠渐变同一套做法。
+      const torsoGeo = new THREE.CylinderGeometry(0.62, 0.84, 1.6, 20);
+      {
+        const tp = torsoGeo.attributes.position;
+        const col = new Float32Array(tp.count * 3);
+        for (let i = 0; i < tp.count; i++) {
+          const w = THREE.MathUtils.clamp(0.5 - tp.getY(i) / 1.6, 0, 1);
+          const v = 1 - 0.10 * w;
+          col[i * 3] = v; col[i * 3 + 1] = v; col[i * 3 + 2] = v;
+        }
+        torsoGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      }
+      const torso = part(torsoGeo, MR.sweater, 0.04);
       torso.position.y = 1.02;
       torso.rotation.x = 0.20;
       rider.add(torso);
@@ -3492,6 +3521,16 @@ boot(
         scarfUv[o + 2] = f * 3; scarfUv[o + 3] = 1;
       }
       scarfGeo.setAttribute('uv', new THREE.BufferAttribute(scarfUv, 2));
+      // 长度方向 1.0 → 0.86 压暗，左右两列再差 4%：飘带绕自身轴翻滚时，
+      // 明暗跟着翻，读成一条有厚度的布；纯色平面则永远是一张色纸。
+      const scarfCol = new Float32Array((SEG + 1) * 2 * 3);
+      for (let i = 0; i <= SEG; i++) {
+        const v = 1 - 0.14 * (i / SEG), o = i * 6;
+        const v2 = v * 0.96;
+        scarfCol[o] = v; scarfCol[o + 1] = v; scarfCol[o + 2] = v;
+        scarfCol[o + 3] = v2; scarfCol[o + 4] = v2; scarfCol[o + 5] = v2;
+      }
+      scarfGeo.setAttribute('color', new THREE.BufferAttribute(scarfCol, 3));
       // 手搓几何必须自己补 normal。缺了它，MeshToonMaterial 对光照做 normalize(0) 得 NaN，
       // 这个 NaN 会被 bloom 的模糊核从一个小点扩散成整屏黑——画面全黑但控制台一声不响。
       scarfGeo.computeVertexNormals();
