@@ -2530,6 +2530,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
 
   // 城堡占位：脚下一带最高的建筑上表面（m）。main.js 拿它做两件事——
   // 飞行时把鸟抬到「建筑顶 + 净空」之上，俯冲时把下探深度收在屋顶之上。
+  //
+  // 庄园的建筑顶也并进这一个函数里（不另开一条查询路径）：castleTopAt 是
+  // 「脚下最高实体面」的唯一口径，飞行净空、俯冲限位、落点判定、地面反照率
+  // 全都读它，多开一条路就一定会有一处漏接。estate.topAt 在园外返回 -1e9。
   const castleTopAt = (x, z) => {
     let top = -1e9;
     for (const v of castleVolumes) {
@@ -2541,7 +2545,8 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         if (dx * dx + dz * dz <= v.r * v.r && v.top > top) top = v.top;
       }
     }
-    return top;
+    const e = estate.topAt(x, z);
+    return e > top ? e : top;
   };
 
   // ── 地面反照率（只给「主角脚下的反射色」用）───────────────────

@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130u';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261130v';
+import { buildWorld } from './world.js?v=20261130w';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -4401,6 +4401,9 @@ boot(
     const walkBlocked = (x, z) => {
       if (world.heightAt(x, z) < -1.2) return true;
       if (castleTopAt(x, z) > -1e8) return true;
+      // 庄园：建筑、院墙、挡土墙、井、水塔、棚架柱与长椅。落地后走到庄园
+      // 跟前不该穿墙过去——院子里那几排树不算挡路（与堡内树同一口径）。
+      if (world.estate?.blocked(x, z)) return true;
       for (const b of world.yardBlocks || []) {
         const dx = x - b[0], dz = z - b[1];
         if (dx * dx + dz * dz < b[2] * b[2]) return true;
@@ -8187,6 +8190,25 @@ boot(
       ctx.perfHud.setOrbitActive(active);
     });
     window.__world = world;
+    // 庄园 QA 把手：园坐标进出、当前点位读数、直接空投。
+    // 室内（enter/exit/door）属于 Phase 2，等有门可过时再补。
+    window.__estate = {
+      ...world.estate,
+      state: () => ({
+        onEstate: world.estate.contains(bird.position.x, bird.position.z, 0),
+        blocked: world.estate.blocked(bird.position.x, bird.position.z),
+        top: world.estate.topAt(bird.position.x, bird.position.z),
+        ground: world.heightAt(bird.position.x, bird.position.z),
+        clear: bird.position.y - groundAt(bird.position.x, bird.position.z),
+      }),
+      // 按园内坐标（SITE 局部米）空投到某点上空 h 米。落点不是 t 的纯函数，
+      // 只给 QA 用，别写进截图脚本的定帧路径。
+      teleportSite(sx, sy, h = 40) {
+        const p = world.estate.siteToWorld(sx, sy);
+        bird.position.set(p.x, world.heightAt(p.x, p.z) + h, p.z);
+        return [p.x, p.z];
+      },
+    };
     // 季节 uniform 的对外把手：截图/调试可以直接推值，不必改代码等重编译
     window.__worldUniforms = world.uniforms;
     // 气候驱动器的对外把手。set 挂在这里而不是面板那段：面板代码在 build 里
