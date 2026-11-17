@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130u';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130za';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261130y';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
@@ -3924,6 +3924,14 @@ boot(
       };
       return key;
     }
+    // 调试盘旋是「整屏接管相机」的模式，不是一次性的运镜：不显式退出的话，
+    // 之后降落/起飞/切跟随都会被它盖住——实测「庭院圈」开着按降落，鸟已经
+    // 飞出 1.3km，相机还在绕院子转。任何一次取景意图的切换都要先退它。
+    const endDebugOrbit = () => {
+      if (!debugOrbit) return;
+      debugOrbit = null;
+      ctx.perfHud?.setOrbitActive?.(null);
+    };
     let freeYaw = 0;
     let freePitch = 0;
     const freePos = new THREE.Vector3();
@@ -6124,12 +6132,17 @@ boot(
       // 只在真正切回来的那一次复位；跟随中自己捏合变焦不受影响。
       if (on && !followCam) fovTarget = TUNING.fovBase;
       followCam = on;
+      // 回到跟随 = 把相机还给鸟。调试盘旋挂在它前面，必须先退掉。
+      if (on) endDebugOrbit();
       syncFollowBtn();
     };
     // 脱离跟随 = 机位就地冻结，之后的拖动变成环顾。右上按钮和按 O 走同一条路：
     // 不把相机钉到一个固定锚点上转——鸟飞走之后那锚点就是一块天，
     // 而「站在原地扭头看」既符合直觉，也永远不会转到地形里。
     const enterFree = () => {
+      // 从调试盘旋切自由视野：就地冻结在当时那个机位，继续环绕就成了
+      // 「自由视野被抢走了」。
+      endDebugOrbit();
       if (!followCam) return;
       setFollow(false);
       freePos.copy(camera.position);
