@@ -73,15 +73,15 @@ test('庄园搬到风车前空地：256°、中心半径 1050m、平台 70m', ()
   assert.equal(estateContains(wm.x, wm.z, 0), false);
 });
 
-test('主宅放大到 52×28、檐口 9.3m、脊 14.5m', () => {
+test('主宅放大到 52×28、檐口 11.3m、脊 16.5m', () => {
   const m = BUILDINGS.find((b) => b.id === 'main');
   assert.equal(m.w, 52);
   assert.equal(m.d, 28);
-  assert.equal(m.wallH, 9.3);
+  assert.equal(m.wallH, 11.3);
   assert.equal(m.roofH, 5.2);
-  near(terraceHeightAt() + m.wallH, ESTATE_Y + 9.3);
-  near(terraceHeightAt() + m.wallH + m.roofH, ESTATE_Y + 14.5);
-  assert.equal(m.top, ESTATE_Y + 17.2, '顶取烟囱帽，不是屋脊');
+  near(terraceHeightAt() + m.wallH, ESTATE_Y + 11.3);
+  near(terraceHeightAt() + m.wallH + m.roofH, ESTATE_Y + 16.5);
+  assert.equal(m.top, ESTATE_Y + 19.2, '顶取烟囱帽，不是屋脊');
 });
 
 test('庄园缓冲：内部 1、12m 外 0、边界连续', () => {
@@ -122,8 +122,8 @@ test('门锚点：外侧在墙外、内侧在建筑内、atLocal 在墙上', () 
 });
 
 test('屋面高度：建筑内返回顶、院子返回 -1e9', () => {
-  // 主宅顶取烟囱帽（ESTATE_Y + 16.75 + 0.175），不是屋脊：飞行净空要按最高构件算。
-  near(estateTopAtSite(55, 19), ESTATE_Y + 17.2);
+  // 主宅顶取烟囱帽（ESTATE_Y + 18.75 + 0.175），不是屋脊：飞行净空要按最高构件算。
+  near(estateTopAtSite(55, 19), ESTATE_Y + 19.2);
   near(estateTopAtSite(19, 59), ESTATE_Y + 10.1);
   near(estateTopAtSite(93, 58), ESTATE_Y + 7.1);
   near(estateTopAtSite(28, 109), ESTATE_Y + 6.0);

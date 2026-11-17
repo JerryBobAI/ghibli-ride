@@ -133,7 +133,7 @@ const building = (id, name, x, y, w, d, wallH, roofH, roof, top, floor, ceil,
 });
 
 export const BUILDINGS = Object.freeze([
-  building('main', '主宅', 29, 6, 52, 28, 9.3, 5.2, 'slate', ESTATE_Y + 17.2, 0.8, 4.9),
+  building('main', '主宅', 29, 6, 52, 28, 11.3, 5.2, 'slate', ESTATE_Y + 19.2, 0.8, 6.9),
   building('music', '琴房', 12, 52, 14, 14, 4.2, 5.2, 'tile', ESTATE_Y + 10.1, 0.6, 4.65),
   building('game', '游戏厅', 80, 52, 26, 12, 4.0, 2.2, 'blue', ESTATE_Y + 7.1, 0.6, 4.45),
   building('workshop', '工坊', 18, 104, 20, 10, 3.8, 1.8, 'shed', ESTATE_Y + 6.0, 0.6, 4.26),
@@ -304,8 +304,12 @@ export function estateBlocked(x, z) {
   if (lx < -3 || lx > SITE.w + 3 || ly < -13 || ly > SITE.d + 3) return false;
 
   for (const b of BUILDINGS) {
-    if (lx < b.x - 0.5 || lx > b.x + b.w + 0.5
-      || ly < b.y - 0.5 || ly > b.y + b.d + 0.5) continue;
+    // 轮廓外沿只留 0.25（原来是 0.5）：0.5 的容差让墙外 0.5m 那圈也归
+    // 建筑管，而「管」的边界恰好落在 b.y+b.d+0.5 这条线上——贴墙走路时
+    // 人的 z 正好被钳在这条线上，浮点一抖就时挡时不挡，沿墙能一路滑过去
+    // （实测从后墙外侧横穿进院子）。人肩宽 0.6，0.25 足够防穿模。
+    if (lx < b.x - 0.25 || lx > b.x + b.w + 0.25
+      || ly < b.y - 0.25 || ly > b.y + b.d + 0.25) continue;
     if (b.open) continue;                       // 洗车间：三面矮墙，随便进
     const t = WALL_T;
     // 室内（扣掉墙厚）可走；门洞可走；其余是墙。
@@ -330,4 +334,44 @@ export function estateBlocked(x, z) {
     } else if (inRect(lx, ly, o)) return true;
   }
   return false;
+}
+
+// 贴墙滑动：撞墙后沿**庄园的轴**（site ±x / ±y）走一步，优先朝最近的门洞。
+// 用行进方向的切向是错的——斜着撞方盒墙时，两个切向里必有一个朝墙里、
+// 必然被判挡，只剩另一个可用，于是滑动方向由撞墙角度决定，跟「去门口」
+// 无关。实测斜撞主宅后墙，人被带着沿墙往西滑 15m 绕过墙角走出庄园。
+// 返回世界坐标 {x, z}；四向都被挡时返回 null，由调用方兜底。
+export function slideAlongWalls(x, z, dirX, dirZ, step) {
+  let goal = null;
+  let gd = Infinity;
+  for (const d of DOORS) {
+    if (!d.outsideSite) continue;
+    const p = siteToWorld(d.outsideSite[0], d.outsideSite[1]);
+    const dd = Math.hypot(p.x - x, p.z - z);
+    if (dd < gd) { gd = dd; goal = p; }
+  }
+  const q = worldToSite(x, z);
+  const cands = [];
+  for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const p = siteToWorld(q.x + ax * step, q.y + ay * step);
+    if (estateBlocked(p.x, p.z)) continue;
+    const L = Math.hypot(p.x - x, p.z - z) || 1;
+    cands.push({
+      x: p.x, z: p.z,
+      g: goal ? Math.hypot(p.x - goal.x, p.z - goal.z) : 0,
+      dot: (dirX * (p.x - x) + dirZ * (p.z - z)) / L,
+    });
+  }
+  if (!cands.length) return null;
+  // 有「更靠近门口」的候选就只在里面挑，否则退回到「与行进方向最一致」
+  const toward = goal && gd < 30 ? cands.filter((p) => p.g < gd - 1e-6) : [];
+  const pool = toward.length ? toward : cands;
+  let best = pool[0];
+  for (const p of pool) {
+    const better = toward.length
+      ? (p.g < best.g - 1e-9 || (Math.abs(p.g - best.g) <= 1e-9 && p.dot > best.dot))
+      : p.dot > best.dot;
+    if (better) best = p;
+  }
+  return { x: best.x, z: best.z };
 }

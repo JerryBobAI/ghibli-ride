@@ -5,9 +5,9 @@ import {
   SITE, ROT_Y, ESTATE_Y, siteToWorld, worldToSite, BUILDINGS, DOORS, ROADS,
   TERRACES, ENTRY_STAIR, COURTYARD, WELL, PERGOLA, BENCHES,
   FRUIT_TREES, WATER_TOWER, estateBlocked,
-  estateTopAtSite, estateContains, estateRoomAt, estateFloorAt,
+  estateTopAtSite, estateContains, estateRoomAt, estateFloorAt, slideAlongWalls,
   WALL_T, BUILDING_OPENINGS,
-} from './estate-data.js?v=20261130z';
+} from './estate-data.js?v=20261133a';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 7, 5);
@@ -331,25 +331,26 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     const base = ESTATE_Y;
 
     // 基座 + 两层墙 + 层间石带 + 檐口。层高按「人要住得进去」定：
-    // 1F 净高约 3.8m、2F 约 3.4m，整体高于镇子民居（墙高 7.5~11.5m）。
+    // 1F 净高约 6.1m（52×28 的大厅 4m 出头会压得人抬不起头）、2F 约 3.7m，
+    // 整体高于镇子民居（墙高 7.5~11.5m）。
     H.setClass(CLS.stone);
     boxL(w + 0.8, 0.8, d + 0.8, cx, base + 0.4, cy, P.stoneDeep);
     const wallC = jit(P.stoneWarm, 0.05);
     // 1F 是空心的：前后各开一个门洞，人能从正门进、从后门出。
-    wallShell(b, base + 0.8, base + 4.9, wallC);
-    boxL(w + 0.3, 0.3, d + 0.3, cx, base + 5.05, cy, P.trim);
-    boxL(w, 3.7, d, cx, base + 7.05, cy, wallC);
+    wallShell(b, base + 0.8, base + 6.9, wallC);
+    boxL(w + 0.3, 0.3, d + 0.3, cx, base + 7.05, cy, P.trim);
+    boxL(w, 3.7, d, cx, base + 9.05, cy, wallC);
     insideFit(b, b.floor, b.ceil);
     // 大厅两列柱 + 地毯：52×27 的空厅子只铺地板还是像仓库，
     // 柱列是「这是个大厅」最省的一条线索；地毯给出尺度参照（人能站在上面）。
     H.setClass(CLS.stone);
     for (const x of [39, 47, 63, 71]) {
-      for (const y of [7.7, 32.3]) boxL(0.7, 4.1, 0.7, x, base + 0.8 + 2.05, y, P.trim);
+      for (const y of [7.7, 32.3]) boxL(0.7, 6.1, 0.7, x, base + 0.8 + 3.05, y, P.trim);
     }
     H.setClass(CLS.ground);
     boxL(16, 0.04, 9, cx, base + 0.88, cy, 0x9c4f3a);
     boxL(14.6, 0.02, 7.6, cx, base + 0.91, cy, 0xc07a52);
-    boxL(w + 0.6, 0.4, d + 0.6, cx, base + 9.1, cy, P.trim);
+    boxL(w + 0.6, 0.4, d + 0.6, cx, base + 11.1, cy, P.trim);
 
     // 山墙：两坡之间的三角端墙。三棱柱，厚 0.4，只建两个三角端面
     // （斜面与底面被屋顶和墙体遮住）。各三角面用独立顶点，computeVertexNormals
@@ -370,35 +371,35 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       H.addGeo(B, g, new THREE.Matrix4(), color);
     };
 
-    // 双坡屋顶：脊沿 x，脊高 base+14.5，檐口 base+9.3
+    // 双坡屋顶：脊沿 x，脊高 base+16.5，檐口 base+11.3（一层净高加大后整体上移 2m）
     H.setClass(CLS.roof);
     const half = d / 2 + 1.0;
     const rise = 5.2;
     const slabL = Math.hypot(half, rise);
     const tilt = Math.atan2(rise, half);
     for (const s of [-1, 1]) {
-      boxL(w + 1.8, 0.35, slabL, cx, base + 9.3 + rise / 2, cy + s * half / 2,
+      boxL(w + 1.8, 0.35, slabL, cx, base + 11.3 + rise / 2, cy + s * half / 2,
         P.roofSlate, s * tilt);
     }
-    boxL(w + 2.0, 0.6, 1.2, cx, base + 14.65, cy,
+    boxL(w + 2.0, 0.6, 1.2, cx, base + 16.65, cy,
       new THREE.Color(P.roofSlate).multiplyScalar(0.84).getHex());
 
     // 两端山墙：底边落在檐口，顶点到屋脊，与墙同色
     for (const gx of [x0, x0 + w]) {
-      gable(gx, cy, half, base + 9.3, base + 14.5, 0.4, wallC);
+      gable(gx, cy, half, base + 11.3, base + 16.5, 0.4, wallC);
     }
 
     // 两座烟囱（顶 145.4m，低于飞行净空按最高实体面记的 145.7）
     H.setClass(CLS.stone);
     for (const x of [36, 74]) {
-      boxL(1.8, 5.4, 1.8, x, base + 13.9, cy, P.stoneDeep);
-      boxL(2.3, 0.35, 2.3, x, base + 16.75, cy, P.trim);
+      boxL(1.8, 5.4, 1.8, x, base + 15.9, cy, P.stoneDeep);
+      boxL(2.3, 0.35, 2.3, x, base + 18.75, cy, P.trim);
     }
 
     // 院子侧三扇老虎窗
     for (const x of [40, 55, 70]) {
       const z = cy + 8.4;
-      const roofY = base + 14.5 - (z - cy) / half * rise;
+      const roofY = base + 16.5 - (z - cy) / half * rise;
       H.setClass(CLS.stone);
       boxL(3.4, 2.2, 2.4, x, roofY + 0.7, z, P.stoneWarm);
       H.setClass(CLS.accent);
@@ -428,29 +429,29 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     // 正面（y0 一侧）：1F 避开门廊，2F 六扇
     for (const x of [35, 41, 69, 75]) winX(x, y0 - 0.06, 1.7, 2.0, 1.1, P.winDark);
     for (const x of [35, 41, 47, 63, 69, 75]) {
-      winX(x, y0 - 0.06, 1.6, 1.7, 5.6, P.winDark);
+      winX(x, y0 - 0.06, 1.6, 1.7, 7.9, P.winDark);
     }
     // 院子侧：1F 四扇 + 三扇暖色玻璃门，2F 六扇
     for (const x of [35, 41, 69, 75]) winX(x, y0 + d + 0.06, 1.6, 2.0, 1.1, P.winDark);
     for (const x of [35, 41, 47, 63, 69, 75]) {
-      winX(x, y0 + d + 0.06, 1.5, 1.7, 5.6, P.winDark);
+      winX(x, y0 + d + 0.06, 1.5, 1.7, 7.9, P.winDark);
     }
     // 两侧各两排三扇
     for (const y of [12, 20, 28]) {
       winY(x0 - 0.06, y, 1.5, 2.0, 1.1, P.winDark);
       winY(x0 + w + 0.06, y, 1.5, 2.0, 1.1, P.winDark);
-      winY(x0 - 0.06, y, 1.4, 1.7, 5.6, P.winDark);
-      winY(x0 + w + 0.06, y, 1.4, 1.7, 5.6, P.winDark);
+      winY(x0 - 0.06, y, 1.4, 1.7, 7.9, P.winDark);
+      winY(x0 + w + 0.06, y, 1.4, 1.7, 7.9, P.winDark);
     }
 
     // 主入口：2.4m 双开门（对齐轴线 x=55）+ 16m 门廊 + 两级石阶
     H.setClass(CLS.stone);
     boxL(16, 0.35, 2.4, cx, base + 0.18, 4.9, P.stoneCool);
     for (const x of [47, 63]) {
-      boxL(0.8, 4.4, 0.8, x, base + 2.2, 4.4, P.trim);
-      boxL(1.0, 0.3, 1.0, x, base + 4.55, 4.4, P.trim);
+      boxL(0.8, 6.3, 0.8, x, base + 3.35, 4.4, P.trim);
+      boxL(1.0, 0.3, 1.0, x, base + 6.55, 4.4, P.trim);
     }
-    boxL(17, 0.3, 3.2, cx, base + 4.9, 5.0, P.roofSlate);
+    boxL(17, 0.3, 3.2, cx, base + 6.9, 5.0, P.roofSlate);
     // 双开门两扇都开着：门扇垂直于墙立在外廊侧，洞口是穿得过去的。
     H.setClass(CLS.wood);
     boxL(0.18, 3.1, 1.15, cx - 1.25, base + 2.35, 5.42, P.barkDark);
@@ -484,13 +485,13 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
 
     // 2F 阳台：12×3m，位于主宅左后角
     H.setClass(CLS.wood);
-    boxL(12, 0.25, 3, 38, base + 5.35, y0 + d + 1.5, P.bark);
+    boxL(12, 0.25, 3, 38, base + 7.4, y0 + d + 1.5, P.bark);
     for (const x of [32.2, 43.8]) {
-      boxL(0.18, 0.9, 0.18, x, base + 5.85, y0 + d + 3, P.barkDark);
+      boxL(0.18, 0.9, 0.18, x, base + 7.9, y0 + d + 3, P.barkDark);
     }
-    boxL(12, 0.12, 0.14, 38, base + 6.2, y0 + d + 3, P.barkDark);
+    boxL(12, 0.12, 0.14, 38, base + 8.25, y0 + d + 3, P.barkDark);
     H.setClass(CLS.accent);
-    boxL(2.0, 2.2, 0.2, 38, base + 6.4, y0 + d + 0.04, P.winWarm);
+    boxL(2.0, 2.2, 0.2, 38, base + 8.5, y0 + d + 0.04, P.winWarm);
     H.setClass(CLS.stone);
   }
 
@@ -852,6 +853,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     worldToSite,
     contains: estateContains,
     blocked: estateBlocked,
+    slideAlongWalls,
     roomAt: estateRoomAt,
     floorAt: estateFloorAt,
     topAt: (x, z) => {
