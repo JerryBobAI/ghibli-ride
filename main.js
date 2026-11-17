@@ -3088,20 +3088,21 @@ boot(
     // ── 骑手 ────────────────────────────────────────────────────
     // 尺寸故意不写实：卡通里「人」相对坐骑偏大，读起来才像在骑而不是被驮着。
     const MR = {
-      // 配色是一组「赭黄 + 靛蓝 + 皮革棕」：赭黄毛衣在最上、靛蓝裙子
-      // 在下、深棕腰带把两件分开，围巾和鞍毯是同一档砖红。
+      // 配色是一组「奶油黄 + 靛蓝 + 皮革棕」：奶油黄毛衣在最上、靛蓝
+      // 裙子在下、深棕腰带把两件分开，围巾和鞍毯是同一档砖红。
       // 之前是粉毛衣 + 亮蓝裙 + 朱红围巾，三块各说各话，近看像塑料玩具。
       // 毛衣/裙子挂一层近白纹理：这两个面占了骑手的六成体积，纯色时
       // 近景就是两根塑料管。纹理均值在 0.95 以上，远看等于没加。
       // 同一张图再当 bumpMap 用一遍（scale 压得很小）：toon 只在两档
       // 色阶间跳，光靠贴图亮度分不出针脚的起伏，得让法线也动一点。
-      // 芥末黄压深一档：杏色/灰玫瑰贴肤色，松石绿和大鸟后颈的青羽粘住，
-      // 全蓝又冷得像制服。哑光赭黄是唯一两边都拉得开的暖色。
-      sweater: toonC(0xc4923f, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
+      // 深赭黄在背光那一侧整块沉下去，跟亮奶油色的大鸟差出两个档，
+      // 远看就是人身上压了一块黑影。浅奶油黄把明度抬回场景这一档；
+      // 珊瑚粉试过，又回到「胳膊像没穿衣服」的老问题。
+      sweater: toonC(0xf2d79a, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
       // 袖子只深一档，深多了胳膊就成另一件衣服
-      sweaterD: toonC(0xb4832f, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
-      skirt: toonC(0x3f5f8c, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
-      skirtD: toonC(0x2e466b, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
+      sweaterD: toonC(0xe6c88a, { map: knitTex, bumpMap: knitTex, bumpScale: 0.028 }),
+      skirt: toonC(0x4f6f9f, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
+      skirtD: toonC(0x3b5680, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
       skin: toonC(0xf8d6b6),
       hair: toonC(0x2b2422),            // 近黑，不是纯黑：纯黑吃掉描边
       tie: toonC(0xb5503a),
@@ -3110,7 +3111,7 @@ boot(
       eyeHi: new THREE.MeshBasicMaterial({ color: 0xffffff }),
       mouth: toonC(0x93504a),
       blush: toonC(0xe89b86),
-      // 围巾压深到砖红：赭黄毛衣也在这条暖色带上，围巾不压深就粘在一起，
+      // 围巾压深到砖红：上身已经是浅暖色，围巾不压深就粘在一起；
       // 飘带是整身唯一的大块动态，必须自己跳出来
       scarf: toonC(0xb04a36, { map: scarfTex, bumpMap: scarfTex, bumpScale: 0.024, side: THREE.DoubleSide }),
       boot: toonC(0x6b4a34, { map: leatherTex, bumpMap: leatherTex, bumpScale: 0.018 }),
