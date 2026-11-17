@@ -6,7 +6,7 @@ import {
   TERRACES, ENTRY_STAIR, COURTYARD, WELL, PERGOLA, BENCHES,
   FRUIT_TREES, WATER_TOWER, estateBlocked,
   estateTopAtSite, estateContains,
-} from './estate-data.js?v=20261130v';
+} from './estate-data.js?v=20261130x';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 7, 5);
@@ -50,6 +50,29 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     // 外边界挡墙。这一圈是**填方**台地：实测左边界自然地面比台面低 8~12m，
     // 右边界低 1~11m，墙脚必须逐段下到 groundAtSite 以下，否则外侧会露出
     // 悬空的台板。门洞按 cuts 精确切开，不靠「整段跳过」。
+    // 墙基要读**轮廓外**的自然地面：轮廓内 heightAt 一律返回台地标高，
+    // 贴边采样会把 8~12m 的填方高差读成 0，整圈外墙悬空。
+    const wallGroundAt = (axis, fixed, mid) => {
+      const nx = axis === 'x' ? mid : (fixed === 0 ? -2 : SITE.w + 2);
+      const ny = axis === 'x' ? (fixed === 0 ? -2 : SITE.d + 2) : mid;
+      return groundAtSite(nx, ny) - 1.0;
+    };
+    // 墙身 + 压顶。整段一次建成：描边壳是按**每个盒子**放大 1.0015 倍画的，
+    // 8m 一段一段建时相邻两段的壳各越界 1.2cm，交界面上就是一道竖向墨线，
+    // 近看整面墙像拼接墙板。顶面等高时合并成一条就没有这排接缝了。
+    const wallBody = (axis, fixed, s0, s1, top, gy) => {
+      const run = s1 - s0;
+      const mid = (s0 + s1) / 2;
+      const h = Math.max(1.2, top - gy);
+      const col = jit(P.stoneDeep, 0.05);
+      if (axis === 'x') {
+        boxL(run, h, 1.4, mid, gy + h / 2, fixed, col);
+        boxL(run + 0.4, 0.3, 1.8, mid, top + 0.15, fixed, P.trim);
+      } else {
+        boxL(1.4, h, run, fixed, gy + h / 2, mid, col);
+        boxL(1.8, 0.3, run + 0.4, fixed, top + 0.15, mid, P.trim);
+      }
+    };
     const edgeWall = (axis, fixed, from, to, topFn, gaps = []) => {
       // 院子已是单一平台，侧墙不再需要在 42/97 处断开（原台地交界）。
       const cuts = [from, to];
@@ -63,45 +86,45 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
         const cb = cuts[c + 1];
         if (cb - ca < 0.5) continue;
         if (gaps.some(([g0, g1]) => ca >= g0 && cb <= g1)) continue;
+        // 每 8m 采一个墙脚点：墙身可以整段一条，但基脚要跟着草面逐段走。
         const n = Math.max(1, Math.ceil((cb - ca) / 8));
+        const segs = [];
         for (let i = 0; i < n; i++) {
           const s0 = ca + (cb - ca) * (i / n);
           const s1 = ca + (cb - ca) * ((i + 1) / n);
           const mid = (s0 + s1) / 2;
-          const mx = axis === 'x' ? mid : fixed;
-          const my = axis === 'x' ? fixed : mid;
-          const top = topFn(mid);
-          // 墙基要读**轮廓外**的自然地面：轮廓内 heightAt 一律返回台地标高，
-          // 贴边采样会把 8~12m 的填方高差读成 0，整圈外墙悬空。
-          const nx = axis === 'x' ? mx : (fixed === 0 ? -2 : SITE.w + 2);
-          const ny = axis === 'x' ? (fixed === 0 ? -2 : SITE.d + 2) : my;
-          const gy = groundAtSite(nx, ny) - 1.0;
-          const h = Math.max(1.2, top - gy);
-          const run = (s1 - s0) + 0.1;
-          // 逐段微差，避免一整面 19m 高的墙读成一块纯色板。
-          const c = jit(P.stoneDeep, 0.05);
-          const c2 = jit(P.stoneDeep, 0.05);
+          segs.push({ s0, s1, mid, gy: wallGroundAt(axis, fixed, mid), top: topFn(mid) });
+        }
+        const tops = segs.map((s) => s.top);
+        // 顶面等高才合并；哪天 topFn 改成随位置变化，退回逐段（接缝回来，
+        // 但墙顶跟着变才是对的）。
+        if (Math.max(...tops) - Math.min(...tops) < 0.01) {
+          wallBody(axis, fixed, ca, cb, tops[0],
+            Math.min(...segs.map((s) => s.gy)));
+        } else {
+          for (const s of segs) wallBody(axis, fixed, s.s0, s.s1, s.top, s.gy);
+        }
+        for (const s of segs) {
+          const mx = axis === 'x' ? s.mid : fixed;
+          const my = axis === 'x' ? fixed : s.mid;
+          const run = (s.s1 - s.s0) + 0.1;
           // 基脚：沿草面一道略外凸的石砌地基，露出草地约 1.2m。
           // 没有它，台地在下坡侧是十米高的挡墙、上坡侧却直接埋进草里，
-          // 「院子垫在基座上」读不出来。
+          // 「院子垫在基座上」读不出来。逐段建——接缝落在两种石材的交界处，
+          // 读起来是石砌缝，不是拼板线。
           const cf = jit(P.stoneWarm, 0.04);
           const fh = 2.2;
           if (axis === 'x') {
-            boxL(run, fh, 1.8, mx, gy + fh / 2, my, cf);
-          } else {
-            boxL(1.8, fh, run, mx, gy + fh / 2, my, cf);
-          }
-          if (axis === 'x') {
-            boxL(run, h, 1.4, mx, gy + h / 2, my, c);
-            boxL(run + 0.4, 0.3, 1.8, mx, top + 0.15, my, P.trim);
+            boxL(run, fh, 1.8, mx, s.gy + fh / 2, my, cf);
             // 坡脚高大的填方墙：外侧每 12m 一道扶壁，给墙面一道硬节奏。
-            for (let bx = s0 + 6; h > 6 && bx < s1 - 2; bx += 12) {
+            const h = Math.max(1.2, s.top - s.gy);
+            for (let bx = s.s0 + 6; h > 6 && bx < s.s1 - 2; bx += 12) {
               if (gaps.some(([g0, g1]) => bx > g0 - 1.5 && bx < g1 + 1.5)) continue;
-              boxL(1.8, h, 1.0, bx, gy + h / 2, my + (fixed === 0 ? -1.2 : 1.2), c2);
+              boxL(1.8, h, 1.0, bx, s.gy + h / 2, my + (fixed === 0 ? -1.2 : 1.2),
+                jit(P.stoneDeep, 0.05));
             }
           } else {
-            boxL(1.4, h, run, mx, gy + h / 2, my, c);
-            boxL(1.8, 0.3, run + 0.4, mx, top + 0.15, my, P.trim);
+            boxL(1.8, fh, run, mx, s.gy + fh / 2, my, cf);
           }
         }
       }

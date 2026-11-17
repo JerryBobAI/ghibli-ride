@@ -11,8 +11,8 @@ import { buildYardGrass } from './yardGrass.js?v=20261130e';
 import {
   estateGroundAt, estateAt,
   estateContains, terraceHeightAt,
-} from './estate-data.js?v=20261130v';
-import { buildEstate } from './estate.js?v=20261130v';
+} from './estate-data.js?v=20261130x';
+import { buildEstate } from './estate.js?v=20261130x';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
