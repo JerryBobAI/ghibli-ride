@@ -139,8 +139,9 @@ export function createPerfHud(opts = {}) {
 
   // 调试盘旋入口：和选环那排共用同一条 addAction 按钮行，不另开一排——
   // 两排按钮会把本来就小的角标撑成两块。key 的顺序就是按钮顺序。
-  const ORBIT_BTNS = [['house', '环·主宅'], ['court', '环·庭院'],
-    ['estate', '环·庄园'], ['wide', '环·周边']];
+  // 只留庄园庭院那一圈：主宅 / 庄园 / 周边三个圈平时用不上，按钮挤在角标
+  // 里反而让选环那排看不清。
+  const ORBIT_BTNS = [['court', '庭院圈']];
   const orbitBtns = new Map();
   function setOrbitHandler(fn) {
     orbitHandler = typeof fn === 'function' ? fn : null;

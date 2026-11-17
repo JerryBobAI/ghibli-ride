@@ -9,10 +9,10 @@ import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
 import { buildYardGrass } from './yardGrass.js?v=20261130e';
 import {
-  estateGroundAt, estateAt,
+  estateGroundAt, estateAt, estateSkirtAt, SKIRT,
   estateContains, terraceHeightAt,
-} from './estate-data.js?v=20261130x';
-import { buildEstate } from './estate.js?v=20261130x';
+} from './estate-data.js?v=20261130y';
+import { buildEstate } from './estate.js?v=20261130y';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -120,6 +120,11 @@ export function heightAt(x, z) {
   const rw = 280 * (0.68 + 0.64 * fbm(x * 0.0040 + 1.7, z * 0.0040 + 5.3, 2));
   const rb = Math.exp(-Math.pow(riverDist(x, z) / rw, 2));
   h = h * (1 - rb) + -30 * rb;
+  // 庄园外围填方裙边：墙外一圈垫到 SKIRT.top（院面下方 1.2m），再向外 60m
+  // 回落。只填不挖——自然地形本来就整圈低于院面，但万一将来噪声改了高出
+  // 裙边，也不该在这个函数里把山削平。
+  const sk = estateSkirtAt(x, z);
+  if (sk > 0 && h < SKIRT.top) h += (SKIRT.top - h) * sk;
   return h;
 }
 

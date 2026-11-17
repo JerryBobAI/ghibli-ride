@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  SITE, SITE_CENTER, ESTATE_Y, siteToWorld, worldToSite,
-  terraceHeightAt, estateGroundAt, estateAt, estateContains,
+  SITE, SITE_CENTER, ESTATE_Y, SKIRT, siteToWorld, worldToSite,
+  terraceHeightAt, estateGroundAt, estateAt, estateContains, estateSkirtAt,
   estateTopAtSite, estateBlocked,
   BUILDINGS, DOORS, ROADS, TERRACES, TERRACE_STAIRS, ENTRY_STAIR,
   COURTYARD, WELL, PERGOLA, BENCHES, FRUIT_TREES, WATER_TOWER,
@@ -47,9 +47,19 @@ test('院子是一整块平平台，只有入口坡道有高差', () => {
   near(g(55, 70), ESTATE_Y);
   near(g(55, 120), ESTATE_Y);
   near(g(5, 150), ESTATE_Y);
-  // 入口大台阶：y=-11 -> ESTATE_Y-2.2（墙外自然地面 67.8），y=0 -> ESTATE_Y。
-  near(g(55, -5.5), ESTATE_Y - 1.1);
+  // 入口台阶：y=-5 -> ESTATE_Y-1.2（= 裙边顶面），y=0 -> ESTATE_Y。
+  near(g(55, -2.5), ESTATE_Y - 0.6);
   assert.equal(g(55, 200), null);
+});
+
+test('外围裙边：墙边满权重、外缘归零、轮廓内不接管', () => {
+  const sk = (x, y) => { const p = siteToWorld(x, y); return estateSkirtAt(p.x, p.z); };
+  near(sk(55, -5), 1);                       // 墙外 5m，平带内
+  near(sk(55, 55), 0);                       // 轮廓内不接管（院内另有台面口径）
+  assert.ok(sk(55, -SKIRT.flat - 30) > 0.2 && sk(55, -SKIRT.flat - 30) < 0.8);
+  near(sk(55, -SKIRT.blend), 0);
+  near(sk(55, -SITE.w - SKIRT.blend - 40), 0);
+  near(SKIRT.top, ESTATE_Y - 1.2);
 });
 
 test('庄园搬到风车前空地：256°、中心半径 1050m、平台 70m', () => {
@@ -144,7 +154,7 @@ test('碰撞：建筑/院墙/挡土墙挡路，门洞与台阶可过', () => {
 test('数据表完整、尺寸与 spec 一致', () => {
   assert.equal(TERRACES.length, 1);
   assert.equal(TERRACE_STAIRS.length, 0);
-  assert.equal(ENTRY_STAIR.steps, 8);
+  assert.equal(ENTRY_STAIR.steps, 4);
   assert.equal(COURTYARD.w, 40);
   assert.equal(COURTYARD.d, 30);
   assert.equal(PERGOLA.posts.length, 4);

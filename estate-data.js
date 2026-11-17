@@ -43,6 +43,17 @@ export function worldToSite(x, z) {
 // 其余所有绝对高度都由它推导，搬家只改这一个数。
 export const ESTATE_Y = 70;
 
+// 外围填方裙边：墙外一圈自然地形最低只有 59.9m、最高 67.7m，而院面 70m——
+// 原样留着，墙基在低侧要露出十米，整座庄园像悬在一根土柱上。
+// 现在把墙外一圈垫到「院面 −1.2m」（正好是一道石砌台基的高度），
+// 再向外 60m 平滑回落，接回原来的坡地。
+//   flat  —— 墙外这个距离内完全平（要盖过极坐标网格 ~9.4m 的格距，
+//            太窄的话顶点采不到，平带会被插值抹成斜坡）
+//   blend —— 从这个距离起回落到自然地形（60m 跨 6~7 个顶点，坡度约 19%）
+//   top   —— 裙边顶面标高。用 −1.2 而不是齐平 70：基脚正好露 1.2m，
+//            「院子垫在基座上」还读得出来，草坪也不会高过院墙。
+export const SKIRT = Object.freeze({ flat: 26, blend: 86, top: ESTATE_Y - 1.2 });
+
 export const TERRACES = Object.freeze([
   Object.freeze({ id: 'flat', y0: 0, y1: 155, height: ESTATE_Y }),
 ]);
@@ -50,8 +61,10 @@ export const TERRACES = Object.freeze([
 // 院子已压成一整块平台，院内不再有台阶；保留空数组给既有 import 与测试。
 export const TERRACE_STAIRS = Object.freeze([]);
 
+// 裙边垫到 ESTATE_Y−1.2 之后，门外只剩一级多点的高差，原来 11m/8 级的
+// 大台阶就落不到地了。改成 5m/4 级，起点正好等于裙边顶面。
 export const ENTRY_STAIR = Object.freeze({
-  x0: 52, x1: 58, y0: -11, y1: 0, h0: ESTATE_Y - 2.2, h1: ESTATE_Y, width: 6, steps: 8,
+  x0: 52, x1: 58, y0: -5, y1: 0, h0: SKIRT.top, h1: ESTATE_Y, width: 6, steps: 4,
 });
 
 export function terraceHeightAt() {
@@ -84,15 +97,30 @@ export function estateContains(x, z, margin = 0) {
     && p.y >= -margin && p.y <= SITE.d + margin;
 }
 
-export function estateAt(x, z, buffer = 12) {
+// 到庄园轮廓的距离（轮廓内为 0，外正数）。裙边与植被排除带共用同一套算法。
+export function estateDist(x, z) {
   const p = worldToSite(x, z);
-  const dx = Math.max(0, -p.x, p.x - SITE.w);
-  const dy = Math.max(0, -p.y, p.y - SITE.d);
-  const d = Math.hypot(dx, dy);
+  return Math.hypot(Math.max(0, -p.x, p.x - SITE.w), Math.max(0, -p.y, p.y - SITE.d));
+}
+
+export function estateAt(x, z, buffer = 12) {
+  const d = estateDist(x, z);
   if (d >= buffer) return 0;
   if (d === 0) return 1;
   const t = 1 - d / buffer;
   return t * t * (3 - 2 * t);
+}
+
+// 裙边权重（0..1）：1 = 完全垫到 SKIRT.top，0 = 完全交给自然地形。
+// 轮廓内返回 0 —— 院内地形由 estateGroundAt / terraceHeightAt 决定，
+// 不能在这里再压一次。入口台阶走廊同理，它自己就是一条坡道。
+export function estateSkirtAt(x, z) {
+  const d = estateDist(x, z);
+  if (d <= 0) return 0;
+  if (d <= SKIRT.flat) return 1;
+  if (d >= SKIRT.blend) return 0;
+  const t = (d - SKIRT.flat) / (SKIRT.blend - SKIRT.flat);
+  return 1 - t * t * (3 - 2 * t);
 }
 
 const building = (id, name, x, y, w, d, wallH, roofH, roof, top) => Object.freeze({
