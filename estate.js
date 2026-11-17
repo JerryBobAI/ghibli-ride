@@ -147,6 +147,22 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       }
     };
     archRing(55, 129.9, 6.4, 0.45, 1.0, -0.15, P.trim, 9);
+    // 只放拱石环会在拱肩三角区露出天空。按环外缘（半径 3.65）逐层填实，
+    // 从起拱线 129.9 填到门墩压顶 133.3。
+    const SPRING = 129.9;
+    const R_OUT = 6.4 / 2 + 0.45;          // 环外缘半径 3.65
+    const bands = 4;
+    for (let i = 0; i < bands; i++) {
+      const b0 = SPRING + (0.05 + i * 0.85);
+      const b1 = b0 + 0.85;
+      const yc = (b0 + b1) / 2;
+      const half = Math.sqrt(Math.max(0, R_OUT * R_OUT - (yc - SPRING) ** 2));
+      const w = 55 - half - 51.8;          // 左肩：门墩内侧面 51.8 → 环外缘
+      if (w > 0.05) {
+        boxL(w, b1 - b0, 1.0, 51.8 + w / 2, yc, -0.15, P.stoneWarm);
+        boxL(w, b1 - b0, 1.0, 58.2 - w / 2, yc, -0.15, P.stoneWarm);
+      }
+    }
     H.setClass(CLS.wood);
     boxL(0.2, 2.8, 2.6, 53.2, 129.9, -0.8, P.barkDark);
     boxL(0.2, 2.8, 2.6, 56.8, 129.9, -0.8, P.barkDark);
