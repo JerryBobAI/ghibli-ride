@@ -1,12 +1,12 @@
-// 城堡庄园（风车前空地, 252°）的纯数据与纯数学。
+// 城堡庄园（风车前空地, 256°）的纯数据与纯数学。
 // 不 import three、不读 DOM、不消耗 RNG；Node 测试直接 import。
 export const DEG = Math.PI / 180;
 
 export const SITE = Object.freeze({
-  angle: 252 * DEG,
-  centerR: 1030,
-  topR: 952.5,
-  bottomR: 1107.5,
+  angle: 256 * DEG,
+  centerR: 1050,
+  topR: 972.5,
+  bottomR: 1127.5,
   w: 110,
   d: 155,
   centerX: 55,
@@ -18,9 +18,9 @@ export const SITE_CENTER = Object.freeze({
   z: Math.sin(SITE.angle) * SITE.centerR,
 });
 
-export const AXIS_X = Object.freeze({ x: Math.cos(162 * DEG), z: Math.sin(162 * DEG) });
-export const AXIS_Y = Object.freeze({ x: Math.cos(252 * DEG), z: Math.sin(252 * DEG) });
-export const ROT_Y = -162 * DEG;
+export const AXIS_X = Object.freeze({ x: Math.cos(166 * DEG), z: Math.sin(166 * DEG) });
+export const AXIS_Y = Object.freeze({ x: Math.cos(256 * DEG), z: Math.sin(256 * DEG) });
+export const ROT_Y = -166 * DEG;
 
 export function siteToWorld(x, y) {
   return {
@@ -38,9 +38,10 @@ export function worldToSite(x, z) {
   };
 }
 
-// 整块平台的绝对标高（风车前空地实测 59~65m，取 62 让两侧填挖都在 3~5m 内）。
+// 整块平台的绝对标高：墙外一圈草地实测 59.6~68.2m，取 70 让地基在整个周边
+// 都露出草地之上（最高处留 1.8m，最低处 10.4m），草坪不会高过院面。
 // 其余所有绝对高度都由它推导，搬家只改这一个数。
-export const ESTATE_Y = 62;
+export const ESTATE_Y = 70;
 
 export const TERRACES = Object.freeze([
   Object.freeze({ id: 'flat', y0: 0, y1: 155, height: ESTATE_Y }),
@@ -50,7 +51,7 @@ export const TERRACES = Object.freeze([
 export const TERRACE_STAIRS = Object.freeze([]);
 
 export const ENTRY_STAIR = Object.freeze({
-  x0: 52, x1: 58, y0: -11, y1: 0, h0: ESTATE_Y - 2.5, h1: ESTATE_Y, width: 6, steps: 8,
+  x0: 52, x1: 58, y0: -11, y1: 0, h0: ESTATE_Y - 2.2, h1: ESTATE_Y, width: 6, steps: 8,
 });
 
 export function terraceHeightAt() {
@@ -95,7 +96,7 @@ export function estateAt(x, z, buffer = 12) {
 }
 
 // 城堡 210° 门到环镇路的仪式步道：8m 宽，210° 径向；排除民居/树/树篱用半宽 + 缓冲。
-// 与庄园脱钩（庄园搬到 252° 风车前），方向跟着城堡门走。
+// 与庄园脱钩（庄园搬到 256° 风车前），方向跟着城堡门走。
 export const CEREMONIAL_PATH = Object.freeze({
   angle: 210 * DEG, r0: 154, r1: 397, half: 6,
 });

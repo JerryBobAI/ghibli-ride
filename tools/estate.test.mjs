@@ -47,18 +47,18 @@ test('院子是一整块平平台，只有入口坡道有高差', () => {
   near(g(55, 70), ESTATE_Y);
   near(g(55, 120), ESTATE_Y);
   near(g(5, 150), ESTATE_Y);
-  // 入口大台阶：y=-11 -> ESTATE_Y-2.5（风车前空地的自然坡），y=0 -> ESTATE_Y。
-  near(g(55, -5.5), ESTATE_Y - 1.25);
+  // 入口大台阶：y=-11 -> ESTATE_Y-2.2（墙外自然地面 67.8），y=0 -> ESTATE_Y。
+  near(g(55, -5.5), ESTATE_Y - 1.1);
   assert.equal(g(55, 200), null);
 });
 
-test('庄园搬到风车前空地：252°、中心半径 1030m、平台 62m', () => {
-  near(SITE.angle, 252 * Math.PI / 180);
-  assert.equal(SITE.centerR, 1030);
-  assert.equal(SITE.topR, 952.5);
-  assert.equal(SITE.bottomR, 1107.5);
-  assert.equal(ESTATE_Y, 62);
-  // 风车（252°/880m）留在顶墙外 72m，不压建筑也不压院子。
+test('庄园搬到风车前空地：256°、中心半径 1050m、平台 70m', () => {
+  near(SITE.angle, 256 * Math.PI / 180);
+  assert.equal(SITE.centerR, 1050);
+  assert.equal(SITE.topR, 972.5);
+  assert.equal(SITE.bottomR, 1127.5);
+  assert.equal(ESTATE_Y, 70);
+  // 风车（252°/880m）留在顶墙外，不压建筑也不压院子。
   const wm = polar(880, 252);
   assert.equal(estateContains(wm.x, wm.z, 0), false);
 });

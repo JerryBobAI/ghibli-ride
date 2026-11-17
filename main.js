@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130n';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130q';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261130n';
+import { buildWorld } from './world.js?v=20261130q';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -3870,14 +3870,14 @@ boot(
     const DEBUG_ORBITS = {
       // 半径要够大，房子才不会被压成一张远景色块（主宅 44×22m，r=62 时
       // 立面和坡屋顶各占画面一成多，比墙外的小红房子明显大）。
-      // 机位高度都按「院子上面多少米」算：庄园搬到风车前空地后平台只有 62m，
+      // 机位高度都按「院子上面多少米」算：庄园搬到风车前空地后平台只有 70m，
       // 原来按 128.5m 写的绝对值会直接飞进云里。
       // estate 圈的看点前移到院子（y=55），否则门一侧会把主宅切出画面。
       // 主宅檐口 71.3、屋脊 76.5；第四个圈再退到庄园外围（r=175）。
-      house: { site: [55, 19], look: [55, 19], r: 84, y: 107.5, ry: 73.5, speed: 0.14 },
-      court: { site: [55, 70], look: [55, 60], r: 64, y: 105.5, ry: 68.5, speed: 0.16 },
-      estate: { site: [55, 70], look: [55, 52], r: 125, y: 145.5, ry: 68.5, speed: 0.08 },
-      wide: { site: [55, 77.5], look: [55, 60], r: 175, y: 173.5, ry: 65.5, speed: 0.06 },
+      house: { site: [55, 19], look: [55, 19], r: 84, y: 115.5, ry: 81.5, speed: 0.14 },
+      court: { site: [55, 70], look: [55, 60], r: 64, y: 113.5, ry: 76.5, speed: 0.16 },
+      estate: { site: [55, 70], look: [55, 52], r: 125, y: 153.5, ry: 76.5, speed: 0.08 },
+      wide: { site: [55, 77.5], look: [55, 60], r: 175, y: 181.5, ry: 73.5, speed: 0.06 },
     };
     let debugOrbit = null;
     // 返回当前生效的圈（null = 已退出）。没有庄园时返回 null，按钮点了等于没点。
