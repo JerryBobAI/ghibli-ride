@@ -7,7 +7,7 @@
 // 城堡/民居/树用「模板几何 + 实例变换」合批。
 import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
-import { buildYardGrass, buildShoreGrass } from './yardGrass.js?v=20261129a';
+import { buildYardGrass } from './yardGrass.js?v=20261130d';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -393,7 +393,7 @@ function template(parts) {
   return g;
 }
 
-export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassClumps, shoreDensity = 1, noGrass = false }) {
+export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassClumps, noGrass = false }) {
   const toon = (c, extra = {}) =>
     new THREE.MeshToonMaterial({ color: c, gradientMap: RAMP, ...extra });
   const vmat = () =>
@@ -801,6 +801,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
   scene.add(group);
   const windmills = [];
   const flags = [];
+  let yardGrass = null;   // { mesh, bound }：院子草，供 main.js 高空撤绘
   const vrng = rng.fork(9901);
   const jit = (hex, amt = 0.12) =>
     new THREE.Color(hex).multiplyScalar(1 - amt / 2 + vrng.range(0, amt)).getHex();
@@ -1456,9 +1457,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
   // ══ 7.5 院子草坪 ═════════════════════════════════════════════
   // 城墙内的短草叶环带（72~141）。落地走路时镜头贴近地面，
   // 顶点色的「草皮」再细也只是纹理——草在风里动，只有真草叶给得了。
-  // 巡航高度自动塌缩（yardGrass.js 里按相机距离收高度），飞行画面零开销。
+  // 飞行时两份塌缩（距离 160~260 / 高于草顶 120~180）把它收回零高，
+  // 巡航高度由 main.js 整片撤绘——见 yardGrass.js 的 bound 与 main.js 判定。
   {
-    const { group: grass, mat: grassMat } = buildYardGrass({
+    const { group: grass, mesh: grassMesh, bound: grassBound } = buildYardGrass({
       rng: rng.fork(7707),          // 子流：动它不动别的撒点
       sunDir,
       uTime: WU.uTime,              // 引用共享 uniform，main.js 每帧推进
@@ -1468,23 +1470,14 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       sun,                          // 透传给草材质采样 shadowmap
       uHero: WU.uHero,              // 主角位置（引用共享），草坪「拨草」用
       uHeroTrail: WU.uHeroTrail,    // 拨草拖尾（heroTick 推进权重衰减）
-      clumps: noGrass ? 1 : grassClumps,   // 诊断关草：仍要这份材质给岸带草用
+      clumps: noGrass ? 1 : grassClumps,
     });
-    if (!noGrass) group.add(grass);
-    // 岸带草：湖岸贴水一圈（河岸草已移除——岸坡陡、无落地玩法），与
-    // 院子共用草叶材质（同一份 shader/uniform，省一次编译）。岸线由
-    // traceShoreline 沿等高线追踪：湖按湖心射线二分找 heightAt 过 0.45
-    // 的上穿点，再在切向铺撮。
-    // ?nograss 必须把这一份也关掉——岸带实测 95 万根 / 382 万三角，
-    // 比院子那份还大，只关院子那量的是「少了一半的草」，不是「没草」。
-    if (!noGrass) group.add(buildShoreGrass({
-      rng: rng.fork(7708),
-      heightAt,
-      sun,
-      mat: grassMat,
-      lake: LAKE,
-      density: shoreDensity,
-    }));
+    if (!noGrass) {
+      group.add(grass);
+      yardGrass = { mesh: grassMesh, bound: grassBound };
+    }
+    // 岸带草（湖岸那圈）已整体移除，2026-11-17 用户裁决「高空都看不到」。
+    // 理由与函数体去向见 yardGrass.js 末尾注。
   }
 
   // ══ 8. 大城门 + 上山路 ═════════════════════════════════════════
@@ -2303,6 +2296,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     },
     waterY: WATER_Y,
     heightAt,
+    // 院子草：{ mesh, bound }。顶点着色器在相机距离 > bound.far 时把整根草
+    // 塌成退化三角形（画面上早就一个像素都不剩），但实例照样要过顶点着色器；
+    // 拿 bound 里的圆盘在 CPU 侧判定「整片都不在塌缩带内」，整个 draw 跳过。
+    yardGrass,
     // 院子里挡路的地物（井 / 马厩 / 草垛）：落地后走路用，别让鸟穿过去。
     yardBlocks,
     // 近山的解析剖面（圆锥近似，偏保守）：main.js 用它算「山体净空」，

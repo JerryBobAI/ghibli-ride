@@ -241,6 +241,8 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
   let n = 0;
   let tries = 0;
   let clumps = 0;
+  // 包围盒（撒点根位置）：给调用方判定「相机远到整片草都塌缩了」用
+  const bb = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, minZ: Infinity, maxZ: -Infinity };
   while (clumps < CLUMPS && tries < CLUMPS * 8) {
     tries++;
     // 环带上均匀采样：sqrt 插值半径平方
@@ -296,8 +298,15 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
       if (skip || rng.next() > density) continue;
 
       offsets[n * 3] = bx;
-      offsets[n * 3 + 1] = heightAt(bx, bz);
+      const by = heightAt(bx, bz);
+      offsets[n * 3 + 1] = by;
       offsets[n * 3 + 2] = bz;
+      if (bx < bb.minX) bb.minX = bx;
+      if (bx > bb.maxX) bb.maxX = bx;
+      if (by < bb.minY) bb.minY = by;
+      if (by > bb.maxY) bb.maxY = by;
+      if (bz < bb.minZ) bb.minZ = bz;
+      if (bz > bb.maxZ) bb.maxZ = bz;
       params[n * 4] = clumpH * (0.75 + rng.next() * 0.5);          // 撮内 ±25% 高差
       params[n * 4 + 1] = rng.range(0, TAU);                       // 朝向 = 风相位，一鱼两吃
       params[n * 4 + 2] = rng.range(-0.8, 0.8);                    // 固有倾斜（大值=镰刀感）
@@ -377,11 +386,20 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
         float width = aParams.w;
 
         // 两处塌缩先算完，再决定这根草到底长多高。
-        // 塌缩带外推到 160~260：院带直径 140m，站在一头看另一头恰好
-        // 落进旧的 120 起收区——画面中景出现「草越长越秃」的滑动带。
-        // 160 内满高后全院读作连续草毯；巡航 330m 依旧完全塌缩
+        // ① 距离带 160~260：院带直径 140m，站在一头看另一头恰好落进旧的
+        //    120 起收区——画面中景出现「草越长越秃」的滑动带。160 内满高后
+        //    全院读作连续草毯，出门走一圈看不到草高的滑动。
+        // ② 高度带 120~180（相机高于草根）：这一条是给飞行用的。院子建在
+        //    152m 的城堡山顶，巡航相机 y≈350 离草根只有 ~195m——只用距离带
+        //    永远停在半塌缩，草在画面上只剩几点斑却在照跑顶点着色器。
+        //    180 处全部退化，与 main.js 的整片撤绘阈值 bound.cullAbove 同数：
+        //    主循环那一刀落下时每根草已经自己退了，画面不跳。
+        //    这条带只在相机高出草顶 120m 以上才起作用，贴地走路（2m）和
+        //    低空掠飞（几十米）都不受影响；也别拿收窄 ① 代替它——那会让
+        //    地面行走时远半院草变矮。
         float dist = distance(cameraPosition, aOffset);
-        float collapse = (1.0 - smoothstep(160.0, 260.0, dist)) * (1.0 - uSnow);
+        float highFade = 1.0 - smoothstep(120.0, 180.0, max(0.0, cameraPosition.y - aOffset.y));
+        float collapse = (1.0 - smoothstep(160.0, 260.0, dist)) * highFade * (1.0 - uSnow);
         if (h * collapse <= 0.0001) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         h *= collapse;
 
@@ -540,136 +558,33 @@ export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun
   const group = new THREE.Group();
   group.add(buildPadMesh({ uSnow, heightAt, sun }));
   group.add(mesh);
-  return { group, mat };
+  // bound 给调用方做「整片撤掉」的判定。两个判据都从这里取，别在 main.js
+  // 里写死数字：far 与着色器的塌缩带终点同源，cullAbove 见下。
+  // 草坪是一片**水平的环带**，所以不能用包围球——球半径 140m 会把「正上方
+  // 350m 悬停」判成可能的近距离，白留着。给「圆心 + 水平半径 + 最高根高」，
+  // 调用方按圆盘算最近草根距离：
+  //   dmin = hypot(max(0, 水平距离 − r), max(0, 相机高 − topY))
+  // 这个值是真实最近草根距离的下界，> far 就一定全塌缩。
+  return {
+    group, mat, mesh,
+    bound: {
+      x: (bb.minX + bb.maxX) / 2,
+      z: (bb.minZ + bb.maxZ) / 2,
+      r: 0.5 * Math.hypot(bb.maxX - bb.minX, bb.maxZ - bb.minZ) + 0.5,
+      topY: bb.maxY,
+      far: 260,
+      // 相机高于最高草根 180m 就整片撤绘。这个数必须等于着色器里高度带的
+      // 终点（highFade 的 180）：到那儿每根草都已经自己退化成零，撤掉这个
+      // draw call 没有任何画面变化。阈值再往上提就抓不到巡航（实测巡航
+      // dv≈190），往下压则会在爬升途中看见草地突然消失。
+      cullAbove: 180,
+    },
+  };
 }
 
-// ── 岸带草：湖岸贴水草坡（河岸草已移除，见 traceShoreline 尾注）──
-// 不做垫面（地形本身就是草色）；草长在岸线向外 0.5~14m 的窄带上，
-// 靠水最近处让岸沙先露头。撒点不用全球 rejection（岸带只占全球面积
-// 0.1%，命中率高不了）——直接沿等高线追踪：湖按湖心射线，二分找
-// heightAt 上穿点，得到岸线后在切向铺撮。
-
-// 从 (x0,z0) 沿 (dx,dz) 步进，找 heightAt 首个 ≥ SHORE_Y 的位置。
-// 起点必须已在水下。粗扫 + 二分收敛，返回岸点或 null。
-function marchShore(heightAt, x0, z0, dx, dz, rMax, step) {
-  for (let r = step; r <= rMax; r += step) {
-    if (heightAt(x0 + dx * r, z0 + dz * r) >= 0.45) {
-      let lo = r - step, hi = r;
-      for (let k = 0; k < 10; k++) {
-        const mid = (lo + hi) / 2;
-        if (heightAt(x0 + dx * mid, z0 + dz * mid) < 0.45) lo = mid; else hi = mid;
-      }
-      const rHit = (lo + hi) / 2;
-      return { x: x0 + dx * rHit, z: z0 + dz * rHit };
-    }
-  }
-  return null;
-}
-
-function traceShoreline(heightAt, LAKE) {
-  const shore = [];
-  // 湖：2048 个方向从湖心向外扫。r=470 起点必在湖盆（噪声最大扭曲
-  // 1.2×380=456 就全水深）；r=1400 必上岸（基础地形 ≥8m）
-  const N_DIR = 2048;
-  for (let i = 0; i < N_DIR; i++) {
-    const a = (i / N_DIR) * TAU;
-    const dx = Math.cos(a), dz = Math.sin(a);
-    const hit = marchShore(heightAt, LAKE.x, LAKE.z, dx, dz, 1400, 24);
-    if (!hit) continue;
-    shore.push({ ...hit });
-  }
-  // 切向 = 相邻岸点连线，法向 = 切向旋转 90° 后朝远离湖心的一侧。
-  // along = 本点到下一点的段长（撒撮时在段内铺满）
-  for (let i = 0; i < shore.length; i++) {
-    const p = shore[i], q = shore[(i + 1) % shore.length];
-    let tx = q.x - p.x, tz = q.z - p.z;
-    const L = Math.hypot(tx, tz) || 1;
-    tx /= L; tz /= L;
-    const nx = p.x - LAKE.x, nz = p.z - LAKE.z;
-    const nl = Math.hypot(nx, nz) || 1;
-    let n1 = tz, n2 = -tx;                       // 切向的两个垂直候选
-    if (n1 * (nx / nl) + n2 * (nz / nl) < 0) { n1 = -n1; n2 = -n2; }
-    p.tx = tx; p.tz = tz;
-    p.nx = n1; p.nz = n2;
-    p.along = (i === shore.length - 1)
-      ? Math.hypot(shore[0].x - p.x, shore[0].z - p.z)
-      : L;
-  }
-  // 河岸不撒草：岸坡陡、水线乱，玩家很难降落到河边——草没有落地玩法
-  // 价值，纯飞行背景又读不出（14m 窄条 / 28m 加宽都试过，中距离读成
-  // 碎屑）。预算省下来全给湖岸。
-  return shore;
-}
-
-export function buildShoreGrass({ rng, heightAt, sun, mat, lake, density = 1 }) {
-  const shore = traceShoreline(heightAt, lake);
-
-  // 预算：湖岸 ~5.5 撮/m² × 14m 带（岸带 5.9 万 m²，gate 前 ≈ 32.5 万撮），
-  // 疏密 gate 淘汰后 ~100 万根。260m 外塌缩兜底，巡航帧率与院子同构
-  const CLUMPS = 620000;
-  const MAX_BLADES = CLUMPS * 6;
-  const BAND = 14;           // 草带宽度（岸线向外）
-  const DEN = Math.max(0.05, Math.min(1, density));   // 逐点密度系数（按设备给）
-  const geo = makeBladeGeometry();
-  const offsets = new Float32Array(MAX_BLADES * 3);
-  const params = new Float32Array(MAX_BLADES * 4);
-  const tintHue = new Float32Array(MAX_BLADES * 2);
-
-  let n = 0;
-  for (const p of shore) {
-    // 每岸点在自己段长 × 带宽的矩形里铺撮；sqrt 采样让撒点沿带面均匀。
-    // 密度只能在**逐点撮数**上降：MAX_BLADES 是容量兜底，loop 撞上它直接
-    // break，岸线会在某一处硬生生断掉——那是一条没草的岸，不是稀疏的岸。
-    const perPoint = Math.max(1, Math.round(5.5 * p.along * BAND * DEN));
-    for (let k = 0; k < perPoint; k++) {
-      const at = rng.next() * p.along;
-      const d = 0.5 + Math.sqrt(rng.next()) * (BAND - 0.5);
-      const bx = p.x + p.tx * at + p.nx * d;
-      const bz = p.z + p.tz * at + p.nz * d;
-
-      // 疏密噪声 + 外缘羽化（带外缘 6→14m 密度降到 20%——草缘渐稀，
-      // 不是地毯边）+ 靠水 1.2m 内让岸沙露头（草从水线外一点长起）
-      const dn = fbm(bx * 0.02 + 3.3, bz * 0.02 + 9.1, 3);
-      const gate = (0.42 + 0.58 * dn) * (1 - sstep(6, BAND, d) * 0.8);
-      if (rng.next() > gate) continue;
-
-      const clumpH = (0.26 + rng.next() * 0.34) * (0.8 + 0.5 * dn);  // 岸边草矮一档
-      const clumpTint = 0.9 + 0.24 * dn;
-      const clumpHue = (fbm(bx * 0.02 + 7.7, bz * 0.02 + 3.1, 2) - 0.5) * 2.2;
-      const blades = 4 + Math.floor(rng.next() * 4);
-      if (n + blades > MAX_BLADES) break;
-
-      for (let b = 0; b < blades; b++) {
-        const br = Math.sqrt(rng.next()) * 0.26, ba = rng.range(0, TAU);
-        const rx = bx + Math.cos(ba) * br, rz = bz + Math.sin(ba) * br;
-        offsets[n * 3] = rx;
-        offsets[n * 3 + 1] = heightAt(rx, rz);
-        offsets[n * 3 + 2] = rz;
-        params[n * 4] = clumpH * (0.75 + rng.next() * 0.5);
-        params[n * 4 + 1] = rng.range(0, TAU);
-        params[n * 4 + 2] = rng.range(-0.8, 0.8);
-        params[n * 4 + 3] = 0.04 + rng.next() * 0.05;
-        tintHue[n * 2] = clumpTint + rng.range(-0.05, 0.05);
-        tintHue[n * 2 + 1] = clumpHue + rng.range(-0.1, 0.1);
-        n++;
-      }
-    }
-  }
-  if (n === 0) return new THREE.Group();
-
-  // 同 buildYardGrass：裁到实际长度，别让没用到的那几千万字节陪着页面活。
-  // 这里原来是 subarray——视图更便宜，但底层 ArrayBuffer 一分不省。
-  const inst = geo;
-  inst.setAttribute('aOffset', new THREE.InstancedBufferAttribute(offsets.slice(0, n * 3), 3));
-  inst.setAttribute('aParams', new THREE.InstancedBufferAttribute(params.slice(0, n * 4), 4));
-  inst.setAttribute('aTintHue', new THREE.InstancedBufferAttribute(tintHue.slice(0, n * 2), 2));
-
-  const mesh = new THREE.Mesh(inst, mat);
-  mesh.frustumCulled = false;
-  mesh.renderOrder = 0;
-  feedShadowMap(mesh, mat, sun);
-
-  const group = new THREE.Group();
-  group.add(mesh);
-  return group;
-}
+// ── 岸带草：已整体移除（2026-11-17 用户裁决）──
+// 湖岸那 14m 宽的草带在飞行高度上读不出，贴地才看得见；而它实测 95 万根 /
+// 382 万三角，比院子草那份额度还大。用户的原话是「高空都看不到」，所以连同
+// `buildShoreGrass` / `traceShoreline` / `marchShore` 一起删掉——岸线只剩地形
+// 的沙带与草色（`world.js` §1 的 y<2.6 沙带），低空掠湖仍然读得出岸。
+// 要复活请回滚 8883000 之后的这一笔，函数体在历史里是完整的。
