@@ -4430,6 +4430,30 @@ boot(
     const _restE = new THREE.Euler(0, 0, 0, 'YXZ');
     const _s01 = (x) => { const c = THREE.MathUtils.clamp(x, 0, 1); return c * c * (3 - 2 * c); };
 
+    // ── 第二个落点：庄园庭院 ──────────────────────────────────────
+    // 院子 40×30（site x 35..75 / y 48..78），里面能停一只 21m 翼展的鸟的
+    // 空地只剩中轴 (55,56) 这一块：井在 y=69、长椅 y=74、棚架 60..68×70..74、
+    // 果树在 y=51 这条线上，十字路 y61..65 只是铺装不挡站位。
+    // 朝向 = 面朝主宅（site −y），和进场方向一致：鸟是朝前落下的。
+    //
+    // 落点高度用院面 + STAND_OFF，和起降架同一口径；不设假台面，
+    // 落地后走的是「就地落脚」那套（圆域行走 + walkBlocked），
+    // 所以院子里的墙、井、长椅天然挡路，走出大门还能接着走。
+    const ESTATE_PAD = (() => {
+      const est = world.estate;
+      if (!est?.siteToWorld) return null;
+      const p = est.siteToWorld(55, 56);
+      const c = est.siteToWorld(55, 77.5);          // 院子中心
+      const fwd = new THREE.Vector3(p.x - c.x, 0, p.z - c.z).normalize();
+      return {
+        pos: new THREE.Vector3(p.x, est.groundY + STAND_OFF, p.z),
+        stand: est.groundY + STAND_OFF,
+        ground: est.groundY,
+        fwd,
+        center: new THREE.Vector3(c.x, 0, c.z),
+      };
+    })();
+
     // ── 进场/离场航线 ────────────────────────────────────────────
     // 旧版的降落是「当前位置 → 台面正上方 80m → 台面」的二次贝塞尔：
     // 位置走一条近似直线，姿态却一直保持到终点才转向。两个后果都被实测拍到了——
@@ -4540,6 +4564,63 @@ boot(
       // 而且航线在塔尖（258）之上掠过，不再从塔与塔之间的低位钻进去。
       _routePts.push(_rad(186, 276), _rad(164, 246), _rad(143, 214), _rad(123, 180));
       _routePts.push(new THREE.Vector3(PAD_POS.x, PAD_STAND, PAD_POS.z));
+      _route.points = _routePts;
+      _route.updateArcLengths();
+      _path = _smoothPath(_route, 40);
+      return _path.len;
+    };
+
+    // 庄园进场：拉出 → 环绕庄园 → 沿院中轴俯冲进庭院。
+    //
+    // 和城堡那条同构，只有三处不同：
+    //   ① 环绕中心是庄园中心（不是世界原点），半径 190——庄园半对角只有 95，
+    //      这个距离一圈都在墙外，没有角塔那种要逐个量净空的建筑；
+    //   ② 安全高度院面 +200（主宅屋脊才 +14.5），环绕段能把整座庄园读全；
+    //   ③ 俯冲沿 site x=55 的中轴从下院方向进来。之所以不走落点「正面」
+    //      （主宅一侧）：主宅占掉 y 6..34，从那边进场等于贴着屋顶擦过来再
+    //      扎进 30m 深的院子，读起来是「砸下来」而不是「落下来」。
+    //      从下院进来只要过一处真障碍：水塔 (66,110) 顶 +10.5，横向只差 11m，
+    //      所以 r=45 那一点压在 +28（水塔上方 9m），过了塔才收到落点。
+    const EST_ORBIT = 190;
+    const EST_SAFE = ESTATE_PAD ? ESTATE_PAD.ground + 200 : 270;
+    const buildEstateLandRoute = () => {
+      const cur = bird.position.clone();
+      const head = _fwd.clone(); head.y = 0;
+      if (head.lengthSq() < 1e-5) head.copy(ESTATE_PAD.fwd).negate();
+      head.normalize();
+      _routePts.length = 0;
+      _routePts.push(cur.clone());
+      const p1 = cur.clone().addScaledVector(head, 130);
+      p1.y = Math.max(cur.y, EST_SAFE);
+      _routePts.push(p1);
+
+      const C = ESTATE_PAD.center;
+      const r1 = Math.max(Math.hypot(p1.x - C.x, p1.z - C.z), EST_ORBIT + 70);
+      const a1 = Math.atan2(p1.z - C.z, p1.x - C.x);
+      // 环绕收尾要落在「进场射线」的方位上：射线从庄园中心沿 −fwd 出去
+      const padA = Math.atan2(-ESTATE_PAD.fwd.z, -ESTATE_PAD.fwd.x);
+      const dA = ((padA - a1 + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+      const N = 6;
+      for (let i = 1; i <= N; i++) {
+        const s = i / N;
+        const a = a1 + dA * s;
+        const r = EST_ORBIT + (r1 - EST_ORBIT) * Math.pow(1 - s, 1.6);
+        _routePts.push(new THREE.Vector3(
+          C.x + Math.cos(a) * r,
+          THREE.MathUtils.lerp(p1.y, EST_SAFE + 12, Math.pow(s, 0.75)),
+          C.z + Math.sin(a) * r,
+        ));
+      }
+      // 俯冲段：r 是从庄园中心**沿进场射线**量出去的距离，
+      // 落点正好在 r = 21.5（中心到下墙方向 77.5 − 落点 56）。
+      const fw = ESTATE_PAD.fwd;
+      const er = (r, y) => new THREE.Vector3(C.x - fw.x * r, y, C.z - fw.z * r);
+      const G = ESTATE_PAD.ground;
+      _routePts.push(
+        er(150, G + 150), er(105, G + 115), er(72, G + 80),
+        er(45, G + 28), er(30, G + 18),
+      );
+      _routePts.push(ESTATE_PAD.pos.clone());
       _route.points = _routePts;
       _route.updateArcLengths();
       _path = _smoothPath(_route, 40);
@@ -4710,9 +4791,10 @@ boot(
     };
     // 进场降落。从空中按降落和「起飞爬到一半反悔」共用这一条：两者的差别
     // 只有 toast 的那两个字，航线、落点判定、机位全部一样。
-    const beginLanding = (label) => {
+    const beginLanding = (label, target = 'castle') => {
       // 盘旋中按降落：先退出彩蛋，再按当前位置做进场航线。
       if (orbit) endOrbit();
+      closeLandPanel?.();
       // 已经压到下降限位时，就地落脚，不再拉出去绕圈。
       // 判据是「最近 1.5s 内压到过限位」而不是当前高度：松手后 driveLift
       // 以 ~6/s 往回收，人从松手到按 L 早就把高度还回去了；只看当前帧
@@ -4720,9 +4802,31 @@ boot(
       // 远郊的限位由 castleLim 给（不是 liftClear），所以也不能拿
       // clearance 当判据——那里压到底离地还有 80 多米，照样该就地落。
       const clear = bird.position.y - groundAt(bird.position.x, bird.position.z);
-      groundFree = performance.now() - floorT < 1500;
+      // 玩家点名要落院子时不走「就地落脚」：那是「懒得飞回去」的捷径，
+      // 和「我要去那座院子」是两件事。
+      groundFree = target === 'castle' && performance.now() - floorT < 1500;
       // 落地过程必须跟着鸟看，否则等于把它丢了
       setFollow(true);
+      // 庄园：落点是固定的庭院空地，重走一遍就地落地那套地面逻辑
+      // （圆域行走 / walkBlocked 认院墙与井），但锚点不按脚下草坡现算。
+      if (target === 'estate' && ESTATE_PAD) {
+        groundFree = true;
+        groundBaseY = ESTATE_PAD.stand;
+        groundAnchor.copy(ESTATE_PAD.pos);
+        groundYaw = Math.atan2(-ESTATE_PAD.fwd.x, -ESTATE_PAD.fwd.z);
+        _landQ.setFromEuler(new THREE.Euler(0, groundYaw, 0, 'YXZ'));
+        _groundFwd.copy(ESTATE_PAD.fwd);
+        _gFwd.copy(ESTATE_PAD.fwd);
+        restW = 0;
+        restLen = buildEstateLandRoute();
+        setRest('descend', THREE.MathUtils.clamp(restLen / TUNING.landSpeed, 2.5, 20));
+        toast(`${label} · 环绕庄园进场`);
+        return;
+      }
+      if (target === 'estate') {
+        // 没有庄园（世界构建失败）：退回城堡，别把按钮点成哑的。
+        toast('这座世界没有庄园 · 落回起降架');
+      }
       if (groundFree) {
         restLen = buildDropRoute();
         // 两种地方不落脚，回起降架走环绕进场：
@@ -4855,8 +4959,51 @@ boot(
       else if (restPhase === 'ground') startTakeoff();
       else reverseRest();
     };
+    // ── 降落点选择 ──────────────────────────────────────────────
+    // 只在「空中按降落」这一步需要选：落地/过渡中按钮是起飞/取消，
+    // 直接走 toggleRest，不能弹个菜单把动作卡住。
+    // 键盘 L 仍然直接落城堡——肌肉记忆里 L 就是「落下去」，选院子是
+    // 按钮上的附加分支，不往键位上加修饰键。
     const landBtn = document.getElementById('land-btn');
-    landBtn?.addEventListener('click', toggleRest);
+    const landPanel = document.getElementById('land-panel');
+    const closeLandPanel = () => {
+      if (!landPanel || landPanel.hidden) return;
+      landPanel.hidden = true;
+      landBtn?.setAttribute('aria-expanded', 'false');
+    };
+    landPanel?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-pad]');
+      if (!b) return;
+      closeLandPanel();
+      if (restPhase !== 'air') return;
+      beginLanding('降落', b.dataset.pad);
+    });
+    landBtn?.addEventListener('click', () => {
+      if (restPhase !== 'air') { closeLandPanel(); toggleRest(); return; }
+      if (!landPanel) { startLand(); return; }
+      landPanel.hidden = !landPanel.hidden;
+      landBtn.setAttribute('aria-expanded', String(!landPanel.hidden));
+    });
+    // 点空白收菜单；落在画布上的那一下吞掉——不然关上菜单的同时
+    // 点到了鸟身/翅膀，会顺手触发加速或转弯。
+    let landSwallow = false;
+    document.addEventListener('pointerdown', (e) => {
+      if (!landPanel || landPanel.hidden) return;
+      if (landPanel.contains(e.target) || landBtn?.contains(e.target)) return;
+      closeLandPanel();
+      if (e.target instanceof HTMLCanvasElement) {
+        landSwallow = true;
+        e.stopPropagation();
+      }
+    }, true);
+    document.addEventListener('pointerup', (e) => {
+      if (!landSwallow) return;
+      landSwallow = false;
+      e.stopPropagation();
+    }, true);
+    addEventListener('keydown', (e) => {
+      if (e.code === 'Escape') closeLandPanel();
+    });
     // 滚轮 = 光学变焦（改 fov），不是推拉机位。
     // 追尾机位一动，构图、云层净空、城堡遮挡全都要重调；而 fov 只是把
     // 已经在画面里的东西放大——想看清地面的村镇和城堡，就该用长焦看过去。

@@ -206,3 +206,7 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 - 验证：`npm test` 34/34；8905 端口起改动前副本同机位对比，`tools/estate-cam.js` 新增 `wall` / `wallGraze` / `wallClose` 三个贴墙机位，`wallClose` 放大 2 倍后旧版墙面有一列竖向短墨线、新版干净；庄园仍 **2 个 mesh**，三角 31,528 → 28,696
 - 验收：截图矩阵 `overview/gate/court/service/aerial × golden` + `overview/court × afternoon` → `/tmp/estate-qa/final-*.png`；两次 `?t=4` overview SHA-1 相同（`c212e7ff…`）；固定机位整场读数 overview 326 calls / 5.45M 三角、court 439 / 5.54M、wallClose 202 / 3.18M；console 异常 0（唯一 404 是 `favicon.ico`）
 - 构建号：bump 到 `20261130x`（index.html / main.js / world.js / estate.js）
+- 主工作区续做（计划外，用户新需求）：外墙外围填方裙边（build `y`）—— `estateSkirtAt` 径向权重（墙外 26m 平带到 `ESTATE_Y−1.2`，再 60m 平滑回落，只填不挖），入口台阶改 5m/4 级；平带宽度由极坐标网格 9.4m 格元定，窄了采不到样；`npm test` 35/35
+- 调试角标：选环按钮改序为「自动 / 大圈 / 城堡圈 / 湖圈」并与「自动」互斥高亮；盘旋入口只留庭院圈；`RING_SPECS` 索引不动
+- 降落点选择（build `z`）：新增 `buildEstateLandRoute()`（环绕庄园中心 r=190 / 安全高度 +200 / 沿院中轴俯冲 / 落点 site (55,56) 面朝主宅），落地复用「就地落脚」的 `groundFree` 地面逻辑；点「降落」弹两行选择面板，L 键仍直接落城堡
+- 验证：`npm test` 35/35；CDP 全流程（面板开合、城堡降落回归、庭院降落 + 行走 + 起飞）零异常
