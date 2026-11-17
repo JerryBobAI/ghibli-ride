@@ -8,19 +8,21 @@
 
   const pose = new URLSearchParams(location.search).get('pose') || 'overview';
   const p = (x, y) => w.estate.siteToWorld(x, y);
+  // 机位高度一律按「平台上面多少米」算：庄园搬家后平台只有 62m，
+  // 写死绝对值会拍到天上。
+  const gy = w.estate.groundY ?? 62;
   const poses = {
-    overview: { eye: [55, 245], h: 200, look: [55, 55], lh: 132, fov: 52 },
-    // 站位贴到入口台阶脚下：y=-95 和 y=-52 都落在山脚镇子/林子里，视线全挡。
-    // 台阶外侧的世界散布要到 Task 8 才排除，这里先取最近的可视点。
-    gate: { eye: [55, -16], h: 139, look: [55, 8], lh: 133, fov: 58 },
-    court: { eye: [55, 88], h: 133, look: [55, 28], lh: 136, fov: 55 },
-    service: { eye: [55, 178], h: 135, look: [55, 112], lh: 132, fov: 55 },
-    // eye 抬高到台阶栏板以上：原来的 129.6/131.0 会让两根斜放的栏板横穿画面。
-    house: { eye: [55, 60], h: 140, look: [55, 12], lh: 136, fov: 55 },
-    patio: { eye: [55, 50], h: 135, look: [55, 26], lh: 134, fov: 60 },
-    aerial: { eye: [-35, 215], h: 215, look: [55, 55], lh: 132, fov: 50 },
+    overview: { eye: [55, 245], h: gy + 71.5, look: [55, 55], lh: gy + 3.5, fov: 52 },
+    // 空地是敞开的，站位退到台阶脚下 y=-28 就能看见整个门楼。
+    gate: { eye: [55, -28], h: gy + 3.5, look: [55, 8], lh: gy + 5.5, fov: 58 },
+    court: { eye: [55, 88], h: gy + 4.5, look: [55, 28], lh: gy + 7.5, fov: 55 },
+    service: { eye: [55, 178], h: gy + 6.5, look: [55, 112], lh: gy + 3.5, fov: 55 },
+    // eye 抬高到台阶栏板以上，两根斜放的栏板才不会横穿画面。
+    house: { eye: [55, 60], h: gy + 11.5, look: [55, 12], lh: gy + 7.5, fov: 55 },
+    patio: { eye: [55, 50], h: gy + 6.5, look: [55, 26], lh: gy + 5.5, fov: 60 },
+    aerial: { eye: [-35, 215], h: gy + 86.5, look: [55, 55], lh: gy + 3.5, fov: 50 },
     // 贴地掠看铺装：专门查院面共面闪烁（z-fighting）。
-    paving: { eye: [37, 47], h: 129.2, look: [70, 80], lh: 128.55, fov: 60 },
+    paving: { eye: [37, 47], h: gy + 0.7, look: [70, 80], lh: gy + 0.05, fov: 60 },
   };
   const q = poses[pose] || poses.overview;
   const e = p(...q.eye);

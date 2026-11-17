@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  SITE, SITE_CENTER, siteToWorld, worldToSite,
+  SITE, SITE_CENTER, ESTATE_Y, siteToWorld, worldToSite,
   terraceHeightAt, estateGroundAt, estateAt, estateContains, estatePathAt,
   estateTopAtSite, estateBlocked,
   BUILDINGS, DOORS, ROADS, TERRACES, TERRACE_STAIRS, ENTRY_STAIR, CEREMONIAL_PATH,
@@ -23,7 +23,7 @@ test('场地映射：中心/上边界/下边界的半径正确', () => {
   near(c.x, SITE_CENTER.x, 1e-6);
   near(c.z, SITE_CENTER.z, 1e-6);
 
-  for (const [y, r] of [[0, 408], [77.5, 485.5], [155, 563]]) {
+  for (const [y, r] of [[0, SITE.topR], [77.5, SITE.centerR], [155, SITE.bottomR]]) {
     const p = siteToWorld(55, y);
     near(Math.hypot(p.x, p.z), r, 0.02);
   }
@@ -39,18 +39,28 @@ test('siteToWorld / worldToSite 往返', () => {
 });
 
 test('院子是一整块平平台，只有入口坡道有高差', () => {
-  near(terraceHeightAt(0), 128.5);
-  near(terraceHeightAt(77.5), 128.5);
-  near(terraceHeightAt(155), 128.5);
+  near(terraceHeightAt(0), ESTATE_Y);
+  near(terraceHeightAt(77.5), ESTATE_Y);
+  near(terraceHeightAt(155), ESTATE_Y);
 
-  near(g(55, 20), 128.5);
-  near(g(55, 70), 128.5);
-  near(g(55, 120), 128.5);
-  near(g(5, 150), 128.5);
-  // 入口大台阶：y=-11 -> 130.2（环镇路面），y=0 -> 128.5。
-  // 实测 210° 环镇路地形 129.17 + 路面抬升 1.0 ≈ 130.2，落差只有 1.7m。
-  near(g(55, -5.5), 129.35);
+  near(g(55, 20), ESTATE_Y);
+  near(g(55, 70), ESTATE_Y);
+  near(g(55, 120), ESTATE_Y);
+  near(g(5, 150), ESTATE_Y);
+  // 入口大台阶：y=-11 -> ESTATE_Y-2.5（风车前空地的自然坡），y=0 -> ESTATE_Y。
+  near(g(55, -5.5), ESTATE_Y - 1.25);
   assert.equal(g(55, 200), null);
+});
+
+test('庄园搬到风车前空地：252°、中心半径 1030m、平台 62m', () => {
+  near(SITE.angle, 252 * Math.PI / 180);
+  assert.equal(SITE.centerR, 1030);
+  assert.equal(SITE.topR, 952.5);
+  assert.equal(SITE.bottomR, 1107.5);
+  assert.equal(ESTATE_Y, 62);
+  // 风车（252°/880m）留在顶墙外 72m，不压建筑也不压院子。
+  const wm = polar(880, 252);
+  assert.equal(estateContains(wm.x, wm.z, 0), false);
 });
 
 test('主宅放大到 52×28、檐口 9.3m、脊 14.5m', () => {
@@ -59,9 +69,9 @@ test('主宅放大到 52×28、檐口 9.3m、脊 14.5m', () => {
   assert.equal(m.d, 28);
   assert.equal(m.wallH, 9.3);
   assert.equal(m.roofH, 5.2);
-  near(terraceHeightAt() + m.wallH, 137.8);
-  near(terraceHeightAt() + m.wallH + m.roofH, 143.0);
-  assert.equal(m.top, 145.7, '顶取烟囱帽，不是屋脊');
+  near(terraceHeightAt() + m.wallH, ESTATE_Y + 9.3);
+  near(terraceHeightAt() + m.wallH + m.roofH, ESTATE_Y + 14.5);
+  assert.equal(m.top, ESTATE_Y + 17.2, '顶取烟囱帽，不是屋脊');
 });
 
 test('庄园缓冲：内部 1、12m 外 0、边界连续', () => {
@@ -112,13 +122,13 @@ test('门锚点：外侧在墙外、内侧在建筑内、atLocal 在墙上', () 
 });
 
 test('屋面高度：建筑内返回顶、院子返回 -1e9', () => {
-  // 主宅顶取烟囱帽（base 128.5 + 16.75 + 0.175），不是屋脊：飞行净空要按最高构件算。
-  near(estateTopAtSite(55, 19), 145.7);
-  near(estateTopAtSite(19, 59), 138.6);
-  near(estateTopAtSite(93, 58), 135.6);
-  near(estateTopAtSite(28, 109), 134.5);
-  near(estateTopAtSite(53, 110.5), 133.2);
-  near(estateTopAtSite(66, 110), 139.0);
+  // 主宅顶取烟囱帽（ESTATE_Y + 16.75 + 0.175），不是屋脊：飞行净空要按最高构件算。
+  near(estateTopAtSite(55, 19), ESTATE_Y + 17.2);
+  near(estateTopAtSite(19, 59), ESTATE_Y + 10.1);
+  near(estateTopAtSite(93, 58), ESTATE_Y + 7.1);
+  near(estateTopAtSite(28, 109), ESTATE_Y + 6.0);
+  near(estateTopAtSite(53, 110.5), ESTATE_Y + 4.7);
+  near(estateTopAtSite(66, 110), ESTATE_Y + 10.5);
   assert.equal(estateTopAtSite(55, 63), -1e9);
 });
 
