@@ -83,23 +83,6 @@ export function createPerfHud(opts = {}) {
     if (!el.hidden && lastRenderer && n) paint(lastRenderer, lastGov);
   }
 
-  // 注册盘旋入口。传 null 收起按钮（场景还没建好 / 没有庄园时不该出现）。
-  function setOrbitHandler(fn) {
-    orbitHandler = typeof fn === 'function' ? fn : null;
-    dbgEl.hidden = !orbitHandler;
-  }
-
-  // 当前激活的圈（key），null = 不在盘旋。按钮状态由它同步，
-  // 不做成「点击后自己切」，切换失败的场景由 main.js 说了算。
-  function setOrbitActive(key) {
-    for (const [k, b] of orbitBtns) {
-      const on = k === key;
-      b.setAttribute('aria-pressed', String(on));
-      b.style.background = on ? 'rgba(120,180,255,0.42)' : 'rgba(255,255,255,0.10)';
-      b.style.borderColor = on ? 'rgba(150,200,255,0.75)' : 'rgba(255,255,255,0.22)';
-    }
-  }
-
   // 角标里的调试按钮（本项目用来选环/选盘旋圈）。
   // 返回句柄而不是裸节点：选中态的高亮样式留在这里，调用方只管说
   // 「现在这条是选中的」，不重复一份颜色。
@@ -143,14 +126,24 @@ export function createPerfHud(opts = {}) {
   // 里反而让选环那排看不清。
   const ORBIT_BTNS = [['court', '庭院圈']];
   const orbitBtns = new Map();
+  let orbitSep = null;
   function setOrbitHandler(fn) {
     orbitHandler = typeof fn === 'function' ? fn : null;
     if (!orbitHandler) {
       for (const h of orbitBtns.values()) h.el.remove();
       orbitBtns.clear();
+      orbitSep?.remove();
+      orbitSep = null;
       return;
     }
     if (orbitBtns.size) return;
+    // 这两组按钮管的是完全不同的东西：前面几个选「鸟飞哪条环」，后面选
+    // 「相机绕谁转」。中间不隔开就会被读成一组单选——实测用户把「点了盘旋、
+    // 大圈还亮着」当成了 bug。小标签比换配色省地方，也说得清。
+    orbitSep = document.createElement('span');
+    orbitSep.textContent = '盘旋';
+    orbitSep.style.cssText = 'align-self:center;font-size:9px;letter-spacing:0.12em;opacity:0.5;margin:0 1px 0 4px';
+    bar.appendChild(orbitSep);
     for (const [key, label] of ORBIT_BTNS) {
       orbitBtns.set(key, addAction(label, () => orbitHandler?.(key)));
     }
