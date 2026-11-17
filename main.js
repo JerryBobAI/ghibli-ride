@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture } from './src/lib/boot.js?v=20261126u';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261128a';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261124j';
+import { buildWorld } from './world.js?v=20261128a';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -787,7 +787,13 @@ boot(
     // ── 世界 ────────────────────────────────────────────────────
     // 几何在 world.js 里合批生成：一座山丘上的城堡、山脚镇子、拼布农田、
     // 森林、湖与河谷，最后只剩十几次 draw call。
-    const world = buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun });
+    const world = buildWorld({
+      scene, rng, RAMP, RAMP_M, INK, sunDir, sun,
+      // 院子草：手机上撮数砍半——实测这一份草单帧 6.8M 三角，占整帧四成，
+      // 而飞行时单根草叶不足一个像素。?nograss 是给真机测成本用的开关。
+      grassClumps: MOBILE ? 225000 : undefined,
+      noGrass: !DIAG.grass,
+    });
     const castle = world.group;
     const windmills = world.windmills;
     const flags = world.flags;

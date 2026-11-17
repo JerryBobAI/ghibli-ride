@@ -222,12 +222,15 @@ function makeGrassMaterial({ uSnow, sun }) {
   });
 }
 
-export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun, uHero, uHeroTrail }) {
+export function buildYardGrass({ rng, sunDir, uTime, uSnow, heightAt, roadA, sun, uHero, uHeroTrail, clumps: clumpsOpt }) {
   // 密度按「撮」组织：一撮 4~7 根从同一个根散开（散布半径 20cm），
   // 撮与撮之间露垫面。45 万撮 × 平均 5.5 根，疏密噪声与路/墙避让
   // 淘汰后实测 ~170 万根（MAX_BLADES 2.7M 留出余量），视觉密度
   // 比 200 万根均匀撒点高一档——丛生才是草地的读法。
-  const CLUMPS = 450000;
+  // 撮数按设备给：手机 GPU 的顶点预算撑不住 170 万根草（实测单帧
+  // 6.8M 三角，占整帧 16.5M 的四成），降到一半后地面种草密度仍是
+  // 每平米 18 根，贴地走看不出差别。
+  const CLUMPS = Math.max(1, Math.round(clumpsOpt || 450000));
   const MAX_BLADES = CLUMPS * 6;
 
   const geo = makeBladeGeometry();

@@ -4,12 +4,13 @@ import * as THREE from 'three';
 import { createPipeline } from './pipeline.js?v=20261125e';
 import { probeWebGL, showFallback } from './probe.js';
 import { createGovernor } from './quality.js';
-import { createPerfHud } from './perf.js';
+import { createPerfHud } from './perf.js?v=20261126u';
 import { RNG } from './rng.js';
 import { createNoise } from './noise.js';
 
 const params = new URLSearchParams(location.search);
 export const isCapture = params.has('shot');
+export let DIAG = null;
 export const captureTime = parseFloat(params.get('t') || '4.0');
 
 export async function boot(options, build) {
@@ -32,8 +33,11 @@ export async function boot(options, build) {
   // 每帧 70ms 花在哪一段，只能一次关掉一样、读三个数对比。两个都不传时行为
   // 与原来完全一致（不传 ≠ 关）。注意必须在这里关阴影：材质的着色器编译发生在
   // 首帧，那时 shadowMap.enabled 已经是最终值，关得晚会白编译一遍带阴影的版本。
-  const DIAG_SHADOW = !params.has('noshadow');
-  const DIAG_BLOOM = !params.has('nobloom');
+  DIAG = {
+    shadow: !params.has('noshadow'),
+    bloom: !params.has('nobloom'),
+    grass: !params.has('nograss'),
+  };
 
   const renderer = new THREE.WebGLRenderer({
     antialias: false,
@@ -50,7 +54,7 @@ export async function boot(options, build) {
   // 那一帧写死的 inline 高度会把画面截短，底部露出一条页面背景（用户看到
   // 的「竖屏底部黑边」）。缓冲区尺寸仍然由 resize 校正，只是不再钉住显示尺寸。
   renderer.setSize(width, height, false);
-  renderer.shadowMap.enabled = options.shadows !== false && DIAG_SHADOW;
+  renderer.shadowMap.enabled = options.shadows !== false && DIAG.shadow;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   document.body.prepend(renderer.domElement);
 
@@ -66,12 +70,19 @@ export async function boot(options, build) {
 
   const governor = createGovernor(renderer, options.quality || {});
   const pipeOpts = { ...(options.pipeline || {}) };
-  if (!DIAG_BLOOM) pipeOpts.bloom = { ...(pipeOpts.bloom || {}), enabled: false };
+  if (!DIAG.bloom) pipeOpts.bloom = { ...(pipeOpts.bloom || {}), enabled: false };
   const pipeline = createPipeline(renderer, scene, camera, pipeOpts);
 
   // `?perf` 角标：真机上唯一能读到帧率的手段（Safari 不给 WebGL 计时器查询）。
   // 截图模式不要，免得污染出片。
-  const perfHud = params.has('perf') && !isCapture ? createPerfHud() : null;
+  // 角标第三行写清「这是什么条件」：构建号从入口 <script src="main.js?v=…">
+  // 上读（构建号只有一个事实源，别在 JS 里再抄一份），再加上当前开着的诊断
+  // 开关。这样用户截图回传时不用再问一句「这是哪个地址打开的」。
+  const buildTag = (document.querySelector('script[src*="main.js?v="]')?.getAttribute('src') || '')
+    .match(/v=([0-9a-z]+)/)?.[1] || '';
+  const diagTag = [DIAG.shadow ? '' : '无阴影', DIAG.bloom ? '' : '无泛光', DIAG.grass ? '' : '无草'].filter(Boolean).join(' + ');
+  const hudTag = [buildTag ? `build ${buildTag}` : '', diagTag].filter(Boolean).join(' · ');
+  const perfHud = params.has('perf') && !isCapture ? createPerfHud({ tag: hudTag }) : null;
   if (perfHud) {
     document.body.appendChild(perfHud.el);
     window.__perf = perfHud.stats;
