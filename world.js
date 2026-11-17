@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
 import { buildYardGrass } from './yardGrass.js?v=20261130e';
 import { estateGroundAt, estateAt, estatePathAt } from './estate-data.js?v=20261130j';
+import { buildEstate } from './estate.js?v=20261130j';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -2300,6 +2301,14 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     group.add(finish(B, MAT.v, 0, null));
   }
 
+  // ══ 12. 城堡庄园（Site C, 210°）═══════════════════════════════
+  const H = {
+    newBatch, addGeo, addGeoVC, box, xf, cyl, coneGeo, archGeo, finish,
+    setClass, CLS, P, heightAt,
+  };
+  const estate = buildEstate({ H, MAT, outlineMat, rng });
+  group.add(estate.group);
+
   // 城堡占位：脚下一带最高的建筑上表面（m）。main.js 拿它做两件事——
   // 飞行时把鸟抬到「建筑顶 + 净空」之上，俯冲时把下探深度收在屋顶之上。
   const castleTopAt = (x, z) => {
@@ -2384,6 +2393,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     // heightAt 只管地形，这两层山是独立的网格，地形函数里查不到。
     ridgePeaks: nearPeaks,
     castleTopAt,
+    estate,
     bounceAt,
     // 看点：既要在城堡塔尖，也要把山脚的镇子带进画面
     focus: new THREE.Vector3(0, KEEP_Y + 62, 0),
