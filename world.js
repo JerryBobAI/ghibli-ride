@@ -1647,9 +1647,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       // 宽大于高：吉卜力的民居是「趴」在地上的，瘦高盒子会读成仓库
       const w = vrng.range(10, 17), d = vrng.range(9, 14), h = vrng.range(7.5, 11.5);
       const ry = a + Math.PI / 2 + vrng.range(-0.25, 0.25);
-      addHouse(B, x, z, y - 0.9, ry, w, d, h,
-        vrng.chance(0.55) ? jit(P.trim, 0.05) : jit(P.stone, 0.07),
-        roofs[Math.floor(vrng.range(0, 3))]);
+      const wallC = vrng.chance(0.55) ? jit(P.trim, 0.05) : jit(P.stone, 0.07);
+      const roofC = roofs[Math.floor(vrng.range(0, 3))];
+      if (estateAt(x, z) > 0 || estatePathAt(x, z)) { placed++; continue; }
+      addHouse(B, x, z, y - 0.9, ry, w, d, h, wallC, roofC);
       placed++;
     }
     // 这批横跨 900m：描边壳是按世界原点等比放大的，1.004 到边上就是 3.6m 的错位，
@@ -2152,7 +2153,9 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       const s = vrng.range(0.8, 1.5) * sMul * (near ? 1.05 : 1);
       const m = xf(x, y - 0.8, z, 0, vrng.range(0, TAU), 0, s, s * vrng.range(0.86, 1.16), s);
       treeTint.copy(TINT_COOL).lerp(TINT_WARM, vrng.range(0, 1));
-      addGeoVC(B, g, m, vrng.range(0.84, 1.12), treeTint);
+      const mul = vrng.range(0.84, 1.12);
+      if (estateAt(x, z) > 0 || estatePathAt(x, z)) return;
+      addGeoVC(B, g, m, mul, treeTint);
       count++;
     };
     // 簇：往地形色里那片「林地深绿」上聚。随便撒的话，树会散在田中央，
@@ -2184,6 +2187,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         for (let gz = -N; gz <= N; gz++) {
           if (hash2(gx * 19 + 3, gz * 23 + 11) > 0.34) continue;
           const c = fieldCell(gx, gz, tmp);
+          if (estateAt(c.cx, c.cz) > 0 || estatePathAt(c.cx, c.cz)) continue;
           if (Math.hypot(c.cx, c.cz) > 1500) continue;
           if (woodMask(c.cx, c.cz) > 0.06) continue;
           const cos = Math.cos(c.ang), sin = Math.sin(c.ang);
