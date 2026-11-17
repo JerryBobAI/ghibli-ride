@@ -1,0 +1,180 @@
+# Review package: e32fa9f..HEAD
+
+## Commits
+a058e8a fix(world): 田埂树篱只做逐点边界裁剪，保留墙外树篱自然延伸
+b461c62 fix(world): 田埂树篱、山坡灌木石头与草垛在庄园内排除且不改 RNG 序列
+3c07188 feat(estate): 镇子、随机树与树篱在庄园轮廓内排除且不改 RNG 序列
+
+## Files changed
+ world.js | 44 +++++++++++++++++++++++++++++++++-----------
+ 1 file changed, 33 insertions(+), 11 deletions(-)
+
+## Diff
+diff --git a/world.js b/world.js
+index d7366ac..ad26dfb 100644
+--- a/world.js
++++ b/world.js
+@@ -1640,23 +1640,24 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
+       ) / (2 * e);
+       if (slope > 0.42) continue;
+       // 离城堡太近的留空（护城河带）
+       if (rad < 168) continue;
+       // 民居之间留出间距
+       let ok = true;
+       for (let k = 0; k < placed && k < 400; k++) { /* 省略：靠随机分布自然留白 */ }
+       // 宽大于高：吉卜力的民居是「趴」在地上的，瘦高盒子会读成仓库
+       const w = vrng.range(10, 17), d = vrng.range(9, 14), h = vrng.range(7.5, 11.5);
+       const ry = a + Math.PI / 2 + vrng.range(-0.25, 0.25);
+-      addHouse(B, x, z, y - 0.9, ry, w, d, h,
+-        vrng.chance(0.55) ? jit(P.trim, 0.05) : jit(P.stone, 0.07),
+-        roofs[Math.floor(vrng.range(0, 3))]);
++      const wallC = vrng.chance(0.55) ? jit(P.trim, 0.05) : jit(P.stone, 0.07);
++      const roofC = roofs[Math.floor(vrng.range(0, 3))];
++      if (estateAt(x, z) > 0 || estatePathAt(x, z)) { placed++; continue; }
++      addHouse(B, x, z, y - 0.9, ry, w, d, h, wallC, roofC);
+       placed++;
+     }
+     // 这批横跨 900m：描边壳是按世界原点等比放大的，1.004 到边上就是 3.6m 的错位，
+     // 近看会变成一大堆飘在屋顶外面的深蓝尖角。镇子不描边。
+     group.add(finish(B, MAT.v, 0, null));
+   }
+ 
+   // ══ 10. 田埂与树篱 ══════════════════════════════════════════════
+   // 田块的颜色已经写进地形顶点色（见 fieldAt），这里只补「有厚度」的那一层：
+   // 沿地界立矮树篱。飞机视角下树篱有影子、有起伏，拼布才不是一张贴图。
+@@ -1749,20 +1750,26 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
+           const ed = edges[e];
+           const bx0 = ed.ax ? c.cx + sin * ed.lz * c.d : c.cx + cos * ed.lx * c.w;
+           const bz0 = ed.ax ? c.cz + cos * ed.lz * c.d : c.cz - sin * ed.lx * c.w;
+           const dx = ed.ax ? cos : sin, dz = ed.ax ? -sin : cos;
+           // 8m 一采样：地形起伏的特征波长在 20m 以上，这个密度足够贴地
+           const segN = Math.max(4, Math.round(ed.len / 8));
+           pts.length = 0;
+           for (let k = 0; k <= segN; k++) {
+             const off = (k / segN - 0.5) * ed.len;
+             const x = bx0 + dx * off, z = bz0 + dz * off;
++            // 树篱线穿过庄园边界时在边界处断开，不整条丢弃
++            if (estateAt(x, z) > 0 || estatePathAt(x, z)) {
++              if (pts.length > 2) wall(pts.slice(), 1.2, hedgeH, cTop, cSide);
++              pts.length = 0;
++              continue;
++            }
+             // 偶发缺口：树篱不该像用尺子画的，一处缺口就是一处院门
+             if (k > 0 && k < segN && hash2(k * 13 + gx + e * 5, gz) < 0.05) {
+               if (pts.length > 2) wall(pts.slice(), 1.2, hedgeH, cTop, cSide);
+               pts.length = 0;
+               continue;
+             }
+             pts.push({ x, z });
+           }
+           if (pts.length > 2) wall(pts.slice(), 1.5, hedgeH, cTop, cSide);
+         }
+@@ -1917,42 +1924,54 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
+       const rad = 158 + Math.pow(vrng.range(0, 1), 0.85) * 560;
+       const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+       const y = heightAt(x, z);
+       if (y < 12) continue;
+       const r = vrng.range(0, 1);
+       if (r < 0.74) {
+         // 灌木：压扁的二十面体，贴地长；带一点随机倾角，不然像一排棋子
+         const s = vrng.range(1.8, 4.4);
+         const bx = vrng.range(0, 1);
+         const col = bx < 0.4 ? cBushA : bx < 0.75 ? cBushB : cBushC;
+-        _c2.copy(col).multiplyScalar(vrng.range(0.86, 1.14));
++        const mul = vrng.range(0.86, 1.14);
++        const rx = vrng.range(-0.14, 0.14), ry = vrng.range(0, TAU), rz = vrng.range(-0.14, 0.14);
++        const sy = s * vrng.range(0.62, 0.86);
++        _c2.copy(col).multiplyScalar(mul);
++        // 庄园轮廓与仪式步道内不撒灌木
++        if (estateAt(x, z) > 0 || estatePathAt(x, z)) continue;
+         setClass(CLS.foliage);
+-        addGeo(B, ICO, xf(x, y + s * 0.52, z, vrng.range(-0.14, 0.14), vrng.range(0, TAU),
+-          vrng.range(-0.14, 0.14), s, s * vrng.range(0.62, 0.86), s), _c2.getHex());
++        addGeo(B, ICO, xf(x, y + s * 0.52, z, rx, ry, rz, s, sy, s), _c2.getHex());
+       } else {
+         // 石头：小的多、大的少，露一半埋一半
+         const s = vrng.range(0.9, 3.0);
+-        _c2.copy(vrng.chance(0.5) ? cRock : cRockD).multiplyScalar(vrng.range(0.9, 1.1));
++        const col = vrng.chance(0.5) ? cRock : cRockD;
++        const mul = vrng.range(0.9, 1.1);
++        const rx = vrng.range(0, TAU), ry = vrng.range(0, TAU), rz = vrng.range(0, TAU);
++        const sy = s * vrng.range(0.55, 0.9), sz = s * vrng.range(0.8, 1.2);
++        _c2.copy(col).multiplyScalar(mul);
++        // 庄园轮廓与仪式步道内不撒石头
++        if (estateAt(x, z) > 0 || estatePathAt(x, z)) continue;
+         setClass(CLS.stone);
+-        addGeo(B, ICO, xf(x, y + s * 0.26, z, vrng.range(0, TAU), vrng.range(0, TAU),
+-          vrng.range(0, TAU), s, s * vrng.range(0.55, 0.9), s * vrng.range(0.8, 1.2)), _c2.getHex());
++        addGeo(B, ICO, xf(x, y + s * 0.26, z, rx, ry, rz, s, sy, sz), _c2.getHex());
+       }
+     }
+     // 干草垛：圆柱 + 圆锥顶，麦收之后山坡上最显眼的暖色点
+     for (let i = 0; i < 34; i++) {
+       const a = vrng.range(0, TAU);
+       const rad = vrng.range(210, 660);
+       const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+       const y = heightAt(x, z);
+       if (y < 14) continue;
+       const rr = vrng.range(2.6, 4.2), hh = vrng.range(3.4, 5.6);
+-      _c2.set(P.hayStack).multiplyScalar(vrng.range(0.92, 1.08));
++      const mul = vrng.range(0.92, 1.08);
++      _c2.set(P.hayStack).multiplyScalar(mul);
++      // 庄园轮廓与仪式步道内不放草垛
++      if (estateAt(x, z) > 0 || estatePathAt(x, z)) continue;
+       setClass(CLS.ground);
+       addGeo(B, cylGeo(rr, rr * 0.96, hh, 12), xf(x, y + hh * 0.5, z), _c2.getHex());
+       addGeo(B, coneGeo(rr * 1.12, rr * 1.5, 12), xf(x, y + hh + rr * 0.72, z), _c2.getHex());
+     }
+     setClass(CLS.ground);
+     const m = finish(B, MAT.v, 0, null);
+     group.add(m);
+   }
+ 
+   // ══ 11. 森林 ══════════════════════════════════════════════════
+@@ -2145,21 +2164,23 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
+     const putTree = (x, z, sMul = 1) => {
+       const y = heightAt(x, z);
+       if (y < 10) return;
+       // 近处的树换用带枝干的近景模板；远处的仍用便宜的那一档
+       const near = x * x + z * z < 340 * 340;
+       const pool = near ? treeGeosNear : treeGeos;
+       const g = pool[vrng.int(0, pool.length - 1)];
+       const s = vrng.range(0.8, 1.5) * sMul * (near ? 1.05 : 1);
+       const m = xf(x, y - 0.8, z, 0, vrng.range(0, TAU), 0, s, s * vrng.range(0.86, 1.16), s);
+       treeTint.copy(TINT_COOL).lerp(TINT_WARM, vrng.range(0, 1));
+-      addGeoVC(B, g, m, vrng.range(0.84, 1.12), treeTint);
++      const mul = vrng.range(0.84, 1.12);
++      if (estateAt(x, z) > 0 || estatePathAt(x, z)) return;
++      addGeoVC(B, g, m, mul, treeTint);
+       count++;
+     };
+     // 簇：往地形色里那片「林地深绿」上聚。随便撒的话，树会散在田中央，
+     // 读起来像草地上摆了盆栽——树得连成片，才叫森林。
+     const woodMask = (x, z) => fbm(x * 0.0013 + 9.4, z * 0.0013 - 3.1, 3) - 0.55;
+     for (let ci = 0; ci < 110; ci++) {
+       let cx = 0, cz = 0, best = -1;
+       for (let k = 0; k < 4; k++) {
+         const a = vrng.range(0, TAU);
+         const rad = 240 + Math.pow(vrng.range(0, 1), 0.8) * 1550;
+@@ -2177,20 +2198,21 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
+       }
+     }
+     // 田边的树篱行：一排树沿地界站着，乡野的纵深全靠它们
+     {
+       const N = Math.ceil(1500 / FCELL);
+       const tmp = {};
+       for (let gx = -N; gx <= N; gx++) {
+         for (let gz = -N; gz <= N; gz++) {
+           if (hash2(gx * 19 + 3, gz * 23 + 11) > 0.34) continue;
+           const c = fieldCell(gx, gz, tmp);
++          if (estateAt(c.cx, c.cz) > 0 || estatePathAt(c.cx, c.cz)) continue;
+           if (Math.hypot(c.cx, c.cz) > 1500) continue;
+           if (woodMask(c.cx, c.cz) > 0.06) continue;
+           const cos = Math.cos(c.ang), sin = Math.sin(c.ang);
+           const seg = Math.max(2, Math.round(c.w / 34));
+           for (const side of [-0.5, 0.5]) {
+             for (let k = 0; k < seg; k++) {
+               const lx = ((k + 0.5) / seg - 0.5) * c.w;
+               const lz = side * c.d;
+               putTree(c.cx + cos * lx + sin * lz, c.cz - sin * lx + cos * lz, 0.9);
+             }

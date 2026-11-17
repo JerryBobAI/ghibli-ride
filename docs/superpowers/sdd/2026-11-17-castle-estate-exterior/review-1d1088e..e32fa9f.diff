@@ -1,0 +1,429 @@
+# Review package: 1d1088e..e32fa9f
+
+## Commits
+e32fa9f fix(estate): 主宅两端补三角山墙，阁楼不再透空
+faf7804 feat(hud): FPS 角标加三个调试盘旋圈（主宅 / 庭院 / 庄园）
+
+## Files changed
+ estate.js       | 27 +++++++++++++++++++++-
+ index.html      |  2 +-
+ main.js         | 67 +++++++++++++++++++++++++++++++++++++++++++++++++++++--
+ src/lib/boot.js |  2 +-
+ src/lib/perf.js | 69 +++++++++++++++++++++++++++++++++++++++++++++++++++++----
+ 5 files changed, 158 insertions(+), 9 deletions(-)
+
+## Diff
+diff --git a/estate.js b/estate.js
+index 0c3344a..e786096 100644
+--- a/estate.js
++++ b/estate.js
+@@ -240,37 +240,62 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
+     const y0 = b.y;
+     const w = b.w;
+     const d = b.d;
+     const cx = x0 + w / 2;
+     const cy = y0 + d / 2;
+     const base = 128.5;
+ 
+     // 基座 + 墙 + 层间石带 + 檐口
+     H.setClass(CLS.stone);
+     boxL(w + 0.8, 0.8, d + 0.8, cx, base + 0.4, cy, P.stoneDeep);
+-    boxL(w, 6.1, d, cx, base + 3.85, cy, jit(P.stoneWarm, 0.05));
++    const wallC = jit(P.stoneWarm, 0.05);
++    boxL(w, 6.1, d, cx, base + 3.85, cy, wallC);
+     boxL(w + 0.3, 0.22, d + 0.3, cx, base + 3.6, cy, P.trim);
+     boxL(w + 0.6, 0.35, d + 0.6, cx, base + 6.9, cy, P.trim);
+ 
++    // 山墙：两坡之间的三角端墙。三棱柱，厚 0.4，只建两个三角端面
++    // （斜面与底面被屋顶和墙体遮住）。各三角面用独立顶点，computeVertexNormals
++    // 得到平法线；外端顶点按 -x 绕序、内端按 +x 绕序，正面朝外。
++    const gable = (x, zc, halfZ, yEave, yRidge, thick, color) => {
++      const x0 = x - thick / 2;
++      const x1 = x + thick / 2;
++      const z0 = zc - halfZ;
++      const z1 = zc + halfZ;
++      const p = [
++        x0, yEave, z0, x0, yEave, z1, x0, yRidge, zc,
++        x1, yEave, z0, x1, yRidge, zc, x1, yEave, z1,
++      ];
++      const g = new THREE.BufferGeometry();
++      g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
++      g.computeVertexNormals();
++      H.setClass(CLS.stone);
++      H.addGeo(B, g, new THREE.Matrix4(), color);
++    };
++
+     // 双坡屋顶：脊沿 x，脊高 base+11.4，檐口 base+6.9
+     H.setClass(CLS.roof);
+     const half = 11.8;
+     const rise = 4.5;
+     const slabL = Math.hypot(half, rise);
+     const tilt = Math.atan2(rise, half);
+     for (const s of [-1, 1]) {
+       boxL(w + 1.6, 0.35, slabL, cx, base + 6.9 + rise / 2, cy + s * half / 2,
+         P.roofSlate, s * tilt);
+     }
+     boxL(w + 1.8, 0.6, 1.2, cx, base + 11.55, cy,
+       new THREE.Color(P.roofSlate).multiplyScalar(0.84).getHex());
+ 
++    // 两端山墙：底边落在檐口，顶点到屋脊，与墙同色
++    for (const gx of [x0, x0 + w]) {
++      gable(gx, cy, half, base + 6.9, base + 11.4, 0.4, wallC);
++    }
++
+     // 两座烟囱
+     H.setClass(CLS.stone);
+     for (const x of [40, 70]) {
+       boxL(1.6, 4.6, 1.6, x, base + 12.2, cy, P.stoneDeep);
+       boxL(2.1, 0.35, 2.1, x, base + 14.6, cy, P.trim);
+     }
+ 
+     // 院子侧三扇老虎窗
+     for (const x of [44, 55, 66]) {
+       const z = 26.4;
+diff --git a/index.html b/index.html
+index 593692b..baeccfc 100644
+--- a/index.html
++++ b/index.html
+@@ -1472,13 +1472,13 @@ body.is-cine #scene { pointer-events: none; }
+     get done() { return finished; },
+     dismiss() { engage(); },
+   };
+ })();
+ </script>
+ <script type="importmap">
+ {"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}
+ </script>
+ <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
+      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
+-<script type="module" src="./main.js?v=20261130i"></script>
++<script type="module" src="./main.js?v=20261130k"></script>
+ </body>
+ </html>
+diff --git a/main.js b/main.js
+index 4cde27f..1c4ca57 100644
+--- a/main.js
++++ b/main.js
+@@ -3854,20 +3854,58 @@ boot(
+ 
+     // ── 两种机位 ────────────────────────────────────────────────
+     // 跟随（默认）：追尾机位挂在鸟身后，构图由航线决定。
+     // 自由：机位**停在原地**，拖拽环顾、右键拖平移、滚轮变焦。
+     //   切换只认右上角「跟随 / 自由」按钮与 I / O 键——点图面不再切（防误触）。
+     //
+     // 键盘不飞自由机位，但驾驶键**照样驾驶鸟**：跟不跟随是「看」的选择，
+     // 不是「开」的选择。自由视野里按 W 是鸟加速，机位留在原地看它飞走——
+     // 想回到鸟身上按 I 或右上角那颗「跟随」按钮，不靠按驾驶键顺手触发。
+     let followCam = true;
++
++    // ── 调试盘旋 ────────────────────────────────────────────────
++    // FPS 角标上的三个入口：两个小圈（主宅 / 院子）+ 一个大圈（整座庄园）。
++    // 只给看房子用——开启时相机每帧覆盖，鸟照常自己飞；再点同一个圈退出。
++    // 圆心和看点都是站点坐标（x 沿 120° 切线、y 沿 210° 径向），
++    // 在 world.estate.siteToWorld 里换成世界坐标；ry 是看点标高。
++    const DEBUG_ORBITS = {
++      // 两个小圈的机位压在世界散布树的树冠之上（树顶 ≈ 155）：院子里的树
++      // 要到 Task 8 才排除，现在贴着 140 转会被树冠糊住整个画面。
++      house: { site: [55, 19], look: [55, 19], r: 52, y: 176, ry: 133, speed: 0.16 },
++      court: { site: [55, 70], look: [55, 70], r: 46, y: 172, ry: 128, speed: 0.18 },
++      estate: { site: [55, 62], look: [55, 62], r: 140, y: 215, ry: 126, speed: 0.09 },
++    };
++    let debugOrbit = null;
++    // 返回当前生效的圈（null = 已退出）。没有庄园时返回 null，按钮点了等于没点。
++    function startDebugOrbit(key) {
++      const preset = DEBUG_ORBITS[key];
++      if (!preset) return null;
++      if (debugOrbit && debugOrbit.key === key) {
++        debugOrbit = null;
++        return null;
++      }
++      const est = world.estate;
++      if (!est || !est.siteToWorld) return null;
++      const c = est.siteToWorld(preset.site[0], preset.site[1]);
++      const l = est.siteToWorld(preset.look[0], preset.look[1]);
++      // 起始方位取当前机位相对圆心的方位：从跟随 / 自由切过来时镜头顺着接上，
++      // 不先跳到某个固定角度。
++      const a0 = Math.atan2(camera.position.z - c.z, camera.position.x - c.x);
++      debugOrbit = {
++        key,
++        cx: c.x, cz: c.z,
++        lookX: l.x, lookZ: l.z, lookY: preset.ry,
++        r: preset.r, y: preset.y, speed: preset.speed,
++        a: Number.isFinite(a0) ? a0 : 0,
++      };
++      return key;
++    }
+     let freeYaw = 0;
+     let freePitch = 0;
+     const freePos = new THREE.Vector3();
+     // 自由机位升降的长按加速：同方向按住越久，爬升/下降越快（见 update 那一支）
+     let freeLiftHold = 0;
+     let freeLiftDir = 0;
+     const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+     // 自由机位的键盘状态：只认这几个键，且焦点不在按钮/输入框上时才吃
+     const keys = new Set();
+     const KEYMAP = {
+@@ -7544,21 +7582,31 @@ boot(
+         f.mesh.position.y = f.base.y + Math.sin(t * 2.6 + f.phase) * 0.25 * f.s;
+       }
+       // 起降架的三角旗：频率比城头那几面快一点，才算「空地上的风」
+       PERCH.flag.rotation.y = Math.sin(t * 1.9) * 0.42;
+       PERCH.flag.rotation.z = Math.sin(t * 2.7 + 0.6) * 0.12;
+ 
+       // ── 相机 ──
+       // 挂在鸟的正后方。这条路成立的前提是航线本身「朝城堡飞」——
+       // 相机与切线平行，所以只有航线指向城堡时，城堡才落在鸟的背后。
+       // 略向右 3 个单位错开正中，得到 3/4 后侧视角，翼面和身体不会互相重叠。
+-      if (followCam) {
++      if (debugOrbit) {
++        // 调试盘旋：圆心固定，相机按固定角速度绕圈，视线永远落在圆心上方
++        // 的看点上。dt=0（截图路径）不推进，画面仍是 t 的纯函数。
++        if (dt > 0) debugOrbit.a += dt * debugOrbit.speed;
++        camera.position.set(
++          debugOrbit.cx + Math.cos(debugOrbit.a) * debugOrbit.r,
++          debugOrbit.y,
++          debugOrbit.cz + Math.sin(debugOrbit.a) * debugOrbit.r,
++        );
++        camera.lookAt(debugOrbit.lookX, debugOrbit.lookY, debugOrbit.lookZ);
++      } else if (followCam) {
+         // 机位基：空中沿航线（与原来逐像素一致），落地切到「固定朝向」。
+         // 鸟在院子里会转圈，相机要是跟着它的机头转，画面就成了绕着鸟公转；
+         // 落地之后该是「一架架好的摄影机」，只跟位置不跟朝向。
+         _gRight.crossVectors(_gFwd, _gUp).normalize();
+         // 方位角**跟航向走**（追尾机位），只往城堡那侧偏 17°。
+         // 早先为了让城堡常驻画框，机位锁在「城堡→鸟」径向——代价是机位
+         // 一直在侧着看，读者看不到「鸟往哪飞」，画面背景常常只剩远山。
+         // 现在改回追尾：视线顺着鸟的机头，背景就是它要飞进去的地方。
+         // 三条纪律不能丢：
+         //   ① 起飞第一段航线近乎竖直，切线水平分量只剩 0.57，方位角是噪声
+@@ -7935,21 +7983,30 @@ boot(
+         yardGrass.mesh.visible =
+           Math.hypot(Math.max(0, dh - b.r), dv) <= b.far && dv <= b.cullAbove;
+       }
+ 
+       // ── 景深 ──
+       // 焦点锁鸟（主体永远清楚）。但滚轮拉长焦看地面时要收光圈：
+       // 「放大看清村镇和城堡」是这条片子的硬需求，长焦下还压一档虚化，
+       // 远处建筑就永远是一团糊——观察权和电影感在这里选观察权。
+       if (ctx.pipeline) {
+         const dp = ctx.pipeline.dofPass;
+-        if (followCam) {
++        if (debugOrbit) {
++          // 盘旋是「看房子」：焦点落在圆心的看点上，光圈收到几乎全清晰
++          // （同自由视野）——房子正好在焦平面，其余也该看清。
++          ctx.pipeline.setFocus(Math.max(4, Math.hypot(
++            camera.position.x - debugOrbit.lookX,
++            camera.position.y - debugOrbit.lookY,
++            camera.position.z - debugOrbit.lookZ,
++          )));
++          if (dp) ctx.pipeline.setAperture(3.6e-6 * 0.12);
++        } else if (followCam) {
+           ctx.pipeline.setFocus(Math.max(4, camera.position.distanceTo(bird.position)));
+           if (dp) {
+             const zoomIn = THREE.MathUtils.clamp((TUNING.fovBase - camera.fov) / 22, 0, 1);
+             // 用户可调的光圈按 f 值存：强度 ∝ 1/N（薄透镜的弥散圆），
+             // 除以默认的 f/2.8 归到「1 = 标定档」。f/1 → 2.8 倍，f/22 → 0.13 倍。
+             // 乘在这里而不是改管线配置——滑杆一动下一帧就生效，不用重建 pass。
+             const fStop = THREE.MathUtils.clamp(TUNING.aperture ?? 2.8, 1, 22);
+             ctx.pipeline.setAperture(3.6e-6 * (1 - zoomIn * 0.9) * (2.8 / fStop));
+           }
+         } else {
+@@ -8021,20 +8078,26 @@ boot(
+         try { localStorage.setItem(GFX_KEY, JSON.stringify(GFX)); } catch { }
+         if (GFX.grass) {
+           if (!yardGrass) yardGrass = world.ensureYardGrass();
+         } else {
+           world.dropYardGrass();
+           yardGrass = null;
+         }
+         return !!yardGrass;
+       },
+     };
++    // FPS 角标上的调试入口：三个盘旋圈。点同一个再点一次退出；
++    // 按钮的激活态以 startDebugOrbit 的返回值为准（没有庄园时点不动）。
++    ctx.perfHud?.setOrbitHandler((key) => {
++      const active = startDebugOrbit(key);
++      ctx.perfHud.setOrbitActive(active);
++    });
+     window.__world = world;
+     // 季节 uniform 的对外把手：截图/调试可以直接推值，不必改代码等重编译
+     window.__worldUniforms = world.uniforms;
+     // 气候驱动器的对外把手。set 挂在这里而不是面板那段：面板代码在 build 里
+     // 先跑，那时 __climate 还没创建，写在那里只会是一次空赋值。
+     window.__climate = {
+       driver: climate,
+       set: setClimate,
+       cycle: cycleClimate,
+       get params() { return climate.params; },
+diff --git a/src/lib/boot.js b/src/lib/boot.js
+index d155ace..2fadbbe 100644
+--- a/src/lib/boot.js
++++ b/src/lib/boot.js
+@@ -1,17 +1,17 @@
+ // 统一启动器：探测 → 渲染器 → 相机/场景 → 共享管线 → 帧循环 → 自适应降档
+ // 每个 demo 只需要实现 build(ctx) 返回场景与 update。
+ import * as THREE from 'three';
+ import { createPipeline } from './pipeline.js?v=20261125e';
+ import { probeWebGL, showFallback } from './probe.js';
+ import { createGovernor } from './quality.js';
+-import { createPerfHud } from './perf.js?v=20261130e';
++import { createPerfHud } from './perf.js?v=20261130k';
+ import { RNG } from './rng.js';
+ import { createNoise } from './noise.js';
+ 
+ const params = new URLSearchParams(location.search);
+ export const isCapture = params.has('shot');
+ export let DIAG = null;
+ export const captureTime = parseFloat(params.get('t') || '4.0');
+ 
+ export async function boot(options, build) {
+   const probe = probeWebGL();
+diff --git a/src/lib/perf.js b/src/lib/perf.js
+index 685484c..241b974 100644
+--- a/src/lib/perf.js
++++ b/src/lib/perf.js
+@@ -1,43 +1,85 @@
+ // 帧率诊断角标：桌面上看不出问题，真正的瓶颈只在真机 GPU 上，
+ // 而 iPhone Safari 没有 WebGL 计时器查询（EXT_disjoint_timer_query 常被关掉），
+ // 唯一能拿到的是 rAF 的帧间隔。这块角标就是把这几个数摆到屏幕上：
+ //   fps / 平均帧时长 / 当前像素比 / 实际渲染缓冲区 / 已经降过几档
+ // 读数比截图更可靠，手机上截一张图就知道该砍什么。
+ //
+ // 默认隐藏，点标题（`.hud-title`）开关——真机上没法改地址栏加 `?perf`，
+ // 每次排查都要换一次 URL 就等于「这个功能在真机上不存在」。`?perf` 仍然
+ // 一开始就展示，给自动化脚本和「复制一条能复现的链接」用。
++//
++// 角标里还带三个**调试盘旋**入口（两个小圈 + 一个大圈）：只负责摆按钮，
++// 真正的相机逻辑由调用方通过 `setOrbitHandler` 注册——这个模块不知道场景。
+ export function createPerfHud(opts = {}) {
+   // 角标得能自己说明「现在是什么条件」：真机排查靠用户截图回传，一张图上
+   // 只有 fps 和 buf，分不清是原样、?noshadow 还是旧版本，来回问一轮就是
+   // 十几分钟。tag 由调用方给（当前开的诊断开关 + 构建号），空则不长这一行。
+   const tag = opts.tag ? String(opts.tag) : '';
++  // 调试盘旋的回调：由 main.js 在场景建好后注册。没注册时那排按钮不出现。
++  let orbitHandler = null;
+   const el = document.createElement('div');
+   el.id = 'perf-hud';
+-  el.setAttribute('aria-hidden', 'true');
++  // 不再是纯装饰：底下带着可点的调试按钮，交给读屏正常识别。
+   el.style.cssText = [
+     'position:fixed',
+     'top:calc(env(safe-area-inset-top, 0px) + 6px)',
+     'left:calc(env(safe-area-inset-left, 0px) + 6px)',
+     'z-index:90',
+     'padding:4px 7px',
+     'border-radius:6px',
+     'background:rgba(12,16,26,0.62)',
+     'color:#e8f0ff',
+     'font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace',
+     'letter-spacing:0.2px',
+-    'white-space:pre',
+     'pointer-events:none',
+     'text-shadow:0 1px 2px rgba(0,0,0,0.5)',
+   ].join(';');
+-  el.textContent = 'perf …';
++
++  // 数字行和调试按钮分成两块：paint() 每 500ms 重写数字行的 textContent，
++  // 写成整个 el.textContent 会把按钮一起擦掉。
++  const statEl = document.createElement('div');
++  statEl.style.whiteSpace = 'pre';
++  statEl.textContent = 'perf …';
++  el.appendChild(statEl);
++
++  // 调试盘旋入口：三个圈二选一，点中同一个再点一次退出。
++  // 容器照旧 pointer-events:none，只有按钮自己接事件——角标平时不该挡住画布。
++  const dbgEl = document.createElement('div');
++  dbgEl.style.cssText = 'display:flex;gap:4px;margin-top:4px';
++  dbgEl.hidden = true;
++  const orbitBtns = new Map();
++  for (const [key, label] of [['house', '环·主宅'], ['court', '环·庭院'], ['estate', '环·庄园']]) {
++    const b = document.createElement('button');
++    b.type = 'button';
++    b.textContent = label;
++    b.setAttribute('aria-pressed', 'false');
++    b.style.cssText = [
++      'pointer-events:auto',
++      'font:inherit',
++      'color:#e8f0ff',
++      'background:rgba(255,255,255,0.10)',
++      'border:1px solid rgba(255,255,255,0.22)',
++      'border-radius:4px',
++      'padding:2px 6px',
++      'cursor:pointer',
++      'text-shadow:none',
++    ].join(';');
++    b.addEventListener('click', (e) => {
++      e.stopPropagation();
++      orbitHandler?.(key);
++    });
++    orbitBtns.set(key, b);
++    dbgEl.appendChild(b);
++  }
++  el.appendChild(dbgEl);
++
+   // 挂在标题下方：标题是左上角的品牌块，角标放同一角会盖住它。
+   // 顶距按标题块高算：12px 顶距 + 小字 ~14px + h1（手机 20 / 桌面 26px）
+   // ≈ 56~62px，留 76px 让 h1 的下沿和角标之间有一道气口。
+   el.style.top = 'calc(env(safe-area-inset-top, 0px) + 76px)';
+   el.hidden = true;
+ 
+   let sum = 0;
+   let n = 0;
+   let worst = 0;
+   let sinceUpdate = 0;
+@@ -45,35 +87,54 @@ export function createPerfHud(opts = {}) {
+ 
+   function paint(renderer, governor) {
+     stats.fps = n ? +(1000 / (sum / n)).toFixed(0) : 0;
+     stats.avgMs = n ? +(sum / n).toFixed(1) : 0;
+     stats.p95Ms = worst;
+     stats.dpr = +(renderer.getPixelRatio()).toFixed(2);
+     stats.buf = `${renderer.domElement.width}×${renderer.domElement.height}`;
+     stats.drops = governor?.drops ?? 0;
+     // 隐藏时只更新数字不动 DOM：`?perf` 关掉之后角标还要给脚本读
+     if (el.hidden) return;
+-    el.textContent = `${String(stats.fps).padStart(2, ' ')} fps · ${stats.avgMs.toFixed(1)}ms (worst ${worst.toFixed(1)}) · dpr ${stats.dpr}\n${stats.buf} · 降档 ${stats.drops}${tag ? '\n' + tag : ''}`;
++    statEl.textContent = `${String(stats.fps).padStart(2, ' ')} fps · ${stats.avgMs.toFixed(1)}ms (worst ${worst.toFixed(1)}) · dpr ${stats.dpr}\n${stats.buf} · 降档 ${stats.drops}${tag ? '\n' + tag : ''}`;
+   }
+ 
+   // 打开的那一下不要等 500ms 的刷新窗：拿上一帧的引用立刻画一次
+   let lastRenderer = null;
+   let lastGov = null;
+   function setVisible(v) {
+     el.hidden = !v;
+     if (!el.hidden && lastRenderer && n) paint(lastRenderer, lastGov);
+   }
+ 
++  // 注册盘旋入口。传 null 收起按钮（场景还没建好 / 没有庄园时不该出现）。
++  function setOrbitHandler(fn) {
++    orbitHandler = typeof fn === 'function' ? fn : null;
++    dbgEl.hidden = !orbitHandler;
++  }
++
++  // 当前激活的圈（key），null = 不在盘旋。按钮状态由它同步，
++  // 不做成「点击后自己切」，切换失败的场景由 main.js 说了算。
++  function setOrbitActive(key) {
++    for (const [k, b] of orbitBtns) {
++      const on = k === key;
++      b.setAttribute('aria-pressed', String(on));
++      b.style.background = on ? 'rgba(120,180,255,0.42)' : 'rgba(255,255,255,0.10)';
++      b.style.borderColor = on ? 'rgba(150,200,255,0.75)' : 'rgba(255,255,255,0.22)';
++    }
++  }
++
+   return {
+     el,
+     stats,
+     setVisible,
++    setOrbitHandler,
++    setOrbitActive,
+     get visible() { return !el.hidden; },
+     toggle() { setVisible(el.hidden); },
+     tick(ms, renderer, governor) {
+       lastRenderer = renderer;
+       lastGov = governor;
+       // 切后台/首帧的长间隔不算负荷
+       if (ms > 0 && ms < 400) {
+         sum += ms;
+         n++;
+         if (ms > worst) worst = ms;

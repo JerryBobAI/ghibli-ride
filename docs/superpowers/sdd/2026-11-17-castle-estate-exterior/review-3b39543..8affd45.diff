@@ -1,0 +1,90 @@
+# Review package: 3b39543..HEAD
+
+## Commits
+8affd45 feat(estate): 台地标高接入 heightAt，庄园内排除农田与林地
+
+## Files changed
+ world.js | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+## Diff
+diff --git a/world.js b/world.js
+index 14bec9d..7205e20 100644
+--- a/world.js
++++ b/world.js
+@@ -1,20 +1,21 @@
+ // 吉卜力世界：一座长在山丘上的城堡，山脚的镇子、拼布农田、森林、湖与河谷。
+ //
+ // 和别的 demo 最大的不同是**物件密度**。一帧里要同时读到：
+ // 城堡的石缝、镇子的瓦顶、田地的拼块、森林的树冠、远山的雪线。
+ // 逐个建 Mesh 就是上万次 draw call——所以全部烤进带顶点色的 BufferGeometry，
+ // 一类东西一次 draw call。地形是极坐标网格（近处密、远处疏），
+ // 城堡/民居/树用「模板几何 + 实例变换」合批。
+ import * as THREE from 'three';
+ import { CLS } from './climate.js?v=20261119e';
+ import { buildYardGrass } from './yardGrass.js?v=20261130e';
++import { estateGroundAt, estateAt, estatePathAt } from './estate-data.js?v=20261130j';
+ 
+ // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
+ // 每个 addGeo 多传一个参数更不容易漏标。
+ let CUR_CLS = CLS.ground;
+ function setClass(c) { CUR_CLS = c; }
+ 
+ const TAU = Math.PI * 2;
+ const clamp = THREE.MathUtils.clamp;
+ const smoothstep = THREE.MathUtils.smoothstep;
+ 
+@@ -79,20 +80,23 @@ function segDist(px, pz, ax, az, bx, bz) {
+ }
+ function riverDist(x, z) {
+   let d = 1e9;
+   for (let i = 0; i < RIVER.length - 1; i++) {
+     d = Math.min(d, segDist(x, z, RIVER[i][0], RIVER[i][1], RIVER[i + 1][0], RIVER[i + 1][1]));
+   }
+   return d;
+ }
+ 
+ export function heightAt(x, z) {
++  // 庄园内按台地/坡道的解析标高覆盖自然坡；庄园外（返回 null）走原高度场。
++  const eg = estateGroundAt(x, z);
++  if (eg !== null) return eg;
+   const r = Math.hypot(x, z);
+   // 四层频率：5000m 的大地貌、1500m 的丘陵、500m 的坡坎、200m 的碎起伏。
+   // 只留两层地面会像一张揉皱的纸；补上中频才有「一片一片的坡」。
+   let h = 72
+     + (fbm(x * 0.00070 + 13.2, z * 0.00070 - 4.7, 4) - 0.5) * 175
+     + (fbm(x * 0.00190 - 7.1, z * 0.00190 + 2.3, 4) - 0.5) * 66
+     + (fbm(x * 0.00520 + 3.4, z * 0.00520 - 8.8, 4) - 0.5) * 26
+     + (fbm(x * 0.01400, z * 0.01400, 3) - 0.5) * 8;
+   // 城堡山：外圈是缓坡，顶上压平
+   const hw = 1 - smoothstep(r, 760, 1560);
+@@ -148,25 +152,29 @@ function fieldCell(gx, gz, o) {
+   // 早先留 40% 的空档，草地反而成了主角，田成了撒在草地上的色斑。
+   o.w = FCELL * (0.80 + r4 * 0.18);
+   o.d = FCELL * (0.78 + r1 * 0.20);
+   o.ci = Math.floor(r2 * FCOLS.length) % FCOLS.length;
+   return o;
+ }
+ 
+ // 林地掩码：低频噪声的高值区。地形着色与树的播撒共用同一个判据，
+ // 否则会出现「漆成深绿的地方一棵树没有、草地正中长出一片森林」。
+ function forestAt(x, z) {
++  // 庄园及其 12m 缓冲带内不铺林地，仪式步道沿途也不长树。
++  if (estateAt(x, z) > 0.01 || estatePathAt(x, z)) return 0;
+   return clamp((fbm(x * 0.0013 + 9.4, z * 0.0013 - 3.1, 3) - 0.55) * 4.6, 0, 1);
+ }
+ // 某点该不该铺农田（0~1）。半径两端渐隐、乘一层低频牧地噪声、
+ // 避开林地和陡坡——屋顶上不会长田，树荫下也不该。
+ function farmAt(x, z, ny, y) {
++  // 同上：庄园轮廓（含缓冲带）与仪式步道不铺农田。
++  if (estateAt(x, z) > 0.01 || estatePathAt(x, z)) return 0;
+   const r = Math.hypot(x, z);
+   // 外圈也要铺田：t=16~40 那段航线在 r≈2km，全是牧草地的话整段画面没有细节
+   const band = smoothstep(r, 190, 250) * (1 - smoothstep(r, 2450, 3100));
+   if (band <= 0.02 || y <= 12 || y >= 230) return 0;
+   const patchy = clamp((fbm(x * 0.0022 + 21.7, z * 0.0022 - 11.3, 3) - 0.12) * 3.2, 0, 1);
+   return band * patchy * (1 - forestAt(x, z)) * (1 - smoothstep(1 - ny, 0.34, 0.66));
+ }
+ 
+ // 返回命中田块（带 lx/lz 局部坐标），否则 null
+ function fieldAt(x, z, o = _fc) {

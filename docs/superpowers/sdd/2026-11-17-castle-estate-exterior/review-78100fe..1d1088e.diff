@@ -1,0 +1,191 @@
+# Review package: 78100fe..1d1088e
+
+## Commits
+1d1088e feat(estate): 主宅外景体量、屋顶、门廊与阳台
+
+## Files changed
+ estate.js           | 121 ++++++++++++++++++++++++++++++++++++++++++++++++++++
+ tools/estate-cam.js |   3 ++
+ 2 files changed, 124 insertions(+)
+
+## Diff
+diff --git a/estate.js b/estate.js
+index 12cdba6..0c3344a 100644
+--- a/estate.js
++++ b/estate.js
+@@ -227,26 +227,147 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
+       const y = -20 - Math.floor(i / 2) * 34;
+       const gy = groundAtSite(x, y);
+       H.cyl(B, 0.08, 0.12, 3.0, 6, x, gy + 1.5, y, P.barkDark);
+       H.setClass(CLS.accent);
+       H.addGeo(B, SPHERE, H.xf(x, gy + 3.1, y, 0, 0, 0, 0.22), P.gold);
+       H.setClass(CLS.wood);
+     }
+     H.setClass(CLS.stone);
+   }
+ 
++  function buildMainHouse() {
++    const b = BUILDINGS.find((v) => v.id === 'main');
++    const x0 = b.x;
++    const y0 = b.y;
++    const w = b.w;
++    const d = b.d;
++    const cx = x0 + w / 2;
++    const cy = y0 + d / 2;
++    const base = 128.5;
++
++    // 基座 + 墙 + 层间石带 + 檐口
++    H.setClass(CLS.stone);
++    boxL(w + 0.8, 0.8, d + 0.8, cx, base + 0.4, cy, P.stoneDeep);
++    boxL(w, 6.1, d, cx, base + 3.85, cy, jit(P.stoneWarm, 0.05));
++    boxL(w + 0.3, 0.22, d + 0.3, cx, base + 3.6, cy, P.trim);
++    boxL(w + 0.6, 0.35, d + 0.6, cx, base + 6.9, cy, P.trim);
++
++    // 双坡屋顶：脊沿 x，脊高 base+11.4，檐口 base+6.9
++    H.setClass(CLS.roof);
++    const half = 11.8;
++    const rise = 4.5;
++    const slabL = Math.hypot(half, rise);
++    const tilt = Math.atan2(rise, half);
++    for (const s of [-1, 1]) {
++      boxL(w + 1.6, 0.35, slabL, cx, base + 6.9 + rise / 2, cy + s * half / 2,
++        P.roofSlate, s * tilt);
++    }
++    boxL(w + 1.8, 0.6, 1.2, cx, base + 11.55, cy,
++      new THREE.Color(P.roofSlate).multiplyScalar(0.84).getHex());
++
++    // 两座烟囱
++    H.setClass(CLS.stone);
++    for (const x of [40, 70]) {
++      boxL(1.6, 4.6, 1.6, x, base + 12.2, cy, P.stoneDeep);
++      boxL(2.1, 0.35, 2.1, x, base + 14.6, cy, P.trim);
++    }
++
++    // 院子侧三扇老虎窗
++    for (const x of [44, 55, 66]) {
++      const z = 26.4;
++      const roofY = base + 11.4 - (z - cy) / half * rise;
++      H.setClass(CLS.stone);
++      boxL(3.2, 2.0, 2.2, x, roofY + 0.6, z, P.stoneWarm);
++      H.setClass(CLS.accent);
++      boxL(1.4, 1.2, 0.16, x, roofY + 0.9, z + 1.12, P.winDark);
++      H.setClass(CLS.roof);
++      boxL(3.8, 0.22, 2.8, x, roofY + 1.75, z, P.roofSlate, 0.25);
++    }
++
++    // 窗：正面（城堡侧）、背面（院子侧）、两侧
++    const winX = (x, y, ww, hh, sill, color) => {
++      H.setClass(CLS.accent);
++      boxL(ww, hh, 0.16, x, base + sill + hh / 2, y, color);
++      boxL(0.06, hh, 0.2, x, base + sill + hh / 2, y, P.trim);
++      H.setClass(CLS.stone);
++      boxL(ww + 0.34, 0.16, 0.24, x, base + sill + hh + 0.08, y, P.trim);
++      boxL(ww + 0.34, 0.16, 0.24, x, base + sill - 0.08, y, P.trim);
++    };
++    const winY = (x, y, ww, hh, sill, color) => {
++      H.setClass(CLS.accent);
++      boxL(0.16, hh, ww, x, base + sill + hh / 2, y, color);
++      boxL(0.2, hh, 0.06, x, base + sill + hh / 2, y, P.trim);
++      H.setClass(CLS.stone);
++      boxL(0.24, 0.16, ww + 0.34, x, base + sill + hh + 0.08, y, P.trim);
++      boxL(0.24, 0.16, ww + 0.34, x, base + sill - 0.08, y, P.trim);
++    };
++
++    for (const x of [38, 44, 64, 70]) winX(x, y0 - 0.06, 1.6, 1.6, 0.9, P.winDark);
++    for (const x of [38, 44, 60, 67, 73]) winX(x, y0 - 0.06, 1.5, 1.4, 4.4, P.winDark);
++    for (const x of [40, 52, 58, 66, 72]) winX(x, y0 + d + 0.06, 1.5, 1.5, 0.9,
++      x === 52 ? P.winWarm : P.winDark);
++    for (const x of [52, 60, 68, 74]) winX(x, y0 + d + 0.06, 1.4, 1.3, 4.4, P.winDark);
++    for (const y of [14, 20, 26]) {
++      winY(x0 - 0.06, y, 1.4, 1.5, 0.9, P.winDark);
++      winY(x0 + w + 0.06, y, 1.4, 1.5, 0.9, P.winDark);
++    }
++
++    // 主入口：2m 双开门 + 门廊 + 两级石阶
++    H.setClass(CLS.stone);
++    boxL(14, 0.35, 2.2, 55, base + 0.18, 6.9, P.stoneCool);
++    for (const x of [49, 61]) {
++      boxL(0.7, 4.0, 0.7, x, base + 2.0, 6.2, P.trim);
++      boxL(0.9, 0.3, 0.9, x, base + 4.05, 6.2, P.trim);
++    }
++    boxL(15, 0.3, 3.0, 55, base + 4.2, 7.0, P.roofSlate);
++    H.setClass(CLS.wood);
++    boxL(2.2, 2.9, 0.22, 54, base + 1.45, 7.92, P.barkDark);
++    H.setClass(CLS.accent);
++    boxL(0.14, 0.14, 0.1, 54.7, base + 1.45, 7.78, P.gold);
++    H.setClass(CLS.stone);
++    for (let i = 0; i < 2; i++) {
++      boxL(7.2, 0.18, 0.6, 55, base + 0.09 + i * 0.18, 5.5 + i * 0.55, P.stoneCool);
++    }
++
++    // 后廊/露台：14×4m 木 deck + 矮栏 + 玻璃门
++    H.setClass(CLS.wood);
++    boxL(14, 0.25, 4, 52, base + 0.22, 32, P.bark);
++    for (const x of [45, 59]) {
++      boxL(0.18, 0.9, 0.18, x, base + 0.7, 34, P.barkDark);
++    }
++    boxL(14, 0.12, 0.14, 52, base + 1.05, 34, P.barkDark);
++    H.setClass(CLS.accent);
++    boxL(2.4, 2.6, 0.2, 47.5, base + 1.3, 30.04, P.winWarm);
++    boxL(1.0, 2.6, 0.2, 45.7, base + 1.3, 30.04, P.winWarm);
++    boxL(1.0, 2.6, 0.2, 49.3, base + 1.3, 30.04, P.winWarm);
++    H.setClass(CLS.stone);
++    boxL(14.4, 0.22, 0.3, 52, base + 2.75, 30.1, P.trim);
++
++    // 2F 阳台：10×3m，位于主宅左后角（site x=35..45, y=30..33）
++    H.setClass(CLS.wood);
++    boxL(10, 0.25, 3, 40, base + 3.75, 31.5, P.bark);
++    for (const x of [35.2, 44.8]) {
++      boxL(0.18, 0.9, 0.18, x, base + 4.25, 33, P.barkDark);
++    }
++    boxL(10, 0.12, 0.14, 40, base + 4.6, 33, P.barkDark);
++    H.setClass(CLS.accent);
++    boxL(2.0, 2.2, 0.2, 37.5, base + 4.8, 30.04, P.winWarm);
++    H.setClass(CLS.stone);
++  }
++
+   buildPlatforms();
+   buildRetainingWalls();
+   buildTerraceStairs();
+   buildGates();
+   buildRoads();
+   buildApproach();
++  buildMainHouse();
+ 
+   H.setClass(CLS.stone);
+   const mesh = H.finish(B, MAT.v, 1.0015, outlineMat);
+   // finish 的描边壳按 batch 局部原点缩放。这个 batch 的 y 是绝对标高
+   // （118~143），1.0015 会把朝上的壳面抬高约 0.19m，正好盖住 0.12/0.14m
+   // 的路板与院铺——整片院子读成墨蓝。把几何压到基准标高再抬回 mesh，
+   // 同一处偏移量就只剩 1cm 量级。
+   const BASE_Y = 118;
+   mesh.geometry.translate(0, -BASE_Y, 0);
+   mesh.geometry.computeBoundingSphere();
+diff --git a/tools/estate-cam.js b/tools/estate-cam.js
+index d48ffcd..99d24ef 100644
+--- a/tools/estate-cam.js
++++ b/tools/estate-cam.js
+@@ -8,20 +8,23 @@
+ 
+   const pose = new URLSearchParams(location.search).get('pose') || 'overview';
+   const p = (x, y) => w.estate.siteToWorld(x, y);
+   const poses = {
+     overview: { eye: [55, 245], h: 190, look: [55, 55], lh: 122, fov: 52 },
+     // 站位贴到入口台阶脚下：y=-95 和 y=-52 都落在山脚镇子/林子里，视线全挡。
+     // 台阶外侧的世界散布要到 Task 8 才排除，这里先取最近的可视点。
+     gate: { eye: [55, -16], h: 139, look: [55, 8], lh: 130.5, fov: 58 },
+     court: { eye: [55, 88], h: 130.5, look: [55, 28], lh: 131, fov: 55 },
+     service: { eye: [55, 178], h: 132, look: [55, 112], lh: 119, fov: 55 },
++    // eye 抬高到台阶栏板以上：原来的 129.6/131.0 会让两根斜放的栏板横穿画面。
++    house: { eye: [55, 46], h: 135, look: [55, 12], lh: 134.0, fov: 55 },
++    patio: { eye: [55, 46], h: 133, look: [55, 26], lh: 132.5, fov: 60 },
+     aerial: { eye: [-35, 215], h: 210, look: [55, 55], lh: 120, fov: 50 },
+   };
+   const q = poses[pose] || poses.overview;
+   const e = p(...q.eye);
+   const t = p(...q.look);
+   d.camera.fov = q.fov;
+   d.camera.updateProjectionMatrix();
+   d.camera.position.set(e.x, q.h, e.z);
+   d.camera.lookAt(t.x, q.lh, t.z);
+   return new Promise((resolve) => setTimeout(() => resolve({
