@@ -598,7 +598,10 @@ boot(
     // 全场景都起边光，画面会变成一圈发光的贴纸。
     const backRim = {
       uSunW: { value: sunDir },
-      uRimCol: { value: new THREE.Vector3(1.0, 0.86, 0.62) },
+      // 暖金里掺一成天光蓝（1.0, 0.86, 0.62 → 0.95, 0.87, 0.70）：
+      // 边光只挂暖金时，阴影面是蓝紫、轮廓却是一圈纯橙，冷暖关系断了；
+      // 掺一点天光，边光才像阳光穿进大气后落在身上的颜色。
+      uRimCol: { value: new THREE.Vector3(0.95, 0.87, 0.70) },
       uRimK: { value: 1 },   // 运行时可关：调试/验收时要能干净地 A/B
       // 地面反射色：每帧按鸟脚下的地表反照率更新（world.bounceAt）
       uBounce: { value: new THREE.Vector3(0.20, 0.26, 0.14) },
@@ -1807,7 +1810,10 @@ boot(
       tip: toonC(0x4b8d82),
       // 身体顶点色渐变的两端（胸→背），同样按主角曝光压一档
       bodyCol: new THREE.Color(charCol(0xf7e8ca)),
-      backCol: new THREE.Color(charCol(0x4e8f7c)),
+      // 背面的青绿往湖蓝方向收一档（0x4e8f7c → 0x538c82）：原来的青绿
+      // 饱和度比环境里的湖水和远山都高，追尾机位里是一块自己发光的绿，
+      // 和背景脱开；偏蓝一点、降一点饱和，才像同一束天光下的羽毛。
+      backCol: new THREE.Color(charCol(0x538c82)),
       // 喙挂顶点色（见下方喙的梯度），颜色留在材质上，顶点色只做明暗乘子
       beak: toonC(0xe8a13f, { vertexColors: true }),
       leg: toonC(0xd89a52),
