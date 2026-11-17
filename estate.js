@@ -96,7 +96,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
         }
       }
     };
-    // 上边界：4m 挡土墙兼院墙，中间切 6m 主门洞。
+    // 上边界：4m 挡土墙兼院墙，中间切 6.4m 主门洞（净宽同拱券 51.8..58.2）。
     edgeWall('x', 0, 0, SITE.w, () => 132.2, [[51.8, 58.2]]);
     // 左右侧墙：台面以上 2.2m，墙脚贴地形下探；下层留服务门 / 车行口。
     edgeWall('z', 0, 0, SITE.d, (y) => terraceHeightAt(y) + 2.2, [[126, 132]]);
