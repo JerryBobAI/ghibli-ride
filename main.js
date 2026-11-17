@@ -8971,17 +8971,36 @@ boot(
 
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
+  // 噪声底三档：white 给雨/水/脚步，brown 给低频厚度，pink（1/f）给风。
+  // 风必须用粉噪：白噪的谱密度是平的，滤成带通之后仍是一条「嘶——」；
+  // 粉噪每倍频程降 3dB，同样的带通下才是「呼——」的听感。
   // 4 秒的噪声底：loop 点落在首尾相接处，4 秒足够长到听不出周期。
+  // 粉噪低频多，4 秒循环会有一次可闻的「周期起伏」，所以风那一路给 8 秒。
   // 不追求可复现——这层不进任何验收口径，和截图时间轴无关。
-  const noise = (brown) => {
-    const len = Math.floor(ctx.sampleRate * 4);
+  const noise = (kind, sec = 4) => {
+    const brown = kind === 'brown' || kind === true;
+    const pink = kind === 'pink';
+    const len = Math.floor(ctx.sampleRate * sec);
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = buf.getChannelData(0);
     let last = 0;
+    // Paul Kellet 三极点近似（1/f），几行就够，不必逐采样做 FFT
+    let b0 = 0, b1 = 0, b2 = 0;
     for (let i = 0; i < len; i++) {
       const w = Math.random() * 2 - 1;
       if (brown) { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.2; }
-      else d[i] = w;
+      else if (pink) {
+        b0 = 0.99765 * b0 + w * 0.0990460;
+        b1 = 0.96300 * b1 + w * 0.2965164;
+        b2 = 0.57000 * b2 + w * 1.0526913;
+        d[i] = (b0 + b1 + b2 + w * 0.1848) * 0.11;
+      } else d[i] = w;
+    }
+    // 粉噪按峰值归一：公式的绝对量随实现浮动，不归一的话增益映射没法按「层」调
+    if (pink) {
+      let mx = 0;
+      for (let i = 0; i < len; i++) mx = Math.max(mx, Math.abs(d[i]));
+      if (mx > 0) for (let i = 0; i < len; i++) d[i] *= 0.8 / mx;
     }
     return buf;
   };
@@ -9005,15 +9024,38 @@ boot(
 
     const white = noise(false);
     const brown = noise(true);
+    const pink = noise('pink', 8);
     stepNoise = white;
 
+    // 风的「呼」是**窄带共鸣 + 慢速游走 + 呼吸**，不是一条宽带白噪。
+    // 旧写法是白噪过 Q=0.8 的带通（中心 260~900Hz），听起来就是「嘶——」：
+    // 带通太宽，白噪的裙边一直铺到 2kHz 以上，而且中心频率再高也只是同一条
+    // 嘶声换音高。现在：
+    //   ① 声源换粉噪（1/f），同样的带通下低频更厚、高频更少；
+    //   ② Q 提到 1.4，带通变窄 → 有「空腔/呼呼」的共鸣感，而不是一层噪声；
+    //   ③ 后面串一个 1.2kHz 低通，把带通裙边彻底砍掉（这一刀去的就是「嘶」）；
+    //   ④ 增益上挂两个不成倍数的 LFO（0.83 / 0.31Hz）→ 呼吸起伏，
+    //      人耳读到的「风在吹」主要来自这个慢调制，不是来自噪声本身。
     windBP = ctx.createBiquadFilter();
     windBP.type = 'bandpass';
-    windBP.frequency.value = 360;
-    windBP.Q.value = 0.8;
+    windBP.frequency.value = 240;
+    windBP.Q.value = 1.4;
+    const windLP = ctx.createBiquadFilter();
+    windLP.type = 'lowpass';
+    windLP.frequency.value = 1200;
+    const windAM = ctx.createGain();
+    windAM.gain.value = 1;
+    for (const [f, depth] of [[0.83, 0.13], [0.31, 0.09]]) {
+      const osc = ctx.createOscillator();
+      osc.frequency.value = f;
+      const depthGain = ctx.createGain();
+      depthGain.gain.value = depth;
+      osc.connect(depthGain).connect(windAM.gain);
+      osc.start();
+    }
     windMid = ctx.createGain();
     windMid.gain.value = 0;
-    loopSource(white).connect(windBP).connect(windMid).connect(master);
+    loopSource(pink).connect(windBP).connect(windLP).connect(windAM).connect(windMid).connect(master);
 
     const lowLP = ctx.createBiquadFilter();
     lowLP.type = 'lowpass';
@@ -9022,12 +9064,16 @@ boot(
     windLow.gain.value = 0;
     loopSource(brown).connect(lowLP).connect(windLow).connect(master);
 
+    // 高速的「空气撕裂」层：也换粉噪、门槛抬到 3.2kHz。
+    // 旧版这层是白噪高通 2.6k，任何时候只要油门大就「嘶」——用户听到的
+    // 噪音感有一半是它。现在只在明显快过巡航时露一点，而且用粉噪，
+    // 3.2k 以上本来就稀疏，读起来像「气流」不像「静电」。
     const highHP = ctx.createBiquadFilter();
     highHP.type = 'highpass';
-    highHP.frequency.value = 2600;
+    highHP.frequency.value = 3200;
     windHigh = ctx.createGain();
     windHigh.gain.value = 0;
-    loopSource(white).connect(highHP).connect(windHigh).connect(master);
+    loopSource(pink).connect(highHP).connect(windHigh).connect(master);
 
     const rainHP = ctx.createBiquadFilter();
     rainHP.type = 'highpass';
@@ -9169,12 +9215,16 @@ boot(
     const base = spdK * wind * altK * phaseK * gust;
 
     set(master.gain, 0.45 * vol);
-    set(windMid.gain, clamp(base * 0.50, 0, 1));
-    set(windLow.gain, clamp(base * 0.75, 0, 1));
-    // 细嘶只留给高速段：低速时出现会读成「沙沙的底噪」
-    set(windHigh.gain, clamp((spdK - 0.6) * 0.35 * wind * gust, 0, 1));
-    // 中心频率 260Hz（慢）→ 900Hz（快），这是「越飞越快」最主要的听感线索
-    set(windBP.frequency, 260 + 640 * clamp((spdK - 0.4) / 1.8, 0, 1));
+    // 中频（呼）给足、低频只做「有体量」的暗示：手机上 200Hz 以下几乎
+    // 放不出来，旧版把 0.75 的权重压在低频上，实际听到的只剩那层嘶。
+    set(windMid.gain, clamp(base * 0.62, 0, 1));
+    set(windLow.gain, clamp(base * 0.55, 0, 1));
+    // 空气层只在明显快过巡航时才露：门槛从 0.6 抬到 1.0、上限压到 0.16
+    set(windHigh.gain, clamp((spdK - 1.0) * 0.16 * wind * gust, 0, 1));
+    // 中心频率 190Hz（慢）→ 610Hz（快），再叠一层十几秒周期的游走：
+    // 固定中心频率会被听成「一条音高」，风自己要会换调。
+    const wander = 1 + 0.14 * Math.sin(gt * 0.37 + 1.3) + 0.07 * Math.sin(gt * 0.91);
+    set(windBP.frequency, (190 + 420 * clamp((spdK - 0.4) / 1.8, 0, 1)) * wander);
 
     set(rainGain.gain, clamp((p?.rain ?? 0) * 1.0, 0, 1));
     set(snowGain.gain, clamp((p?.snowfall ?? 0) * 0.25, 0, 1));
