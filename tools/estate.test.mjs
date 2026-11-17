@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  SITE, SITE_CENTER, ESTATE_Y, siteToWorld, worldToSite,
+  terraceHeightAt, estateGroundAt, estateAt, estateContains,
+  estateTopAtSite, estateBlocked,
+  BUILDINGS, DOORS, ROADS, TERRACES, TERRACE_STAIRS, ENTRY_STAIR,
+  COURTYARD, WELL, PERGOLA, BENCHES, FRUIT_TREES, WATER_TOWER,
+  GATES, WALL_BANDS, OPENINGS, OBSTACLES,
+} from '../estate-data.js';
+
+const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
+const g = (x, y) => { const p = siteToWorld(x, y); return estateGroundAt(p.x, p.z); };
+const a = (x, y) => { const p = siteToWorld(x, y); return estateAt(p.x, p.z); };
+const c = (x, y, m = 0) => { const p = siteToWorld(x, y); return estateContains(p.x, p.z, m); };
+const polar = (r, deg) => {
+  const t = deg * Math.PI / 180;
+  return { x: Math.cos(t) * r, z: Math.sin(t) * r };
+};
+
+test('场地映射：中心/上边界/下边界的半径正确', () => {
+  const c = siteToWorld(55, 77.5);
+  near(c.x, SITE_CENTER.x, 1e-6);
+  near(c.z, SITE_CENTER.z, 1e-6);
+
+  for (const [y, r] of [[0, SITE.topR], [77.5, SITE.centerR], [155, SITE.bottomR]]) {
+    const p = siteToWorld(55, y);
+    near(Math.hypot(p.x, p.z), r, 0.02);
+  }
+});
+
+test('siteToWorld / worldToSite 往返', () => {
+  for (const [x, y] of [[0, 0], [110, 0], [0, 155], [110, 155], [55, 77.5], [33, 8], [106, 114]]) {
+    const p = siteToWorld(x, y);
+    const q = worldToSite(p.x, p.z);
+    near(q.x, x, 1e-9);
+    near(q.y, y, 1e-9);
+  }
+});
+
+test('院子是一整块平平台，只有入口坡道有高差', () => {
+  near(terraceHeightAt(0), ESTATE_Y);
+  near(terraceHeightAt(77.5), ESTATE_Y);
+  near(terraceHeightAt(155), ESTATE_Y);
+
+  near(g(55, 20), ESTATE_Y);
+  near(g(55, 70), ESTATE_Y);
+  near(g(55, 120), ESTATE_Y);
+  near(g(5, 150), ESTATE_Y);
+  // 入口大台阶：y=-11 -> ESTATE_Y-2.2（墙外自然地面 67.8），y=0 -> ESTATE_Y。
+  near(g(55, -5.5), ESTATE_Y - 1.1);
+  assert.equal(g(55, 200), null);
+});
+
+test('庄园搬到风车前空地：256°、中心半径 1050m、平台 70m', () => {
+  near(SITE.angle, 256 * Math.PI / 180);
+  assert.equal(SITE.centerR, 1050);
+  assert.equal(SITE.topR, 972.5);
+  assert.equal(SITE.bottomR, 1127.5);
+  assert.equal(ESTATE_Y, 70);
+  // 风车（252°/880m）留在顶墙外，不压建筑也不压院子。
+  const wm = polar(880, 252);
+  assert.equal(estateContains(wm.x, wm.z, 0), false);
+});
+
+test('主宅放大到 52×28、檐口 9.3m、脊 14.5m', () => {
+  const m = BUILDINGS.find((b) => b.id === 'main');
+  assert.equal(m.w, 52);
+  assert.equal(m.d, 28);
+  assert.equal(m.wallH, 9.3);
+  assert.equal(m.roofH, 5.2);
+  near(terraceHeightAt() + m.wallH, ESTATE_Y + 9.3);
+  near(terraceHeightAt() + m.wallH + m.roofH, ESTATE_Y + 14.5);
+  assert.equal(m.top, ESTATE_Y + 17.2, '顶取烟囱帽，不是屋脊');
+});
+
+test('庄园缓冲：内部 1、12m 外 0、边界连续', () => {
+  assert.equal(a(55, 77.5), 1);
+  assert.equal(a(55, 77.5 + 155 + 20), 0);
+  assert.equal(c(55, 77.5, 0), true);
+  assert.equal(c(55, -5, 0), false);
+});
+
+test('建筑都在庄园内且互不重叠', () => {
+  for (const b of BUILDINGS) {
+    assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.w <= SITE.w && b.y + b.d <= SITE.d, `${b.id} 越界`);
+  }
+  for (let i = 0; i < BUILDINGS.length; i++) {
+    for (let j = i + 1; j < BUILDINGS.length; j++) {
+      const a = BUILDINGS[i], b = BUILDINGS[j];
+      const overlap = a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.d && a.y + a.d > b.y;
+      assert.equal(overlap, false, `${a.id} 与 ${b.id} 重叠`);
+    }
+  }
+});
+
+test('门锚点：外侧在墙外、内侧在建筑内、atLocal 在墙上', () => {
+  const byId = Object.fromEntries(BUILDINGS.map((b) => [b.id, b]));
+  const rect = (b) => ({ x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.d });
+  const inside = (p, r) => p[0] > r.x0 && p[0] < r.x1 && p[1] > r.y0 && p[1] < r.y1;
+  const outside = (p, r) => p[0] < r.x0 || p[0] > r.x1 || p[1] < r.y0 || p[1] > r.y1;
+  for (const d of DOORS) {
+    const b = byId[d.building];
+    const r = rect(b);
+    assert.ok(outside(d.outsideSite, r), `${d.id} outsideSite 在建筑内`);
+    assert.ok(inside(d.insideLocal.map((v, i) => [b.x, b.y][i] + v), r), `${d.id} insideLocal 在建筑外`);
+    const lx = b.x + d.atLocal[0], ly = b.y + d.atLocal[1];
+    const onEdge = (Math.abs(lx - r.x0) < 1e-6 || Math.abs(lx - r.x1) < 1e-6
+      || Math.abs(ly - r.y0) < 1e-6 || Math.abs(ly - r.y1) < 1e-6);
+    assert.ok(onEdge, `${d.id} atLocal 不在墙上`);
+  }
+});
+
+test('屋面高度：建筑内返回顶、院子返回 -1e9', () => {
+  // 主宅顶取烟囱帽（ESTATE_Y + 16.75 + 0.175），不是屋脊：飞行净空要按最高构件算。
+  near(estateTopAtSite(55, 19), ESTATE_Y + 17.2);
+  near(estateTopAtSite(19, 59), ESTATE_Y + 10.1);
+  near(estateTopAtSite(93, 58), ESTATE_Y + 7.1);
+  near(estateTopAtSite(28, 109), ESTATE_Y + 6.0);
+  near(estateTopAtSite(53, 110.5), ESTATE_Y + 4.7);
+  near(estateTopAtSite(66, 110), ESTATE_Y + 10.5);
+  assert.equal(estateTopAtSite(55, 63), -1e9);
+});
+
+test('碰撞：建筑/院墙/挡土墙挡路，门洞与台阶可过', () => {
+  const at = (x, y) => {
+    const p = siteToWorld(x, y);
+    return estateBlocked(p.x, p.z);
+  };
+  assert.equal(at(55, 19), true, '主宅内');
+  assert.equal(at(55, 60), false, '院子中间');
+  assert.equal(at(30, 0), true, '上院墙');
+  assert.equal(at(55, 0), false, '主门洞');
+  assert.equal(at(30, 42), false, '原 4m 挡土墙已拆，平地可走');
+  assert.equal(at(55, 45), false, '平平台可走');
+  assert.equal(at(20, 90), false, '下院也是平地可走');
+  assert.equal(at(0, 129), false, '左服务门');
+  assert.equal(at(110, 128), false, '右车行口');
+  assert.equal(at(55, 155), true, '下院墙');
+  assert.equal(at(WELL.x, WELL.y), true, '井');
+  assert.equal(at(55, -20), false, '庄园外');
+});
+
+test('数据表完整、尺寸与 spec 一致', () => {
+  assert.equal(TERRACES.length, 1);
+  assert.equal(TERRACE_STAIRS.length, 0);
+  assert.equal(ENTRY_STAIR.steps, 8);
+  assert.equal(COURTYARD.w, 40);
+  assert.equal(COURTYARD.d, 30);
+  assert.equal(PERGOLA.posts.length, 4);
+  assert.equal(BENCHES.length, 2);
+  assert.equal(FRUIT_TREES.length, 4);
+  assert.equal(WATER_TOWER.r, 3);
+  assert.ok(GATES.length >= 3);
+  assert.equal(WALL_BANDS.length, 4);
+  assert.equal(Object.keys(OPENINGS).length, 3);
+  assert.ok(OBSTACLES.length >= 10);
+  assert.ok(ROADS.length >= 6);
+});

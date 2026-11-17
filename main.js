@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130i';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130u';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261130k';
+import { buildWorld } from './world.js?v=20261130u';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -3881,6 +3881,49 @@ boot(
     // 不是「开」的选择。自由视野里按 W 是鸟加速，机位留在原地看它飞走——
     // 想回到鸟身上按 I 或右上角那颗「跟随」按钮，不靠按驾驶键顺手触发。
     let followCam = true;
+
+    // ── 调试盘旋 ────────────────────────────────────────────────
+    // FPS 角标上的三个入口：两个小圈（主宅 / 院子）+ 一个大圈（整座庄园）。
+    // 只给看房子用——开启时相机每帧覆盖，鸟照常自己飞；再点同一个圈退出。
+    // 圆心和看点都是站点坐标（x 沿 120° 切线、y 沿 210° 径向），
+    // 在 world.estate.siteToWorld 里换成世界坐标；ry 是看点标高。
+    const DEBUG_ORBITS = {
+      // 半径要够大，房子才不会被压成一张远景色块（主宅 44×22m，r=62 时
+      // 立面和坡屋顶各占画面一成多，比墙外的小红房子明显大）。
+      // 机位高度都按「院子上面多少米」算：庄园搬到风车前空地后平台只有 70m，
+      // 原来按 128.5m 写的绝对值会直接飞进云里。
+      // estate 圈的看点前移到院子（y=55），否则门一侧会把主宅切出画面。
+      // 主宅檐口 71.3、屋脊 76.5；第四个圈再退到庄园外围（r=175）。
+      house: { site: [55, 19], look: [55, 19], r: 84, y: 115.5, ry: 81.5, speed: 0.14 },
+      court: { site: [55, 70], look: [55, 60], r: 64, y: 113.5, ry: 76.5, speed: 0.16 },
+      estate: { site: [55, 70], look: [55, 52], r: 125, y: 153.5, ry: 76.5, speed: 0.08 },
+      wide: { site: [55, 77.5], look: [55, 60], r: 175, y: 181.5, ry: 73.5, speed: 0.06 },
+    };
+    let debugOrbit = null;
+    // 返回当前生效的圈（null = 已退出）。没有庄园时返回 null，按钮点了等于没点。
+    function startDebugOrbit(key) {
+      const preset = DEBUG_ORBITS[key];
+      if (!preset) return null;
+      if (debugOrbit && debugOrbit.key === key) {
+        debugOrbit = null;
+        return null;
+      }
+      const est = world.estate;
+      if (!est || !est.siteToWorld) return null;
+      const c = est.siteToWorld(preset.site[0], preset.site[1]);
+      const l = est.siteToWorld(preset.look[0], preset.look[1]);
+      // 起始方位取当前机位相对圆心的方位：从跟随 / 自由切过来时镜头顺着接上，
+      // 不先跳到某个固定角度。
+      const a0 = Math.atan2(camera.position.z - c.z, camera.position.x - c.x);
+      debugOrbit = {
+        key,
+        cx: c.x, cz: c.z,
+        lookX: l.x, lookZ: l.z, lookY: preset.ry,
+        r: preset.r, y: preset.y, speed: preset.speed,
+        a: Number.isFinite(a0) ? a0 : 0,
+      };
+      return key;
+    }
     let freeYaw = 0;
     let freePitch = 0;
     const freePos = new THREE.Vector3();
@@ -7578,7 +7621,17 @@ boot(
       // 挂在鸟的正后方。这条路成立的前提是航线本身「朝城堡飞」——
       // 相机与切线平行，所以只有航线指向城堡时，城堡才落在鸟的背后。
       // 略向右 3 个单位错开正中，得到 3/4 后侧视角，翼面和身体不会互相重叠。
-      if (followCam) {
+      if (debugOrbit) {
+        // 调试盘旋：圆心固定，相机按固定角速度绕圈，视线永远落在圆心上方
+        // 的看点上。dt=0（截图路径）不推进，画面仍是 t 的纯函数。
+        if (dt > 0) debugOrbit.a += dt * debugOrbit.speed;
+        camera.position.set(
+          debugOrbit.cx + Math.cos(debugOrbit.a) * debugOrbit.r,
+          debugOrbit.y,
+          debugOrbit.cz + Math.sin(debugOrbit.a) * debugOrbit.r,
+        );
+        camera.lookAt(debugOrbit.lookX, debugOrbit.lookY, debugOrbit.lookZ);
+      } else if (followCam) {
         // 机位基：空中沿航线（与原来逐像素一致），落地切到「固定朝向」。
         // 鸟在院子里会转圈，相机要是跟着它的机头转，画面就成了绕着鸟公转；
         // 落地之后该是「一架架好的摄影机」，只跟位置不跟朝向。
@@ -7969,7 +8022,16 @@ boot(
       // 远处建筑就永远是一团糊——观察权和电影感在这里选观察权。
       if (ctx.pipeline) {
         const dp = ctx.pipeline.dofPass;
-        if (followCam) {
+        if (debugOrbit) {
+          // 盘旋是「看房子」：焦点落在圆心的看点上，光圈收到几乎全清晰
+          // （同自由视野）——房子正好在焦平面，其余也该看清。
+          ctx.pipeline.setFocus(Math.max(4, Math.hypot(
+            camera.position.x - debugOrbit.lookX,
+            camera.position.y - debugOrbit.lookY,
+            camera.position.z - debugOrbit.lookZ,
+          )));
+          if (dp) ctx.pipeline.setAperture(3.6e-6 * 0.12);
+        } else if (followCam) {
           ctx.pipeline.setFocus(Math.max(4, camera.position.distanceTo(bird.position)));
           if (dp) {
             const zoomIn = THREE.MathUtils.clamp((TUNING.fovBase - camera.fov) / 22, 0, 1);
@@ -8116,6 +8178,14 @@ boot(
       syncRingBtns();
       ringBtnTimer = setInterval(syncRingBtns, 400);
     }
+    // ── 盘旋调试入口（同一排按钮，跟在选圈后面）──────────────────
+    // 四个圈：主宅 / 庭院 / 庄园 / 周边。点同一个再点一次退出；
+    // 按钮的激活态以 startDebugOrbit 的返回值为准（没有庄园时点不动）。
+    // 和选圈共用 perf.js 的 addAction 那一排，不另开一行——角标本来就小。
+    ctx.perfHud?.setOrbitHandler((key) => {
+      const active = startDebugOrbit(key);
+      ctx.perfHud.setOrbitActive(active);
+    });
     window.__world = world;
     // 季节 uniform 的对外把手：截图/调试可以直接推值，不必改代码等重编译
     window.__worldUniforms = world.uniforms;

@@ -8,6 +8,11 @@
 import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
 import { buildYardGrass } from './yardGrass.js?v=20261130e';
+import {
+  estateGroundAt, estateAt,
+  estateContains, terraceHeightAt,
+} from './estate-data.js?v=20261130u';
+import { buildEstate } from './estate.js?v=20261130u';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -86,6 +91,9 @@ function riverDist(x, z) {
 }
 
 export function heightAt(x, z) {
+  // 庄园内按台地/坡道的解析标高覆盖自然坡；庄园外（返回 null）走原高度场。
+  const eg = estateGroundAt(x, z);
+  if (eg !== null) return eg;
   const r = Math.hypot(x, z);
   // 四层频率：5000m 的大地貌、1500m 的丘陵、500m 的坡坎、200m 的碎起伏。
   // 只留两层地面会像一张揉皱的纸；补上中频才有「一片一片的坡」。
@@ -155,11 +163,15 @@ function fieldCell(gx, gz, o) {
 // 林地掩码：低频噪声的高值区。地形着色与树的播撒共用同一个判据，
 // 否则会出现「漆成深绿的地方一棵树没有、草地正中长出一片森林」。
 function forestAt(x, z) {
+  // 庄园及其 12m 缓冲带内不铺林地。
+  if (estateAt(x, z) > 0.01) return 0;
   return clamp((fbm(x * 0.0013 + 9.4, z * 0.0013 - 3.1, 3) - 0.55) * 4.6, 0, 1);
 }
 // 某点该不该铺农田（0~1）。半径两端渐隐、乘一层低频牧地噪声、
 // 避开林地和陡坡——屋顶上不会长田，树荫下也不该。
 function farmAt(x, z, ny, y) {
+  // 同上：庄园轮廓（含缓冲带）不铺农田。
+  if (estateAt(x, z) > 0.01) return 0;
   const r = Math.hypot(x, z);
   // 外圈也要铺田：t=16~40 那段航线在 r≈2km，全是牧草地的话整段画面没有细节
   const band = smoothstep(r, 190, 250) * (1 - smoothstep(r, 2450, 3100));
@@ -371,6 +383,67 @@ function archGeo(w, h, depth) {
     s.closePath();
     g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 8 });
     archCache.set(k, g);
+  }
+  return g;
+}
+
+// 拱形轮廓，**逆时针**——给 Shape 当洞用。archGeo 是实心面板，
+// 当门用只能贴在墙面上；要挖出真门洞得走 Shape.holes。
+function archHolePath(w, h, y0) {
+  const r = w / 2;
+  const p = new THREE.Path();
+  p.moveTo(-r, y0);
+  p.lineTo(r, y0);
+  p.lineTo(r, y0 + h - r);
+  p.absarc(0, y0 + h - r, r, 0, Math.PI, false);
+  p.lineTo(-r, y0);
+  p.closePath();
+  return p;
+}
+
+// 门楼：矩形外轮廓 + 拱形穿透洞，沿 +z 挤出后径向居中。
+// 以前的写法是实心盒子 + 一块 archGeo 面板，面板整个埋在实心体里，
+// 门就读成了一堵空白墙（拱面板半径 149，盒子占 r139~161）。
+const gateHouseCache = new Map();
+function gateHouseGeo(w, h, depth, openW, openH, openY) {
+  const k = `${w}|${h}|${depth}|${openW}|${openH}|${openY}`;
+  let g = gateHouseCache.get(k);
+  if (!g) {
+    const hw = w / 2;
+    const s = new THREE.Shape();
+    s.moveTo(-hw, 0);
+    s.lineTo(-hw, h);
+    s.lineTo(hw, h);
+    s.lineTo(hw, 0);
+    s.closePath();
+    s.holes.push(archHolePath(openW, openH, openY));
+    g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 10 });
+    g.translate(0, 0, -depth / 2);
+    gateHouseCache.set(k, g);
+  }
+  return g;
+}
+
+// 门洞外沿的石材拱边：外拱挖内拱，薄薄一层贴在外立面上。
+// 外拱底边比门洞底低 m，藏住接缝，不会露出一道横缝。
+const archFrameCache = new Map();
+function archFrameGeo(iw, ih, y0, m, depth) {
+  const k = `${iw}|${ih}|${y0}|${m}|${depth}`;
+  let g = archFrameCache.get(k);
+  if (!g) {
+    const ow = iw + 2 * m;
+    const ob = y0 - m;           // 外拱底（略低于门槛）
+    const ot = y0 + ih + m;      // 外拱顶
+    const or = ow / 2;
+    const s = new THREE.Shape();
+    s.moveTo(-or, ob);
+    s.lineTo(-or, ot - or);
+    s.absarc(0, ot - or, or, Math.PI, 0, true);
+    s.lineTo(or, ob);
+    s.closePath();
+    s.holes.push(archHolePath(iw, ih, y0));
+    g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 10 });
+    archFrameCache.set(k, g);
   }
   return g;
 }
@@ -897,7 +970,18 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       for (let j = 0; j <= SEG; j++) {
         const a = (j / SEG) * TAU;
         const x = Math.cos(a) * r, z = Math.sin(a) * r;
-        pos.push(x, heightAt(x, z), z);
+        // 宫内地形的取高不能跟台板面持平：heightAt 在宫内返回台地/坡道标高，
+        // 与 0.6m 台板顶面共面会逐面 z-fighting，楼梯坡道段还会从下方台板里
+        // 穿出来（实测高出 3~4m，截图上是横穿院子的绿色楔形）。地形网格压到
+        // 「覆盖该点的台板顶面」以下 0.5m，正好躺在 0.6m 台板厚度里；
+        // heightAt 本身不变（骑手走的是台板面）。
+        let y = heightAt(x, z);
+        if (estateContains(x, z)) {
+          // 院子已压成一整块平平台，边界上不再有台地硬台阶，也就不需要
+          // 提前降坡的 8m 缓冲带。地形仍压到台板顶面以下 0.5m 防共面闪烁。
+          y = terraceHeightAt() - 0.5;
+        }
+        pos.push(x, y, z);
       }
     }
     // 绕序决定法线朝上还是朝下。极坐标里「环内角 + 环外角」的先后一写反，
@@ -1337,6 +1421,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
   const WALL_R = 150;
   const WALL_H = 26;
   const KEEP_Y = PLATEAU_Y;
+  // 城门方位。门楼在 §8 才建，但墙芯在这里就得先让开——否则墙的石层会
+  // 正好堵在拱洞里，从外面看是一堵插进来的石墙，门洞等于白挖。
+  const CASTLE_GATE_A = Math.PI * 0.25;
+  const nearGate = (a, w) => Math.abs(((a - CASTLE_GATE_A + Math.PI * 3) % TAU) - Math.PI) < w;
   let keepTop = KEEP_Y;
   // 城堡的三维占位（自动避让用）。只收「高过净空带」的体量：主堡、八座角塔、
   // 城墙环——院子里的井/马厩/民居、镇上的房子、树和风车都在 55m 净空带以下，
@@ -1368,6 +1456,9 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     const courseH = 6.2;
     for (let i = 0; i < N; i++) {
       const a = (i / N) * TAU;
+      // 门楼那三跨的墙芯让开（门楼宽 34m ≈ ±0.113rad；取 0.13 正好吃掉 11–13 跨，
+      // 留下的最边上一跨已经落在门洞两侧的实心墩身后面）
+      if (nearGate(a, 0.13)) continue;
       const cx = Math.cos(a) * WALL_R, cz = Math.sin(a) * WALL_R;
       const tx = -Math.sin(a), tz = Math.cos(a);
       const ry = -a + Math.PI / 2;
@@ -1644,15 +1735,36 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     const B = newBatch();
     const gateA = Math.PI * 0.25;
     const gx = Math.cos(gateA) * WALL_R, gz = Math.sin(gateA) * WALL_R;
-    box(B, 34, 40, 22, gx, KEEP_Y + 22, gz, -gateA + Math.PI / 2, P.stoneWarm);
-    box(B, 38, 1.6, 25, gx, KEEP_Y + 42.4, gz, -gateA + Math.PI / 2, P.trim);
-    addGeo(B, archGeo(14, 22, 1.4), xf(gx * 0.995, KEEP_Y + 6, gz * 0.995, 0, Math.PI / 2 - gateA), P.winDark);
-    addGeo(B, archGeo(16.5, 24, 1.0), xf(gx * 0.99, KEEP_Y + 5.4, gz * 0.99, 0, Math.PI / 2 - gateA), P.trim);
+    // 门楼本体是带真门洞的挤出体：34×40×22，中间一口气挖穿 14 宽、24 高的拱门。
+    // 洞底与门楼底面同高（正对城墙外的石台肩），洞顶离檐口还有 16m。
+    const gateRy = Math.PI / 2 - gateA;
+    addGeo(B, gateHouseGeo(34, 40, 22, 14, 24, 0),
+      xf(gx, KEEP_Y + 2, gz, 0, gateRy), P.stoneWarm);
+    box(B, 38, 1.6, 25, gx, KEEP_Y + 42.4, gz, gateRy, P.trim);
+    // 外立面的石材拱边（外拱 18 宽，内拱贴着门洞 14）
+    addGeo(B, archFrameGeo(14.06, 24.06, 0, 1.97, 1.4),
+      xf(Math.cos(gateA) * (WALL_R + 11.1), KEEP_Y + 2, Math.sin(gateA) * (WALL_R + 11.1), 0, gateRy), P.trim);
+    // 门扇：靠外立面 4m 处。放太深会整天在阴影里，木色被天光染成深蓝，
+    // 门洞又读成一个空洞。
+    addGeo(B, archGeo(13.4, 23, 0.5),
+      xf(Math.cos(gateA) * (WALL_R + 6.5), KEEP_Y + 2.4, Math.sin(gateA) * (WALL_R + 6.5), 0, gateRy), P.bark);
+    // 门扇上的两道铁箍：远看是一条淡淡的横线，近看才认出是包铁的门
+    box(B, 12.9, 0.35, 0.7, Math.cos(gateA) * (WALL_R + 6.8), KEEP_Y + 8.0, Math.sin(gateA) * (WALL_R + 6.8), gateRy, P.trim);
+    box(B, 12.9, 0.35, 0.7, Math.cos(gateA) * (WALL_R + 6.8), KEEP_Y + 17.5, Math.sin(gateA) * (WALL_R + 6.8), gateRy, P.trim);
+    // 门槛石：路面顶 1.1，门洞底 2.0，垫一块把台阶抹平
+    box(B, 14.2, 1.4, 3.4, Math.cos(gateA) * (WALL_R + 9.4), KEEP_Y + 1.2, Math.sin(gateA) * (WALL_R + 9.4), gateRy, P.roadEdge);
     for (const s of [-1, 1]) {
       addTower(B, gx + Math.cos(gateA + Math.PI / 2) * 19 * s, gz + Math.sin(gateA + Math.PI / 2) * 19 * s,
         KEEP_Y + 5, 8.5, [{ h: 48, shrink: 0.9 }], { roofC: P.roofAlt });
     }
-    group.add(finish(B, MAT.v, 1.005, outlineMat));
+    // 描边壳按 mesh 局部原点等比放大。这批几何在世界坐标里，原点离城门 150m，
+    // 1.005 就是 0.75m 的位移——放大后的壳会把新挖的拱洞整片糊住。把几何压到
+    // 门楼中心、再抬回 mesh position，缩放就只剩厘米级，洞保持通透。
+    const gateMesh = finish(B, MAT.v, 1.005, outlineMat);
+    gateMesh.geometry.translate(-gx, -(KEEP_Y + 22), -gz);
+    gateMesh.geometry.computeBoundingSphere();
+    gateMesh.position.set(gx, KEEP_Y + 22, gz);
+    group.add(gateMesh);
 
     // 山路：螺旋下降，贴地铺一条 12m 宽的土路
     setClass(CLS.ground);
@@ -1709,9 +1821,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       // 宽大于高：吉卜力的民居是「趴」在地上的，瘦高盒子会读成仓库
       const w = vrng.range(10, 17), d = vrng.range(9, 14), h = vrng.range(7.5, 11.5);
       const ry = a + Math.PI / 2 + vrng.range(-0.25, 0.25);
-      addHouse(B, x, z, y - 0.9, ry, w, d, h,
-        vrng.chance(0.55) ? jit(P.trim, 0.05) : jit(P.stone, 0.07),
-        roofs[Math.floor(vrng.range(0, 3))]);
+      const wallC = vrng.chance(0.55) ? jit(P.trim, 0.05) : jit(P.stone, 0.07);
+      const roofC = roofs[Math.floor(vrng.range(0, 3))];
+      if (estateAt(x, z) > 0) { placed++; continue; }
+      addHouse(B, x, z, y - 0.9, ry, w, d, h, wallC, roofC);
       placed++;
     }
     // 这批横跨 900m：描边壳是按世界原点等比放大的，1.004 到边上就是 3.6m 的错位，
@@ -1818,6 +1931,12 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
           for (let k = 0; k <= segN; k++) {
             const off = (k / segN - 0.5) * ed.len;
             const x = bx0 + dx * off, z = bz0 + dz * off;
+            // 树篱线穿过庄园边界时在边界处断开，不整条丢弃
+            if (estateAt(x, z) > 0) {
+              if (pts.length > 2) wall(pts.slice(), 1.2, hedgeH, cTop, cSide);
+              pts.length = 0;
+              continue;
+            }
             // 偶发缺口：树篱不该像用尺子画的，一处缺口就是一处院门
             if (k > 0 && k < segN && hash2(k * 13 + gx + e * 5, gz) < 0.05) {
               if (pts.length > 2) wall(pts.slice(), 1.2, hedgeH, cTop, cSide);
@@ -1986,17 +2105,26 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         const s = vrng.range(1.8, 4.4);
         const bx = vrng.range(0, 1);
         const col = bx < 0.4 ? cBushA : bx < 0.75 ? cBushB : cBushC;
-        _c2.copy(col).multiplyScalar(vrng.range(0.86, 1.14));
+        const mul = vrng.range(0.86, 1.14);
+        const rx = vrng.range(-0.14, 0.14), ry = vrng.range(0, TAU), rz = vrng.range(-0.14, 0.14);
+        const sy = s * vrng.range(0.62, 0.86);
+        _c2.copy(col).multiplyScalar(mul);
+        // 庄园轮廓内不撒灌木
+        if (estateAt(x, z) > 0) continue;
         setClass(CLS.foliage);
-        addGeo(B, ICO, xf(x, y + s * 0.52, z, vrng.range(-0.14, 0.14), vrng.range(0, TAU),
-          vrng.range(-0.14, 0.14), s, s * vrng.range(0.62, 0.86), s), _c2.getHex());
+        addGeo(B, ICO, xf(x, y + s * 0.52, z, rx, ry, rz, s, sy, s), _c2.getHex());
       } else {
         // 石头：小的多、大的少，露一半埋一半
         const s = vrng.range(0.9, 3.0);
-        _c2.copy(vrng.chance(0.5) ? cRock : cRockD).multiplyScalar(vrng.range(0.9, 1.1));
+        const col = vrng.chance(0.5) ? cRock : cRockD;
+        const mul = vrng.range(0.9, 1.1);
+        const rx = vrng.range(0, TAU), ry = vrng.range(0, TAU), rz = vrng.range(0, TAU);
+        const sy = s * vrng.range(0.55, 0.9), sz = s * vrng.range(0.8, 1.2);
+        _c2.copy(col).multiplyScalar(mul);
+        // 庄园轮廓内不撒石头
+        if (estateAt(x, z) > 0) continue;
         setClass(CLS.stone);
-        addGeo(B, ICO, xf(x, y + s * 0.26, z, vrng.range(0, TAU), vrng.range(0, TAU),
-          vrng.range(0, TAU), s, s * vrng.range(0.55, 0.9), s * vrng.range(0.8, 1.2)), _c2.getHex());
+        addGeo(B, ICO, xf(x, y + s * 0.26, z, rx, ry, rz, s, sy, sz), _c2.getHex());
       }
     }
     // 干草垛：圆柱 + 圆锥顶，麦收之后山坡上最显眼的暖色点
@@ -2007,7 +2135,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       const y = heightAt(x, z);
       if (y < 14) continue;
       const rr = vrng.range(2.6, 4.2), hh = vrng.range(3.4, 5.6);
-      _c2.set(P.hayStack).multiplyScalar(vrng.range(0.92, 1.08));
+      const mul = vrng.range(0.92, 1.08);
+      _c2.set(P.hayStack).multiplyScalar(mul);
+      // 庄园轮廓内不放草垛
+      if (estateAt(x, z) > 0) continue;
       setClass(CLS.ground);
       addGeo(B, cylGeo(rr, rr * 0.96, hh, 12), xf(x, y + hh * 0.5, z), _c2.getHex());
       addGeo(B, coneGeo(rr * 1.12, rr * 1.5, 12), xf(x, y + hh + rr * 0.72, z), _c2.getHex());
@@ -2214,7 +2345,9 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       const s = vrng.range(0.8, 1.5) * sMul * (near ? 1.05 : 1);
       const m = xf(x, y - 0.8, z, 0, vrng.range(0, TAU), 0, s, s * vrng.range(0.86, 1.16), s);
       treeTint.copy(TINT_COOL).lerp(TINT_WARM, vrng.range(0, 1));
-      addGeoVC(B, g, m, vrng.range(0.84, 1.12), treeTint);
+      const mul = vrng.range(0.84, 1.12);
+      if (estateAt(x, z) > 0) return;
+      addGeoVC(B, g, m, mul, treeTint);
       count++;
     };
     // 簇：往地形色里那片「林地深绿」上聚。随便撒的话，树会散在田中央，
@@ -2246,6 +2379,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         for (let gz = -N; gz <= N; gz++) {
           if (hash2(gx * 19 + 3, gz * 23 + 11) > 0.34) continue;
           const c = fieldCell(gx, gz, tmp);
+          // RNG 敏感：命中时整段跳过下面的 putTree（连同一串 vrng 抽取），
+          // 会改变之后所有树与民居的序列。当前布局 205 个候选格 0 触发；
+          // 改 SITE / FCELL 后必须重新复算。
+          if (estateAt(c.cx, c.cz) > 0) continue;
           if (Math.hypot(c.cx, c.cz) > 1500) continue;
           if (woodMask(c.cx, c.cz) > 0.06) continue;
           const cos = Math.cos(c.ang), sin = Math.sin(c.ang);
@@ -2383,6 +2520,14 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     group.add(finish(B, MAT.v, 0, null));
   }
 
+  // ══ 12. 城堡庄园（Site C, 210°）═══════════════════════════════
+  const H = {
+    newBatch, addGeo, addGeoVC, box, xf, cyl, coneGeo, archGeo, finish,
+    setClass, CLS, P, heightAt,
+  };
+  const estate = buildEstate({ H, MAT, outlineMat, rng });
+  group.add(estate.group);
+
   // 城堡占位：脚下一带最高的建筑上表面（m）。main.js 拿它做两件事——
   // 飞行时把鸟抬到「建筑顶 + 净空」之上，俯冲时把下探深度收在屋顶之上。
   const castleTopAt = (x, z) => {
@@ -2467,6 +2612,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     // heightAt 只管地形，这两层山是独立的网格，地形函数里查不到。
     ridgePeaks: nearPeaks,
     castleTopAt,
+    estate,
     bounceAt,
     // 看点：既要在城堡塔尖，也要把山脚的镇子带进画面
     focus: new THREE.Vector3(0, KEEP_Y + 62, 0),
