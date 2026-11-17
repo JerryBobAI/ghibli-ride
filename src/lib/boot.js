@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { createPipeline } from './pipeline.js?v=20261125e';
 import { probeWebGL, showFallback } from './probe.js';
 import { createGovernor } from './quality.js';
-import { createPerfHud } from './perf.js?v=20261130k';
+import { createPerfHud } from './perf.js?v=20261130l';
 import { RNG } from './rng.js';
 import { createNoise } from './noise.js';
 
