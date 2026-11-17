@@ -1740,8 +1740,6 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         const cos = Math.cos(c.ang), sin = Math.sin(c.ang);
         const cTop = new THREE.Color(jit(P.hedge, 0.26));
         const cSide = cTop.clone().multiplyScalar(0.72);
-        // 庄园轮廓（含缓冲带）与仪式步道内不立田埂树篱
-        if (estateAt(c.cx, c.cz) > 0 || estatePathAt(c.cx, c.cz)) continue;
         // 四条边各自 26% 概率不立：留出敞口与机耕道，拼布不会成一张规整的网
         const edges = [
           { lz: -0.5, ax: 1, len: c.w }, { lz: 0.5, ax: 1, len: c.w },
