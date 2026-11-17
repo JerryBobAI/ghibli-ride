@@ -27,6 +27,12 @@
 4. 入口大台阶改为 67.8 → 70（上坡）；`CEREMONIAL_PATH` 固定回城堡 210° 门，不再跟随 `SITE.angle`。
 5. Task 6 起的 `const base = 124.5/128.5` 一律按 **`ESTATE_Y`** 读。
 
+## v4 裁决（2026-11-17，用户指令「不建第二个门」）
+
+**Task 7 整体取消**：城堡 210° 不建第二座城门，因此 `CEREMONIAL_PATH` 与 `estatePathAt` 一并删除，v3 第 4 条里「`CEREMONIAL_PATH` 固定回城堡 210° 门」作废。`world.js` 里 9 处排除判断只保留 `estateAt`。
+
+删除后 210° 径向植被按常规规则回填（树篱守卫在原布局实测 0 命中，RNG 序列不变）。代价：城堡 210° 一侧恢复为整面实墙；如果以后改主意要开第二道门，需要重建这条走廊并把 9 处判断加回去。
+
 ## Global Constraints
 
 - **构建号**：仓库现状（`0496591`）已经是 `index.html → main.js?v=20261130i`、`main.js → world.js?v=20261130i`，所以本计划统一用下一档 **`20261130j`**：新增/修改的 `estate-data.js`、`estate.js` 互相 import 用 `j`；Task 10 把 `index.html` 入口与 `main.js` 里的 `world.js` import 一起 bump 到 `j`。改 JS 不 bump = 浏览器吃旧代码。
@@ -1540,7 +1546,11 @@ git commit -m "feat(estate): 院子井台、棚架、绿篱、果树与外围树
 
 ---
 
-### Task 7: 210° 城门、仪式步道、环镇路内收、203° 服务道
+### Task 7: ~~210° 城门、仪式步道、环镇路内收、203° 服务道~~ **已取消**
+
+> **取消（2026-11-17，v4）**：用户裁决「不建第二个门」。以下步骤全部**不要实施**，仅作历史留档。
+> `CEREMONIAL_PATH` / `estatePathAt` 已从 `estate-data.js` 删除，`world.js` 的排除判断只剩 `estateAt`；
+> 已落地的那部分只剩排除走廊的删除（见 v4 段）。若日后要恢复第二道门，从这里重做。
 
 **Files:**
 - Modify: `world.js`（城堡墙段、角塔、扶壁/挂旗、城门楼、道路块）

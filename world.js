@@ -9,10 +9,10 @@ import * as THREE from 'three';
 import { CLS } from './climate.js?v=20261119e';
 import { buildYardGrass } from './yardGrass.js?v=20261130e';
 import {
-  estateGroundAt, estateAt, estatePathAt,
+  estateGroundAt, estateAt,
   estateContains, terraceHeightAt,
-} from './estate-data.js?v=20261130q';
-import { buildEstate } from './estate.js?v=20261130q';
+} from './estate-data.js?v=20261130r';
+import { buildEstate } from './estate.js?v=20261130r';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -163,15 +163,15 @@ function fieldCell(gx, gz, o) {
 // 林地掩码：低频噪声的高值区。地形着色与树的播撒共用同一个判据，
 // 否则会出现「漆成深绿的地方一棵树没有、草地正中长出一片森林」。
 function forestAt(x, z) {
-  // 庄园及其 12m 缓冲带内不铺林地，仪式步道沿途也不长树。
-  if (estateAt(x, z) > 0.01 || estatePathAt(x, z)) return 0;
+  // 庄园及其 12m 缓冲带内不铺林地。
+  if (estateAt(x, z) > 0.01) return 0;
   return clamp((fbm(x * 0.0013 + 9.4, z * 0.0013 - 3.1, 3) - 0.55) * 4.6, 0, 1);
 }
 // 某点该不该铺农田（0~1）。半径两端渐隐、乘一层低频牧地噪声、
 // 避开林地和陡坡——屋顶上不会长田，树荫下也不该。
 function farmAt(x, z, ny, y) {
-  // 同上：庄园轮廓（含缓冲带）与仪式步道不铺农田。
-  if (estateAt(x, z) > 0.01 || estatePathAt(x, z)) return 0;
+  // 同上：庄园轮廓（含缓冲带）不铺农田。
+  if (estateAt(x, z) > 0.01) return 0;
   const r = Math.hypot(x, z);
   // 外圈也要铺田：t=16~40 那段航线在 r≈2km，全是牧草地的话整段画面没有细节
   const band = smoothstep(r, 190, 250) * (1 - smoothstep(r, 2450, 3100));
@@ -1644,7 +1644,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       const ry = a + Math.PI / 2 + vrng.range(-0.25, 0.25);
       const wallC = vrng.chance(0.55) ? jit(P.trim, 0.05) : jit(P.stone, 0.07);
       const roofC = roofs[Math.floor(vrng.range(0, 3))];
-      if (estateAt(x, z) > 0 || estatePathAt(x, z)) { placed++; continue; }
+      if (estateAt(x, z) > 0) { placed++; continue; }
       addHouse(B, x, z, y - 0.9, ry, w, d, h, wallC, roofC);
       placed++;
     }
@@ -1753,7 +1753,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
             const off = (k / segN - 0.5) * ed.len;
             const x = bx0 + dx * off, z = bz0 + dz * off;
             // 树篱线穿过庄园边界时在边界处断开，不整条丢弃
-            if (estateAt(x, z) > 0 || estatePathAt(x, z)) {
+            if (estateAt(x, z) > 0) {
               if (pts.length > 2) wall(pts.slice(), 1.2, hedgeH, cTop, cSide);
               pts.length = 0;
               continue;
@@ -1930,8 +1930,8 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         const rx = vrng.range(-0.14, 0.14), ry = vrng.range(0, TAU), rz = vrng.range(-0.14, 0.14);
         const sy = s * vrng.range(0.62, 0.86);
         _c2.copy(col).multiplyScalar(mul);
-        // 庄园轮廓与仪式步道内不撒灌木
-        if (estateAt(x, z) > 0 || estatePathAt(x, z)) continue;
+        // 庄园轮廓内不撒灌木
+        if (estateAt(x, z) > 0) continue;
         setClass(CLS.foliage);
         addGeo(B, ICO, xf(x, y + s * 0.52, z, rx, ry, rz, s, sy, s), _c2.getHex());
       } else {
@@ -1942,8 +1942,8 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
         const rx = vrng.range(0, TAU), ry = vrng.range(0, TAU), rz = vrng.range(0, TAU);
         const sy = s * vrng.range(0.55, 0.9), sz = s * vrng.range(0.8, 1.2);
         _c2.copy(col).multiplyScalar(mul);
-        // 庄园轮廓与仪式步道内不撒石头
-        if (estateAt(x, z) > 0 || estatePathAt(x, z)) continue;
+        // 庄园轮廓内不撒石头
+        if (estateAt(x, z) > 0) continue;
         setClass(CLS.stone);
         addGeo(B, ICO, xf(x, y + s * 0.26, z, rx, ry, rz, s, sy, sz), _c2.getHex());
       }
@@ -1958,8 +1958,8 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       const rr = vrng.range(2.6, 4.2), hh = vrng.range(3.4, 5.6);
       const mul = vrng.range(0.92, 1.08);
       _c2.set(P.hayStack).multiplyScalar(mul);
-      // 庄园轮廓与仪式步道内不放草垛
-      if (estateAt(x, z) > 0 || estatePathAt(x, z)) continue;
+      // 庄园轮廓内不放草垛
+      if (estateAt(x, z) > 0) continue;
       setClass(CLS.ground);
       addGeo(B, cylGeo(rr, rr * 0.96, hh, 12), xf(x, y + hh * 0.5, z), _c2.getHex());
       addGeo(B, coneGeo(rr * 1.12, rr * 1.5, 12), xf(x, y + hh + rr * 0.72, z), _c2.getHex());
@@ -2167,7 +2167,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       const m = xf(x, y - 0.8, z, 0, vrng.range(0, TAU), 0, s, s * vrng.range(0.86, 1.16), s);
       treeTint.copy(TINT_COOL).lerp(TINT_WARM, vrng.range(0, 1));
       const mul = vrng.range(0.84, 1.12);
-      if (estateAt(x, z) > 0 || estatePathAt(x, z)) return;
+      if (estateAt(x, z) > 0) return;
       addGeoVC(B, g, m, mul, treeTint);
       count++;
     };
@@ -2202,8 +2202,8 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
           const c = fieldCell(gx, gz, tmp);
           // RNG 敏感：命中时整段跳过下面的 putTree（连同一串 vrng 抽取），
           // 会改变之后所有树与民居的序列。当前布局 205 个候选格 0 触发；
-          // 改 SITE / CEREMONIAL_PATH / FCELL 后必须重新复算。
-          if (estateAt(c.cx, c.cz) > 0 || estatePathAt(c.cx, c.cz)) continue;
+          // 改 SITE / FCELL 后必须重新复算。
+          if (estateAt(c.cx, c.cz) > 0) continue;
           if (Math.hypot(c.cx, c.cz) > 1500) continue;
           if (woodMask(c.cx, c.cz) > 0.06) continue;
           const cos = Math.cos(c.ang), sin = Math.sin(c.ang);
