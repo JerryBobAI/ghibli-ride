@@ -4012,6 +4012,13 @@ boot(
     const _noseSmooth = new THREE.Vector3();
     let _havePrevRouteP = false;
     let _noseSmoothOk = false;
+    // 换圈中**真实航向**的变化率。切线只在「沿轨」那一半是对的，换圈时位移
+    // 有一半是横向漂移，坡度必须改由这个驱动（见姿态那段的长注释）。
+    let _noseHdg = 0;
+    let _noseHdgOk = false;
+    let _noseYaw = 0;
+    // 实际画出来的航线坡度（滚转角速度限幅后的值）；NaN = 还没初始化
+    let _bankPathShown = NaN;
     const _shaftDir = new THREE.Vector3();
     const CASTLE_FOCUS = world.focus;
 
@@ -7854,6 +7861,44 @@ boot(
       _m.makeBasis(_right, _upv, _fwd.clone().negate());
       bird.quaternion.setFromRotationMatrix(_m);
 
+      // 换圈中坡度改由**真实航向**驱动，不再只看切线。
+      // 位置是按同一个 u 比例在两条环上插值的，位移 = 沿轨 + 横向漂移，切线
+      // 里只有沿轨那一半。实测城堡圈→大圈整段坡度恒在 -0.40rad（-22.9°）不动，
+      // 而真实航向先右摆到 -84° 再回摆 50°——坡向和真实转向对不上，画面就是
+      // 「平着横着平移」（正是用户报的横向飞）。航向变化率带过来，坡才跟着弯。
+      // 让位多少由下面的侧滑角决定：换圈起止处机头与切线重合，切线坡自动收回。
+      let bankNose = 0;
+      if (dt > 0 && routeTarget !== routeRing) {
+        // 水平航向（atan2(x,z)，正 = 绕 +Y 正转，和下面 turn 同号规则）
+        const hdgNow = Math.atan2(_fwd.x, _fwd.z);
+        if (_noseHdgOk) {
+          // 逐帧航向有 ±10° 的抖动（位移是量出来的），直接喂坡度就是抖翅；
+          // 0.25s 低通只削抖，换圈十几秒的转向几乎不滞后
+          _noseYaw += (wrapPi(hdgNow - _noseHdg) / dt - _noseYaw) * (1 - Math.exp(-4 * dt));
+        }
+        _noseHdg = hdgNow;
+        _noseHdgOk = true;
+        // 1.6：22°/s（0.38rad/s）的转向给 0.61→夹到 0.60（34°），和真实
+        // 转弯半径读起来对得上；换圈中段航向拉直时自然回落
+        bankNose = THREE.MathUtils.clamp(_noseYaw * 1.6, -0.60, 0.60);
+      } else {
+        // 出换圈就丢掉历史，下一段第一次换圈重新起算
+        _noseHdgOk = false;
+        _noseYaw = 0;
+      }
+      // 切线坡度该让多少位给真实航向坡度，由**侧滑角**（机头与切线的水平
+      // 夹角）决定：沿轨飞时夹角≈0，切线坡完全成立；换圈时横向漂移把机头
+      // 推开几十度，切线坡就整个是错的。4° 起、18° 满，两端自动回升，
+      // 不依赖 routeMorphT，也不会在换圈起止处跳。
+      let bankMix = 0;
+      {
+        const fl = Math.hypot(_fwd.x, _fwd.z), tl = Math.hypot(_t0.x, _t0.z);
+        if (fl > 1e-4 && tl > 1e-4) {
+          const cosCrab = THREE.MathUtils.clamp((_fwd.x * _t0.x + _fwd.z * _t0.z) / (fl * tl), -1, 1);
+          bankMix = THREE.MathUtils.smoothstep(Math.acos(cosCrab), 0.07, 0.32);
+        }
+      }
+
       // 转弯侧倾：水平面内的转向速度
       const turn = _t0.z * _t1.x - _t0.x * _t1.z;
       // 侧滑要压坡：向右滑 = 右翼下沉 = rotateZ 取负（与转弯同号规则相反）。
@@ -7867,7 +7912,21 @@ boot(
       // 的点击时 0.40 抵 0.40 正好抵消到水平（实测 3.9°）——读起来还是
       // 「点了没反应」。所以点击期间把航线压坡按系数退让（最多退到 25%），
       // 让侧飞那一路始终占主导：反向时净剩 0.30（17°）仍朝点击方向，同向时 0.50。
-      const bankPath = THREE.MathUtils.clamp(turn * 34, -0.40, 0.40);
+      let bankPath = THREE.MathUtils.clamp(turn * 34, -0.40, 0.40);
+      // 侧滑越大，切线坡度让得越多
+      if (bankMix > 0) bankPath = bankPath * (1 - bankMix) + bankNose * bankMix;
+      // 但目标坡本身会**翻面**：换圈起步一秒内侧滑角就冲到 30°+，目标从
+      // +23° 直接翻到 -34°，不限速就是「身子甩一下」。按 1.6rad/s（92°/s）
+      // 滚过去，59° 的翻面约 0.64s 到位——就是一次正常的压坡动作。
+      // 只限航线坡度这一路，手动 steer / 点翼的 bankNow 保持即时响应。
+      if (dt > 0) {
+        const maxRoll = 1.6 * dt;
+        if (Number.isNaN(_bankPathShown)) _bankPathShown = bankPath;
+        else _bankPathShown += THREE.MathUtils.clamp(bankPath - _bankPathShown, -maxRoll, maxRoll);
+      } else {
+        _bankPathShown = bankPath;
+      }
+      bankPath = _bankPathShown;
       // 手动转向和点翅膀是**同一件事的两种驱动**：都写「横向 + 转向」，
       // 所以让位系数也共用——任一路在动，航线自带的压坡就退到 25%。
       const steerW = Math.max(Math.abs(steer) / 34, Math.min(1, Math.abs(bankNow) / TUNING.bank));
