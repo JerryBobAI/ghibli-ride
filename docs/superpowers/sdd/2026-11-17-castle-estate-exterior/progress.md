@@ -281,3 +281,9 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 - 关键坑（探针伪尖峰）：2 帧差分（33ms）偶发单帧 469m/s，同一帧 4 帧差分只有 238，与解析模型（密采样 4000 点）峰值 238 **完全一致** → 峰值口径统一改 4 帧差分
 - 关键坑（探针默认值）：`process.argv[3] || '2,1'` 把空串当缺省，所谓「自动游走」测试其实一直在跑手动快档；改 `??` + `'-'` 哨兵后才跑到真正的慢档
 - 验收：`npm test` 36/36、零 JS 异常；临时文件 `main.old.js` / `index-old.html` / `outer`（早期重定向垃圾）已清
+- 快档过渡提速 ×2（build `20261134ac`，用户「从 debug 窗口切到某个圈应该在路上自动 ×2 让切换更快」）：自动游走（慢档）不动，只给点环那条路加 `MORPH_FAST_SPEED_K = 2`
+- 做法是「几何不变、只压缩墙钟」：`durFor()` 同除 `speedK`、判据里 `speedA/speedB` 与 `du` 同乘 `speedK`，所以挑出来的相位、弧长、漂移量、侧滑角全部逐位不变；运行期由 `routeMorphSpeedK` 乘进 `flightT` 增量与 `vDrv`，过渡一结束（`routeMorphT >= 1`）立刻复位为 1
+- 关键纪律：`routeClockK`（判据用的基础倍率，`dtw/dt`）**不能**含这一项，否则判据里 `speedK` 被算两次
+- 实测（`/tmp/ghibli-crab.mjs`）：castle→outer 8.7s / outer→lake 8.6s / lake→huge 8.8s（改前 17.5s / 17.1s / 17.5s），机头侧滑 1.3~1.8°、机头偏航 30~49°/s 与改前一致（几何没变）；地速峰值 522 / 705 / 606m/s（×2 后的真实值，仍在机头护栏 900m/s 内）
+- 慢档回归：`AUTO=1` 自动游走 castle→lake 30.9s、地速 111~152m/s，与改前同档（未被 ×2 波及）
+- 验收：`node --check` 通过、`npm test` 36/36、零 JS 异常；本机与局域网 `index.html` 均 200
