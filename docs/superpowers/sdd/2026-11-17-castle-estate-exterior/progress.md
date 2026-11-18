@@ -243,3 +243,11 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 - 航线俯视图与手改口径（build `20261134e`，用户「用带场景内容的俯视图画给我看，想手动定制」）：新增 `tools/rings-map.js`（`shot.mjs --evalFile` 注入）——透视相机直接改写成正交（**逆投影阵同步写**，否则管线按逆阵还原视深，景深会发疯）、`fog.near=1e9` 去雾、隐藏 `material.fog===false`（远景云带/光柱/日月）与 `userData.rim`（云），DOM 覆盖层画四圈航线 + 每圈 4 个方向箭头 + 控制点白点编号 + 1km 网格 + 比例尺 + 指北 + 地标；机位 y=2900 压在天空球半径 3000 以内；交付图 `docs/diagrams/flight-rings-overview.png`
 - QA 把手：`controller.rings` / `controller.ringSpecs`（前者是等弧长采样 pos/tan，后者是原始控制点 `pts`），后续按「X 圈第 N 点改到 (x,z)」直接改 `RING_SPECS`
 - 已知差异：同一套标注逻辑走 `tools/shot.mjs`（`?shot&t=4`）出图会多出半透明白色扇状团块，`?nosplash` 直连探针版干净（`hidden: 61`，剩余高处 mesh 仅城堡塔 6 个）→ 团块不是漏网的云 mesh；交付图用直连探针版
+- 边界「自动往左拐」根因（真实按键复测，build `20261134f` 前，日志 `/tmp/ghibli-edge-before.log`）：r≤3960 时 `driveYaw` 恒定；一过 4000 每 0.22s `driveYaw` 变 −0.064，世界航向 ~1 rad/s 扫过 90°。旧代码「越界即每帧灌 ±0.55rad/s」按 `out1<out0` 选边，头朝山笔直飞时左右对称 → 永远倒向同一侧；松手回正（~0.13 rad/s）不是主因。旧越界实测峰值 r=4194
+- 三段式软边界（build `20261134j`）：①软区 `edgeSoft`（默认 450m）内 `_offV` 逐米削到只剩 `edgeDrag`（0.85）余量 + toast「前面是群山 · 开始减速」；②r>radius 连续回推（`back=min(over,(6+over)dt)`）不抢转向键；③无转向键时 1.2s 渐入 `edgeTurn`（0.3rad/s）沿边带开，按下 A/D 立刻交还。滑杆三件套在「范围」组
+- 复测（`/tmp/ghibli-edge.log`，W+Shift 直冲群山）：软区 r 速率 322→281→241→162→107→97 m/s 逐米下降；越界峰值 **4109**（旧 4194）；过界后 4s 内 `yaw` 以 **0.29 rad/s** 被带开、`out` 0.38→−0.2 沿边滑飞；两级 toast 各弹一次；`npm test` 36/36、零 JS 异常
+- 关键坑（作用域）：`kYaw` 原本是驾驶分支里的 `const`，边界块在分支外 → 读它直接 `ReferenceError`。症状极具迷惑性：越界帧 update 在边界块处中断，推回只做一半、toast 不弹、导流不生效，机头被「松手回正」缓慢拉到 aim 上限 −0.300，r 一路飘到 5682。修法：`let kYaw` 提到 `update()` 函数级，原处改赋值
+- 关键坑（拖速不生效）：`_offV` 只含「偏离航线」的速度，航线时钟那 140m/s 不经过它，单靠乘法实测软区曲线几乎不变（最多 15%）。补一项沿外指方向的逆风：`vTanOut = max(0, t̂·n)·vDrv`，从 `_offV` 里按 `kEdge·edgeDrag` 反推；只顶外飞分量，沿边飞/掉头不受影响
+- 世界总览俯视图（build `20261134j`）：`tools/rings-map.js` 视野半高 2700 → **5800**（含近山 3.0–3.7 / 远山 4.2–5.6km 环带），2400×2400；新增 1km 网格外的「飞行边界 r=4.0km」红虚线、群山环带、海色底（借 `fog.color` 构造器取 `THREE.Color`，世界几何只铺到 r≈5km，外面是空海不是渲染黑）；交付图换成 `docs/diagrams/flight-rings-overview.png`（2400×2400）
+- 关键坑（正交投影被覆盖）：主循环每帧按相机高度算 `farWant = max(4200, camY*2+1200)`，y=2900 → 7000 ≠ 默认 far 4200 → 触发 `camera.updateProjectionMatrix()`，把写好的正交阵重建回透视。表现为「图看着正常但只有 ~2.7km 视野、群山全在画外」。静态俯视图里写完后把 `camera.updateProjectionMatrix` 直接置空
+- 之前记的「shot.mjs 出图有白色扇状团块」本轮没再出现（同一脚本 `?nosplash` + 关 DOF 出图干净），交付图改由 `shot.mjs` 产出，直连探针脚本只作对照
