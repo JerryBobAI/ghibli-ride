@@ -251,3 +251,16 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 - 世界总览俯视图（build `20261134j`）：`tools/rings-map.js` 视野半高 2700 → **5800**（含近山 3.0–3.7 / 远山 4.2–5.6km 环带），2400×2400；新增 1km 网格外的「飞行边界 r=4.0km」红虚线、群山环带、海色底（借 `fog.color` 构造器取 `THREE.Color`，世界几何只铺到 r≈5km，外面是空海不是渲染黑）；交付图换成 `docs/diagrams/flight-rings-overview.png`（2400×2400）
 - 关键坑（正交投影被覆盖）：主循环每帧按相机高度算 `farWant = max(4200, camY*2+1200)`，y=2900 → 7000 ≠ 默认 far 4200 → 触发 `camera.updateProjectionMatrix()`，把写好的正交阵重建回透视。表现为「图看着正常但只有 ~2.7km 视野、群山全在画外」。静态俯视图里写完后把 `camera.updateProjectionMatrix` 直接置空
 - 之前记的「shot.mjs 出图有白色扇状团块」本轮没再出现（同一脚本 `?nosplash` + 关 DOF 出图干净），交付图改由 `shot.mjs` 产出，直连探针脚本只作对照
+- 五条巡航环（build `20261134m`，用户「湖圈、庭院圈变成图中红圈，加个超大圈，自动在圈里随机游走」）：用 PIL + `scipy.ndimage.label` 按 `r>140 & g<95 & b<95` 抠出示意图上的三个红圈，按角度 36 桶取中位半径 + 循环平滑，抽 12 个控制点成 CatmullRom 环；`RING_SPECS` 索引固定 castle=0 / lake=1 / outer=2 / estate=3 / huge=4 —— 0/1/2 不能动（`capture-routes.js` 的精选路线写死 ring 0/1/2，`tools/capture-routes.test.mjs` 断言 ring ∈ [0,2]）
+- 口径：城堡圈与大圈**原样不动**，湖圈 7.3km、庭院圈 3.5km 按红圈重塑，新增超大圈 16.0km；自动模式在五条环之间**随机**游走（`pickRingByRadius` 按最近点距离 `exp(-(d-dmin)/260)` 加权，`pickOtherRing` 在其余四条里均匀随机），换圈仍是最近相位对齐 + 两环间距/40 秒
+- 关键坑（绕向）：`startRingMorph` 的相位对齐假定两环最近点切线同向，抠出来的红圈有两段与原环反向 → 换圈时对飞/顿住；三条新环的点表统一反成与城堡圈一致（有向面积为负）
+- 参数：`ROUTE_MORPH_MAX` 30 → **45** 秒（最远一对 huge→lake 3.1km，30s 封顶等于 100m/s 横漂；45s 峰值约 105m/s）；HUD 按钮顺序 `[4, 2, 0, 1, 3]`（自动 / 超大圈 / 大圈 / 城堡圈 / 湖圈 / 庭院圈）
+- 关键坑（按钮重名）：`perf.js` 的调试盘旋按钮原来也叫「庭院圈」，与新航线按钮撞名（用户读成同一个）→ 改名「环绕宅院」并级联升版 `perf.js → boot.js → main.js → index.html`
+- 关键坑（地图标签叠成一摞）：五环的「离城堡最远点」都在西南，湖圈/大圈标签重叠 → 改按 `LABEL_DIR` 方向锚点取采样点外引标注
+- 五环静态体检（探针 `/tmp/ghibli-rings-check.mjs`）：绕向全负、无建筑切割（`castleTopAt` 全 −1e9）、最小地形净空 68m（庭院圈）、最大半径 2755m < 边界 4000m，零异常；换圈实测 castle→lake 37.1s / lake→estate 47.1s / estate→huge 46.1s 全部落地，1s 采样最大位移 254m/s（≈超大圈巡航速度），零 JS 异常
+- 验收：`npm test` 36/36；移动端 390px 按钮无右溢出；总览图 `/tmp/flight-rings-v3.png` → `docs/diagrams/flight-rings-overview.png`（五环 + 7 项图例 + 标签分离）
+- 湖圈两条精选路线重定（build `20261134n`）：湖圈从 3.6km 变成 7.3km 后，`lake-low`（u 0.52 / yaw 0.872）只剩湖岸与村庄、城堡出框，`lake-golden`（u 0.19 / yaw 2.247）只剩黄昏田野 —— 两条都按新环重定 u / yaw
+- 定机位的方法：`shot.mjs` 总会用 `--t` 覆盖 URL 的 `t`，先踩了这个坑；改用 `?shot&route=…&u=…&vy=<度>&vp=<度>` 扫机位（`main.js` 在 `viewFor` 之后叠加 `vy`/`vp`，不用改文件），再用探针 `/tmp/ghibli-cam.mjs` 读 `camera` 世界朝向 + 城堡方位角解出 `vy`，比目测省一半轮次
+- `lake-low`：u 0.52 → **0.85**（湖西侧开阔水面），yaw 0.872 → **1.884**（左转 58° 把主堡拉回左上地平线、河道斜穿右半），竖屏 yaw 1.301 → 2.313；hero 5.4s 正飞在湖心上方，水面占画面下半
+- `lake-golden`：u 0.19 → **0.90**，yaw 2.247 → **1.671**（西岸北飞、回头 33°），竖屏 yaw 2.533 → 1.957；英雄帧主堡落左三分之一、秋林压中景、湖光从前景铺到右侧河口
+- 验收：四条终稿图 `/tmp/final-ll2.png`（横）/`/tmp/final-ll2-p.png`（竖）/`/tmp/final-lg.png`/`/tmp/final-lg-p.png`；`node --check`、`npm test` 36/36
