@@ -5208,6 +5208,12 @@ boot(
       groundStrideW = 0;
       // rider 先从鸟背上摘下来挂到 scene（世界变换不变），过场按世界坐标走。
       scene.attach(rider);
+      // attach 内部的欧拉分解对 yaw≈±π 的姿态（庄园落地后人面朝鸟尾方向）
+      // 会给出「翻转等价表示」x≈±π——四元数世界姿态不变，但后面转场只
+      // 插值 rotation.y，残留的 x 经 setFromEuler 重合成会变成真·上下翻转
+      // （实测庄园落点上鸟转场人整场倒挂）。归正为纯 yaw，过场从正姿起。
+      _mtE.setFromQuaternion(rider.quaternion, 'YXZ');
+      rider.rotation.set(0, _mtE.y, 0);
       rider.scale.setScalar(RIDE_SCALE);
       setRiderPose(0);
       if (scarfMesh) scarfMesh.visible = false;   // 见 scarfMesh 的注释
@@ -5249,8 +5255,11 @@ boot(
       // 围巾等上鸟走完（finishMount）再露出来——人还在地上时它已经挂在
       // 鸟背上了，看着像一根红飘带浮在鞍座上方。
       scene.attach(rider);
+      // 同 dismount：attach 的欧拉分解会把 ±π 翻转载进 rotation.x（庄园停姿
+      // yaw≈π 必现），转场只插值 y，x 残留会让人整场倒挂——归正为纯 yaw。
+      _mtE.setFromQuaternion(rider.quaternion, 'YXZ');
+      rider.rotation.set(0, _mtE.y, 0);
       rider.scale.setScalar(WALK_SCALE);
-      rider.rotation.z = 0;          // 清掉走路时的躯干侧倾，过场从正姿起
       setRiderPose(1);
       mountTween = { t: 0, up: true };
       return true;
