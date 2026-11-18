@@ -179,6 +179,17 @@ export const DOORS = Object.freeze([
   }),
 ]);
 
+// 琴房里的书桌：桌上一本立体书，走近翻开就进「popup-books 书房」（iframe 叠加，
+// 见 main.js 的 book-btn）。desk 是桌面矩形（site 坐标，贴琴房北墙），stand 是
+// 站在桌前翻书的交互点——按钮/按键的接近判定按它算。碰撞把桌面外沿 0.25 计入
+// OBSTACLES，人绕得开桌子但穿不进去。
+export const BOOK_DESK = Object.freeze({
+  building: 'music',
+  desk: Object.freeze({ x0: 14.1, y0: 52.6, x1: 16.5, y1: 53.5 }),
+  stand: Object.freeze([15.3, 54.6]),
+  reach: 2.6,
+});
+
 export const ROADS = Object.freeze([
   Object.freeze({ id: 'forecourt', x0: 48, y0: 0, x1: 62, y1: 8, kind: 'stone' }),
   Object.freeze({ id: 'rear-path', x0: 53, y0: 34, x1: 57, y1: 42, kind: 'stone' }),
@@ -234,6 +245,12 @@ export const OBSTACLES = Object.freeze([
     type: 'rect', x0: b.x - 1.2, y0: b.y - 0.5, x1: b.x + 1.2, y1: b.y + 0.5,
   })),
   ...FRUIT_TREES.map(([x, y]) => Object.freeze({ type: 'circle', x, y, r: 0.55 })),
+  // 琴房书桌：矩形障碍，外沿留 0.25 肩宽容差（同建筑墙带的口径）
+  Object.freeze({
+    type: 'rect',
+    x0: BOOK_DESK.desk.x0 - 0.25, y0: BOOK_DESK.desk.y0 - 0.25,
+    x1: BOOK_DESK.desk.x1 + 0.25, y1: BOOK_DESK.desk.y1 + 0.25,
+  }),
 ]);
 
 const inRect = (lx, ly, r) => lx >= r.x0 && lx <= r.x1 && ly >= r.y0 && ly <= r.y1;
