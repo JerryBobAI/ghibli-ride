@@ -162,16 +162,16 @@
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.41 3.45L13.59 3.45L13.55 6.2L15 6.8L16.93 4.83L19.17 7.07L17.2 9L17.8 10.45L20.55 10.41L20.55 13.59L17.8 13.55L17.2 15L19.17 16.93L16.93 19.17L15 17.2L13.55 17.8L13.59 20.55L10.41 20.55L10.45 17.8L9 17.2L7.07 19.17L4.83 16.93L6.8 15L6.2 13.55L3.45 13.59L3.45 10.41L6.2 10.45L6.8 9L4.83 7.07L7.07 4.83L9 6.8L10.45 6.2Z"/><circle cx="12" cy="12" r="3.05"/></svg></span><span class="lbl">设置</span>
   </button>
 </div>
-<audio id="bgm" loop preload="auto">
+<audio id="bgm" loop preload="none">
   <source src="./assets/audio/11-sky-ride.m4a" type="audio/mp4">
   <source src="./assets/audio/11-sky-ride.ogg" type="audio/ogg">
 </audio>
 <!-- 起降各一段短 cue：巡航 BGM 不中断，只压低让位 -->
-<audio id="cue-land" preload="auto">
+<audio id="cue-land" preload="none">
   <source src="./assets/audio/11-landing-cue.m4a" type="audio/mp4">
   <source src="./assets/audio/11-landing-cue.ogg" type="audio/ogg">
 </audio>
-<audio id="cue-takeoff" preload="auto">
+<audio id="cue-takeoff" preload="none">
   <source src="./assets/audio/11-takeoff-cue.m4a" type="audio/mp4">
   <source src="./assets/audio/11-takeoff-cue.ogg" type="audio/ogg">
 </audio>
@@ -1673,6 +1673,6 @@ body.is-underwater .climate-panel { display: none !important; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261134d4"></script>
+<script type="module" src="./main.js?v=20261134d5"></script>
 </body>
 </html>

@@ -9,8 +9,9 @@
 // 默认绑定 127.0.0.1，只对本机可见；需要手机/平板同网预览时
 // HOST=0.0.0.0 node tools/serve.mjs 8900 显式放开。
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 const PORT = parseInt(process.argv[2] || '8900', 10);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -22,6 +23,7 @@ const MIME = {
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -31,9 +33,19 @@ const MIME = {
   '.bin': 'application/octet-stream',
   '.woff2': 'font/woff2',
   '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
   '.ogg': 'audio/ogg',
   '.wav': 'audio/wav',
 };
+
+// 文本资源一律 gzip：这个项目首屏要下 ~2.9MB 的 JS，压完 0.72MB。
+// 手机上这直接决定首屏是 30s 还是 8s（1.6Mbps 实测 5.6MB→30.5s）。
+// 音频/图片本来已压缩，跳过省 CPU。
+const GZIP_EXT = new Set([
+  '.html', '.js', '.mjs', '.css', '.json', '.webmanifest', '.svg', '.gltf',
+]);
+// 每请求现压 main.js（620KB）要几十毫秒，按 mtime 缓存压缩结果。
+const gzCache = new Map();   // full -> { mtimeMs, gz }
 
 createServer(async (req, res) => {
   try {
@@ -46,14 +58,30 @@ createServer(async (req, res) => {
       res.writeHead(403).end('forbidden');
       return;
     }
-    const body = await readFile(full);
-    res.writeHead(200, {
-      'Content-Type': MIME[extname(full).toLowerCase()] || 'application/octet-stream',
-      // no-store：不进任何缓存，包括后退/前进。预览要的是永远新鲜。
+    const ext = extname(full).toLowerCase();
+    const st = await stat(full);
+    // no-store 保持原样：预览要的是「改了立刻生效」，压缩不影响这条。
+    const headers = {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
       'Cache-Control': 'no-cache, no-store, must-revalidate',
-      'Content-Length': body.length,
-    });
-    res.end(body);
+      'Vary': 'Accept-Encoding',
+    };
+    let payload = await readFile(full);
+    const wantsGzip = GZIP_EXT.has(ext) && /gzip/i.test(req.headers['accept-encoding'] || '');
+    if (wantsGzip) {
+      const hit = gzCache.get(full);
+      let gz;
+      if (hit && hit.mtimeMs === st.mtimeMs) gz = hit.gz;
+      else {
+        gz = gzipSync(payload, { level: 6 });
+        gzCache.set(full, { mtimeMs: st.mtimeMs, gz });
+      }
+      payload = gz;
+      headers['Content-Encoding'] = 'gzip';
+    }
+    headers['Content-Length'] = payload.length;
+    res.writeHead(200, headers);
+    res.end(payload);
   } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('404');
