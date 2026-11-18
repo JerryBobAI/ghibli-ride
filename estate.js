@@ -862,6 +862,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     },
     buildings: BUILDINGS,
     doors: DOORS,
+    roads: ROADS,
     groundY: ESTATE_Y,
   };
 }
