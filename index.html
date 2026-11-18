@@ -52,6 +52,8 @@
 <link rel="stylesheet" href="./src/site.css?v=20261121e">
 </head>
 <body>
+<!-- 琴房里的 2D 钢琴：CSS3D 渲染层，由 piano-room.js 挂进去（见下方样式） -->
+<div id="css3d" aria-hidden="true"></div>
 <!-- 启动页：全屏吉卜力式黎明插画（纯 CSS/SVG，无图片请求）。
      自动播放策略只允许用户手势后出声，所以它同时是「轻触起飞」的入口：
      点一下 → 起风 + 五声音阶钟琴 + 和声垫，场景就绪后带过场淡出。
@@ -1441,6 +1443,15 @@ body.is-underwater .climate-panel { display: none !important; }
   .sea-hint { font-size: 10.5px; gap: 4px 10px; padding: 7px 12px; }
   .sea-hint span:nth-child(n + 4) { display: none; }
 }
+/* 琴房里的 2D 钢琴（piano-room.js）：CSS3D 层压在画布上、HUD 下。
+   不参与深度测试，所以只在相机站进琴房时由 JS 显示。 */
+#css3d {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  overflow: hidden;
+}
 </style>
 <script>
 /* 启动页：动画 + 声音 + 就绪等待。
@@ -1673,6 +1684,23 @@ body.is-underwater .climate-panel { display: none !important; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261134d8"></script>
+<script type="module" src="./main.js?v=pianoroom14"></script>
+<script type="module">
+// 实验用：带 ?pose=music（或 estate-cam.js 里的其它机位）打开就直接站到那儿。
+// 世界是异步搭出来的，所以要等 __world.estate 就位再把机位脚本拉进来。
+(() => {
+  const pose = new URLSearchParams(location.search).get('pose');
+  if (!pose) return;
+  const t0 = performance.now();
+  const tick = async () => {
+    if (window.__world?.estate && window.__demo) {
+      await import('./tools/estate-cam.js');
+    } else if (performance.now() - t0 < 90000) {
+      setTimeout(tick, 250);
+    }
+  };
+  tick();
+})();
+</script>
 </body>
 </html>

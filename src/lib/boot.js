@@ -321,6 +321,9 @@ export async function boot(options, build) {
     controller.update?.(elapsed, dt, ctx);
     syncSky();
     pipeline.render(dt);
+    // 出帧之后的钩子：CSS3D 这类「DOM 层跟随同一个相机」的渲染器要在
+    // WebGL 画完之后再画一遍，否则相机矩阵晚一帧、走动时会抖。
+    window.__afterFrame?.();
     reveal();
     governor.tick(raw);
     perfHud?.tick(raw, renderer, governor);
@@ -339,6 +342,7 @@ export async function boot(options, build) {
       controller.update?.(elapsed, 0, ctx);
       syncSky();
       pipeline.render(0);
+      window.__afterFrame?.();
     });
     setTimeout(() => {
       window.__ready = true;
