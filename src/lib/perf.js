@@ -138,7 +138,7 @@ export function createPerfHud(opts = {}) {
   // 里反而让选环那排看不清。
   // 按钮名别叫「庭院圈」：那是航线环的按钮（见 main.js 的 ringShort），
   // 这里只是把相机绕到宅院上空看房子的调试机位。
-  const ORBIT_BTNS = [['court', '环绕宅院']];
+  const ORBIT_BTNS = [['court', '环绕宅院'], ['sky', '飞天']];
   const orbitBtns = new Map();
   let orbitSep = null;
   function setOrbitHandler(fn) {

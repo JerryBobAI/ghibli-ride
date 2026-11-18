@@ -5454,8 +5454,9 @@ boot(
     // 进场降落。从空中按降落和「起飞爬到一半反悔」共用这一条：两者的差别
     // 只有 toast 的那两个字，航线、落点判定、机位全部一样。
     const beginLanding = (label, target = 'castle') => {
-      // 盘旋中按降落：先退出彩蛋，再按当前位置做进场航线。
+      // 盘旋 / 飞天中按降落：先退出接管，再按当前位置做进场航线。
       if (orbit) endOrbit();
+      endSkyRide();
       closeLandPanel?.();
       // 已经压到下降限位时，就地落脚，不再拉出去绕圈。
       // 判据是「最近 1.5s 内压到过限位」而不是当前高度：松手后 driveLift
@@ -6050,6 +6051,7 @@ boot(
     // 起降 / 盘旋 / 换圈过渡一并终止，避免录制中突然被旧状态接管。
     const enterAirAt = (u, ring) => {
       if (orbit) endOrbit();
+      endSkyRide();
       if (restPhase !== 'air') setRest('air', 1);
       restW = 0; foldW = 0; legW = 0; restK = 1; restBoost = 0;
       groundFree = false; groundBaseY = PAD_STAND;
@@ -6809,8 +6811,8 @@ boot(
       // 只在真正切回来的那一次复位；跟随中自己捏合变焦不受影响。
       if (on && !followCam) fovTarget = TUNING.fovBase;
       followCam = on;
-      // 回到跟随 = 把相机还给鸟。调试盘旋挂在它前面，必须先退掉。
-      if (on) endDebugOrbit();
+      // 回到跟随 = 把相机还给鸟。调试盘旋 / 飞天挂在它前面，必须先退掉。
+      if (on) { endDebugOrbit(); endSkyRide(); }
       syncFollowBtn();
     };
     // 脱离跟随 = 机位就地冻结，之后的拖动变成环顾。右上按钮和按 O 走同一条路：
@@ -6820,6 +6822,7 @@ boot(
       // 从调试盘旋切自由视野：就地冻结在当时那个机位，继续环绕就成了
       // 「自由视野被抢走了」。
       endDebugOrbit();
+      endSkyRide();
       if (!followCam) return;
       setFollow(false);
       freePos.copy(camera.position);
@@ -6876,6 +6879,17 @@ boot(
     let glideGear = 0;            // 0 = 展翅巡航；1..3 = 逐档收翅
     let glideK = 1;               // 当前生效的收翅倍率（缓动后的值）
     let orbit = null;             // 盘旋彩蛋的状态；null = 不在盘旋
+    // ── 飞天（调试视角）────────────────────────────────────────
+    // 从盘旋那一组按钮进去：极速拉升到最高空、在地图中央俯瞰全图，再点
+    // 一次收天回到飞天前的位置。位置由 skyRide 接管、航线时钟冻结，所以
+    // 取消时把状态交还回去，鸟就落回原来那一格航线上（见 update 那段）。
+    // 高度贴着天空球：球的半径 3000，机位（鸟 + camUp）必须压在它里面，
+    // 否则整屏背景只剩空色。俯视半径 ≈ tan(46°) × 2880 ≈ 3.0km，
+    // 五条环（最外 huge r≈2.65km）与环绕的群山正好收成一圈。
+    const SKY = { cx: 0, cz: 100, y: 2800, upSec: 2.6, fov: 92, camUp: 80 };
+    let skyRide = null;           // { phase:'up'|'hold'|'down', t:0..1, from:Vector3, yaw }
+    let skyZoom = 0;              // fov 混合系数（0 = 巡航视角，1 = 飞天广角）
+    let shaftsHidden = false;     // 光柱是否已被飞天收掉（避免每帧遍历）
     const TOUCH_DEAD = 12;        // 手指死区（px，横向转向）
     const TOUCH_FULL = 90;        // 推到这个距离就是满舵
     // 升降单独一套：竖向拇指的行程本来就短（屏幕只有这么高），再按 90px
@@ -6916,6 +6930,34 @@ boot(
     // 机头沿切线、固定 35° 压坡（右转 = 右翼下沉 = rotateZ 取负）。
     // 速度沿用当前空速，所以半径越大绕得越久；一圈满了再反解回
     // 「航线 + 驾驶偏移」，交接那一帧不跳。
+    // ── 飞天 ───────────────────────────────────────────────────
+    // 只从空中起：地面的起飞航线是编排好的，中途插一段垂直拉升起不到作用。
+    // 与盘旋互斥（位置由谁接管只能有一个），开的时候先把盘旋收掉。
+    const startSkyRide = () => {
+      if (restPhase !== 'air' || skyRide) return false;
+      if (orbit) endOrbit();
+      endDebugOrbit();
+      skyRide = {
+        phase: 'up', t: 0,
+        from: bird.position.clone(),
+        // 机头朝地图中心：俯视时鸟背在画面正中，朝向就是「地图的上方」
+        yaw: Math.atan2(SKY.cx - bird.position.x, SKY.cz - bird.position.z),
+      };
+      toast('飞天 · 拉升到最高空');
+      return true;
+    };
+    // 收天：不是立刻复位，先走 down 那一段插值回 from（位置从天空滑回原来
+    // 那一格），到 t=0 才交还航线。重复调用（降落/切视野）时忽略。
+    const endSkyRide = () => {
+      if (!skyRide || skyRide.phase === 'down') return;
+      skyRide.phase = 'down';
+      // 悬停段相机固定在中心、鸟可能已经不在正中：收天从**当前位置**起算，
+      // 否则第一帧会从中心瞬移到别处再往回走。
+      skyRide.downFrom = bird.position.clone();
+      skyRide.t = 1;
+      toast('收天 · 回到原位');
+    };
+
     const startOrbit = () => {
       if (restPhase !== 'air' || orbit) return false;
       _orbitH.copy(_dirV); _orbitH.y = 0;
@@ -7658,8 +7700,8 @@ boot(
         // 盘旋期间左手让位——彩蛋自己管航向，但右手视角照旧。
         // 赋值给函数级 kYaw（不是 const 新声明）：边界导流要用同一个读数。
         kYaw = THREE.MathUtils.clamp(
-          kYawKeys + wheelSteer + (driving && !orbit ? touchSteer : 0), -1, 1);
-        const kLift = driving && !orbit
+          kYawKeys + wheelSteer + (driving && !orbit && !skyRide ? touchSteer : 0), -1, 1);
+        const kLift = driving && !orbit && !skyRide
           ? THREE.MathUtils.clamp(
             (keys.has('up') ? 1 : 0) - (keys.has('down') ? 1 : 0) + touchLift, -1, 1)
           : 0;
@@ -7827,7 +7869,7 @@ boot(
         // routeMorphSpeedK 只在这段过渡里 ≠1：点环赶路时航线时钟和地速一起
         // ×2，过渡时长已同除该倍率，所以弧长/漂移/侧滑全不变。
         // 注意它**不进** routeClockK——那是判据用的基础倍率，再乘一次会双重计数。
-        if (restPhase === 'air' && !orbit) flightT += dtw * cineK * routeMorphSpeedK;
+        if (restPhase === 'air' && !orbit && !skyRide) flightT += dtw * cineK * routeMorphSpeedK;
         const uNow = phaseU();
         // 先在各环里决定这一帧走哪条（或混到哪），再取切线：位移积分、
         // 机头、姿态必须用的是**同一帧、同一条混合环**的切线。
@@ -7939,9 +7981,12 @@ boot(
         // 所以把 16 改成 24 只是把整条曲线拉高，涨满的时机（油门几倍）不变。
         // 俯冲那 4.5° 不跟着缩——它是俯冲的形状，不是油门的速度读数。
         const fovK = TUNING.fovThr / 16;
-        camera.fov = fovNow
+        // 飞天视角：50° 只装得下中心一小块，高空要广角才能把五环和群山
+        // 一起收进来。和加速张角走同一条通道，只是目标从巡航值换成 SKY.fov。
+        skyZoom += ((skyRide ? 1 : 0) - skyZoom) * (1 - Math.exp(-4 * dt));
+        camera.fov = THREE.MathUtils.lerp(fovNow
           + Math.max(boost * 5.0 * fovK, Math.min((driveThr - 1) * 7.0 * fovK, TUNING.fovThr))
-          + diveK * 4.5;
+          + diveK * 4.5, SKY.fov, skyZoom);
         camera.updateProjectionMatrix();
       }
       const u = phaseU();
@@ -8125,6 +8170,52 @@ boot(
         bird.rotateZ(-0.62);
         speedMps = orbit.v;
         if (orbit.age * orbit.w >= Math.PI * 2) endOrbit();
+      }
+
+      // ── 飞天：位置与姿态由这里接管 ─────────────────────────────
+      // 和盘旋同一层：航线位置已经在上面组装完了，这里整段覆盖掉。航线时钟
+      // 在飞行段冻结（见 !skyRide 那一处），driveOff / driveLift 一帧没动过，
+      // 所以 down 走完把 skyRide 交还时，鸟正好落回原来那一格航线上。
+      if (skyRide && dt > 0) {
+        const dir = skyRide.phase === 'up' ? 1 : skyRide.phase === 'down' ? -1 : 0;
+        skyRide.t = THREE.MathUtils.clamp(skyRide.t + dir * dt / SKY.upSec, 0, 1);
+        if (skyRide.phase === 'up' && skyRide.t >= 1) skyRide.phase = 'hold';
+      }
+      if (skyRide) {
+        // 两端导数为零的 smoothstep：起手不弹、收尾不磕
+        const e = skyRide.t * skyRide.t * (3 - 2 * skyRide.t);
+        const sx = skyRide.phase === 'down' ? skyRide.downFrom.x : SKY.cx;
+        const sy = skyRide.phase === 'down' ? skyRide.downFrom.y : SKY.y;
+        const sz = skyRide.phase === 'down' ? skyRide.downFrom.z : SKY.cz;
+        bird.position.set(
+          skyRide.from.x + (sx - skyRide.from.x) * e,
+          skyRide.from.y + (sy - skyRide.from.y) * e,
+          skyRide.from.z + (sz - skyRide.from.z) * e,
+        );
+        // 机头朝地图中心、机身水平：俯视时看到的是鸟背，
+        // 「上 = 北（−Z）」和总览俯视图同一口径。
+        _fwd.set(Math.sin(skyRide.yaw), 0, Math.cos(skyRide.yaw));
+        _right.crossVectors(_fwd, _up).normalize();
+        _upv.crossVectors(_right, _fwd).normalize();
+        _m.makeBasis(_right, _upv, _fwd.clone().negate());
+        bird.quaternion.setFromRotationMatrix(_m);
+        // 悬停段把鸟藏掉：相机贴着它（80m），鸟会正好盖住地图中心的城堡。
+        // 地图视角里它只是遮挡物，回到 up/down 再显示。
+        bird.visible = skyRide.phase !== 'hold';
+        speedMps = 0;                 // 悬停：速度读数、加速张角都归零
+        if (skyRide.phase === 'down' && skyRide.t <= 0) {
+          skyRide = null;
+          bird.visible = true;
+        }
+      }
+      // 光柱是**远景**现象（见构造那段注释）：从正上方俯视时它们变成满屏
+      // 斜白条，把整张地图切成几块。飞天悬停段收掉，收天途中就放回来。
+      {
+        const hideShaft = !!skyRide && skyRide.phase === 'hold';
+        if (hideShaft !== shaftsHidden) {
+          shaftsHidden = hideShaft;
+          for (const m of shaftMeshes) m.visible = !hideShaft;
+        }
       }
 
       // 世界半径边界，三段式：
@@ -8670,7 +8761,22 @@ boot(
       // 挂在鸟的正后方。这条路成立的前提是航线本身「朝城堡飞」——
       // 相机与切线平行，所以只有航线指向城堡时，城堡才落在鸟的背后。
       // 略向右 3 个单位错开正中，得到 3/4 后侧视角，翼面和身体不会互相重叠。
-      if (debugOrbit) {
+      if (skyRide) {
+        // 飞天：俯视半径 ≈ tan(fov/2) × 机位高度，92° + 2880m 正好把 r≈3km
+        // 的五环和环绕的群山收成一圈。镜头在「中心上空」和「鸟正上方」之间
+        // 按阶段取权重：up 跟鸟（起身连续）、hold 钉在中心（地图不动、鸟藏掉）、
+        // down 从中心滑回鸟上方（收天不跳）。
+        // 用 rotation 而不是 lookAt：正下看时视线与默认 up 平行，lookAt 退化。
+        // 绕 X 转 −90° 让屏幕上方对应 −Z（北），和总览俯视图同一口径。
+        const k = skyRide.phase === 'hold' ? 0 : (skyRide.phase === 'up' ? 1 : 1 - skyRide.t);
+        const cy = SKY.y + SKY.camUp;
+        camera.position.set(
+          SKY.cx + (bird.position.x - SKY.cx) * k,
+          cy + (bird.position.y + SKY.camUp - cy) * k,
+          SKY.cz + (bird.position.z - SKY.cz) * k,
+        );
+        camera.rotation.set(-Math.PI / 2, 0, 0, 'YXZ');
+      } else if (debugOrbit) {
         // 调试盘旋：圆心固定，相机按固定角速度绕圈，视线永远落在圆心上方
         // 的看点上。dt=0（截图路径）不推进，画面仍是 t 的纯函数。
         if (dt > 0) debugOrbit.a += dt * debugOrbit.speed;
@@ -9186,7 +9292,12 @@ boot(
       // 远处建筑就永远是一团糊——观察权和电影感在这里选观察权。
       if (ctx.pipeline) {
         const dp = ctx.pipeline.dofPass;
-        if (debugOrbit) {
+        if (skyRide) {
+          // 飞天是「看全图」：地面在正下方近 3km，光圈收到几乎全清晰，
+          // 不然整张地图被 CoC 糊成一块色斑。
+          ctx.pipeline.setFocus(Math.max(4, camera.position.y));
+          if (dp) ctx.pipeline.setAperture(3.6e-6 * 0.12);
+        } else if (debugOrbit) {
           // 盘旋是「看房子」：焦点落在圆心的看点上，光圈收到几乎全清晰
           // （同自由视野）——房子正好在焦平面，其余也该看清。
           ctx.pipeline.setFocus(Math.max(4, Math.hypot(
@@ -9373,6 +9484,25 @@ boot(
     // 按钮的激活态以 startDebugOrbit 的返回值为准（没有庄园时点不动）。
     // 和选圈共用 perf.js 的 addAction 那一排，不另开一行——角标本来就小。
     ctx.perfHud?.setOrbitHandler((key) => {
+      // 「飞天」是这一排里唯一的开关式按钮（其余是单选机位）：亮着 = 在高空，
+      // 再点 = 收天回原位。一键两态，所以单独一支。
+      if (key === 'sky') {
+        if (!skyRide) {
+          if (startSkyRide()) ctx.perfHud.setOrbitActive('sky');
+        } else if (skyRide.phase !== 'down') {
+          // 取消：按钮立刻灭（「不高亮」就是这一下），收天动画随后自己走完
+          endSkyRide();
+          ctx.perfHud.setOrbitActive(null);
+        } else {
+          // 收天途中又点 = 反悔，原地接着升回去（smoothstep 对称，接得上）
+          skyRide.phase = 'up';
+          skyRide.t = 1 - skyRide.t;
+          ctx.perfHud.setOrbitActive('sky');
+        }
+        return;
+      }
+      // 选别的机位：先把飞天收掉，两个接管相机的模式不能叠
+      endSkyRide();
       const active = startDebugOrbit(key);
       ctx.perfHud.setOrbitActive(active);
     });
@@ -9435,6 +9565,7 @@ boot(
         // 触屏：收翅档位 / 生效倍率 / 左手模拟量 / 盘旋状态（QA 验手势用）
         glideGear, glideK, touchSteer, touchLift,
         orbit: orbit ? { a: orbit.a, R: orbit.R, age: orbit.age, v: orbit.v } : null,
+        sky: skyRide ? { phase: skyRide.phase, t: +skyRide.t.toFixed(3) } : null,
         // 巡航选圈：routeRing→routeTarget 混到 routeW；QA 靠这几个数判断
         // 「有没有被硬拉回轨道」、换圈时是不是平滑过渡。
         routeRing, routeTarget, routeW, routeMorphing, routeLegEnd,
