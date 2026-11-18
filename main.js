@@ -958,18 +958,40 @@ boot(
     // ── 世界 ────────────────────────────────────────────────────
     // 几何在 world.js 里合批生成：一座山丘上的城堡、山脚镇子、拼布农田、
     // 森林、湖与河谷，最后只剩十几次 draw call。
+    // 两个条件都要：`?nograss` 是排查用的强制关，GFX.grass 是用户设置。
+    const noGrass = !DIAG.grass || !GFX.grass;
     const world = buildWorld({
       scene, rng, RAMP, RAMP_M, INK, sunDir, sun,
       // 院子草：手机上撮数砍半——实测这一份草单帧 6.8M 三角，占整帧四成，
       // 而飞行时单根草叶不足一个像素。?nograss 是给真机测成本用的开关。
       grassClumps: MOBILE ? 225000 : undefined,
-      // 两个条件都要：`?nograss` 是排查用的强制关，GFX.grass 是用户设置。
-      noGrass: !DIAG.grass || !GFX.grass,
+      noGrass,
     });
     const castle = world.group;
     // 院子草：高空巡航时整片草都塌成退化三角形，可以直接不画。
     // 用 let：设置面板开启时才现场建（world.ensureYardGrass），要能换引用。
     let yardGrass = world.yardGrass;
+    // 草不进首屏构建：它是构建期第二大的单点（桌面实测 462ms、29MB 顶点
+    // 缓冲），而默认机位在 2km 高空——两道塌缩加整片撤绘让它一帧都画不到。
+    // 等 body.ready（首帧真正画完、启动页显示「轻触起飞」）之后再建：
+    // 那时用户还在读启动页，这 460ms 的卡顿看不见；早一步挂 requestIdleCallback
+    // 会抢在首帧和 ready 之间，省下的时间又被它吃回去。
+    if (!noGrass) {
+      // 再读一次 GFX.grass：这一小段窗口里用户可能在设置里关掉草，
+      // 关掉的草不该被已经排好的 idle 回调又建回来。
+      const build = () => { if (GFX.grass && !yardGrass) yardGrass = world.ensureYardGrass(); };
+      const idle = window.requestIdleCallback || ((f) => setTimeout(f, 300));
+      const kick = () => idle(build, { timeout: 1500 });
+      if (document.body.classList.contains('ready')) kick();
+      else {
+        const mo = new MutationObserver(() => {
+          if (!document.body.classList.contains('ready')) return;
+          mo.disconnect();
+          kick();
+        });
+        mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+      }
+    }
     const windmills = world.windmills;
     const flags = world.flags;
 
@@ -9591,7 +9613,9 @@ boot(
     // `?nograss` 是排查用的强制关，优先级高于这个开关——真机单变量对照时
     // 不该被一次误点打开。
     window.__gfx = {
-      get grass() { return !!yardGrass; },
+      // 读「想要什么」而不是「已经建好了没」：草现在晚首帧约 1.5s 才建，
+      // 按 !!yardGrass 读会让这段窗口里的面板显示成「关」。
+      get grass() { return DIAG.grass && GFX.grass; },
       setGrass(on) {
         // `?nograss` 在场上时这个开关不落地：连设置都不改，免得排查完回到
         // 正常链接才发现草被自己点开了（或者反过来怎么点都不出来）。
