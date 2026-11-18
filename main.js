@@ -4112,6 +4112,8 @@ boot(
     const _fwd = new THREE.Vector3();
     const _m = new THREE.Matrix4();
     const _camGoal = new THREE.Vector3();
+    const _skyFrom = new THREE.Vector3();   // 飞天收天交接：俯视机位
+    const _skyLook = new THREE.Vector3();   // 飞天收天交接：俯视视线落点
     const _camClamp = new THREE.Vector3();
     const _look = new THREE.Vector3();
     const _toBird = new THREE.Vector3();
@@ -6886,9 +6888,18 @@ boot(
     // 高度贴着天空球：球的半径 3000，机位（鸟 + camUp）必须压在它里面，
     // 否则整屏背景只剩空色。俯视半径 ≈ tan(46°) × 2880 ≈ 3.0km，
     // 五条环（最外 huge r≈2.65km）与环绕的群山正好收成一圈。
-    const SKY = { cx: 0, cz: 100, y: 2800, upSec: 2.6, fov: 92, camUp: 80 };
+    const SKY = {
+      cx: 0, cz: 100, y: 2800,   // 悬停点：地图中央上空
+      upSec: 2.6, downSec: 7,    // 上去极速、下来给足 7s（镜头跟得上、看得清）
+      fov: 92, camUp: 110,       // 俯视半径 ≈ tan(46°)×2910 ≈ 3.0km，装得下五环与群山
+      // 悬停时机位相对鸟往北 46m：正下看时屏幕上方 = 北，鸟就落到画心下方
+      // 约 19%（≈140px），不压住地图正中的城堡，又始终在画面里。
+      off: 46,
+    };
     let skyRide = null;           // { phase:'up'|'hold'|'down', t:0..1, from:Vector3, yaw }
     let skyZoom = 0;              // fov 混合系数（0 = 巡航视角，1 = 飞天广角）
+    let skyOut = 0;               // 收天交接：1 = 相机还在俯视机位，0 = 完全交还巡航机位
+    let skyOffK = 0;              // 悬停机位侧移系数（0 = 跟鸟正下，1 = 往北让出画心）
     let shaftsHidden = false;     // 光柱是否已被飞天收掉（避免每帧遍历）
     const TOUCH_DEAD = 12;        // 手指死区（px，横向转向）
     const TOUCH_FULL = 90;        // 推到这个距离就是满舵
@@ -7983,7 +7994,7 @@ boot(
         const fovK = TUNING.fovThr / 16;
         // 飞天视角：50° 只装得下中心一小块，高空要广角才能把五环和群山
         // 一起收进来。和加速张角走同一条通道，只是目标从巡航值换成 SKY.fov。
-        skyZoom += ((skyRide ? 1 : 0) - skyZoom) * (1 - Math.exp(-4 * dt));
+        skyZoom += ((skyRide ? 1 : 0) - skyZoom) * (1 - Math.exp(-(skyRide ? 4 : 2.2) * dt));
         camera.fov = THREE.MathUtils.lerp(fovNow
           + Math.max(boost * 5.0 * fovK, Math.min((driveThr - 1) * 7.0 * fovK, TUNING.fovThr))
           + diveK * 4.5, SKY.fov, skyZoom);
@@ -8178,7 +8189,11 @@ boot(
       // 所以 down 走完把 skyRide 交还时，鸟正好落回原来那一格航线上。
       if (skyRide && dt > 0) {
         const dir = skyRide.phase === 'up' ? 1 : skyRide.phase === 'down' ? -1 : 0;
-        skyRide.t = THREE.MathUtils.clamp(skyRide.t + dir * dt / SKY.upSec, 0, 1);
+        // 上去要「极速」（2.6s），下来要「跟得上」：同样 2459m 落到 341 只给
+        // 2.6s = 946m/s，镜头在 150m 上方的正下视角里几乎只剩糊掉的地面。
+        // down 单独 7s（≈350m/s），和 up 的观感分档。
+        const sec = skyRide.phase === 'down' ? SKY.downSec : SKY.upSec;
+        skyRide.t = THREE.MathUtils.clamp(skyRide.t + dir * dt / sec, 0, 1);
         if (skyRide.phase === 'up' && skyRide.t >= 1) skyRide.phase = 'hold';
       }
       if (skyRide) {
@@ -8199,19 +8214,26 @@ boot(
         _upv.crossVectors(_right, _fwd).normalize();
         _m.makeBasis(_right, _upv, _fwd.clone().negate());
         bird.quaternion.setFromRotationMatrix(_m);
-        // 悬停段把鸟藏掉：相机贴着它（80m），鸟会正好盖住地图中心的城堡。
-        // 地图视角里它只是遮挡物，回到 up/down 再显示。
-        bird.visible = skyRide.phase !== 'hold';
+        // 悬停段也显示：机位抬到 150m 后鸟只占画面 7% 高，落在中心，
+        // 城堡在中心偏右 11%——不再互相遮挡，人和鸟就是这个视角的主体。
+        bird.visible = true;
         speedMps = 0;                 // 悬停：速度读数、加速张角都归零
-        if (skyRide.phase === 'down' && skyRide.t <= 0) {
-          skyRide = null;
-          bird.visible = true;
-        }
+        if (skyRide.phase === 'down' && skyRide.t <= 0) skyRide = null;
       }
       // 光柱是**远景**现象（见构造那段注释）：从正上方俯视时它们变成满屏
       // 斜白条，把整张地图切成几块。飞天悬停段收掉，收天途中就放回来。
       {
-        const hideShaft = !!skyRide && skyRide.phase === 'hold';
+        // 侧移从 up 结束才开始渐入：上升段相机跟鸟正下（鸟在画心），
+        // 悬停/下降段往北让出 62m，鸟落到画心下方、中心城堡露出来。
+        const offGoal = skyRide && skyRide.phase !== 'up' ? 1 : 0;
+        if (dt > 0) skyOffK += (offGoal - skyOffK) * (1 - Math.exp(-3 * dt));
+        else skyOffK = offGoal;
+        if (skyRide) skyOut = 1;
+        else if (dt > 0) {
+          skyOut += (0 - skyOut) * (1 - Math.exp(-2.2 * dt));
+          if (skyOut < 2e-3) skyOut = 0;
+        }
+        const hideShaft = !!skyRide;   // 飞天全段（含 down）：俯视/下降时光柱是斜白条
         if (hideShaft !== shaftsHidden) {
           shaftsHidden = hideShaft;
           for (const m of shaftMeshes) m.visible = !hideShaft;
@@ -8762,18 +8784,16 @@ boot(
       // 相机与切线平行，所以只有航线指向城堡时，城堡才落在鸟的背后。
       // 略向右 3 个单位错开正中，得到 3/4 后侧视角，翼面和身体不会互相重叠。
       if (skyRide) {
-        // 飞天：俯视半径 ≈ tan(fov/2) × 机位高度，92° + 2880m 正好把 r≈3km
-        // 的五环和环绕的群山收成一圈。镜头在「中心上空」和「鸟正上方」之间
-        // 按阶段取权重：up 跟鸟（起身连续）、hold 钉在中心（地图不动、鸟藏掉）、
-        // down 从中心滑回鸟上方（收天不跳）。
+        // 飞天：俯视半径 ≈ tan(fov/2) × 机位高度，92° + 2950m 正好把 r≈3km
+        // 的五环和环绕的群山收成一圈。三阶段统一「鸟正上方 camUp 米」：
+        // hold 时鸟钉在 SKY 中心，所以跟鸟就是钉中心；up/down 同距跟随，
+        // 鸟永远在画心，收天全程看得见它一路落下去。
         // 用 rotation 而不是 lookAt：正下看时视线与默认 up 平行，lookAt 退化。
         // 绕 X 转 −90° 让屏幕上方对应 −Z（北），和总览俯视图同一口径。
-        const k = skyRide.phase === 'hold' ? 0 : (skyRide.phase === 'up' ? 1 : 1 - skyRide.t);
-        const cy = SKY.y + SKY.camUp;
         camera.position.set(
-          SKY.cx + (bird.position.x - SKY.cx) * k,
-          cy + (bird.position.y + SKY.camUp - cy) * k,
-          SKY.cz + (bird.position.z - SKY.cz) * k,
+          bird.position.x,
+          bird.position.y + SKY.camUp,
+          bird.position.z - SKY.off * skyOffK,
         );
         camera.rotation.set(-Math.PI / 2, 0, 0, 'YXZ');
       } else if (debugOrbit) {
@@ -9221,6 +9241,15 @@ boot(
         }
 
         camera.position.copy(_camGoal);
+        if (skyOut > 2e-3) {
+          // 收天交接：相机从「鸟正上方 150m 垂直向下看」滑回巡航机位，
+          // 视线同步从正下转到鸟前方。不混合的话 down 走完那一帧机位
+          // 从 150m 高直接砸到鸟背后 40m，读作被甩了一把。
+          _skyFrom.set(bird.position.x, bird.position.y + SKY.camUp, bird.position.z - SKY.off * skyOffK);
+          _skyLook.set(bird.position.x, bird.position.y - 900, bird.position.z);
+          camera.position.lerp(_skyFrom, skyOut);
+          _look.lerp(_skyLook, skyOut);
+        }
         camera.lookAt(_look);
       } else {
         // 自由视野：拖拽环顾，**驾驶键开镜头**——WASD 前后左右、QE 升降、Shift 加速。
