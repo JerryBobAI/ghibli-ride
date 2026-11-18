@@ -11,8 +11,8 @@ import { buildYardGrass } from './yardGrass.js?v=20261130e';
 import {
   estateGroundAt, estateAt, estateSkirtAt, SKIRT,
   estateContains, terraceHeightAt,
-} from './estate-data.js?v=20261134a';
-import { buildEstate } from './estate.js?v=20261134b';
+} from './estate-data.js?v=20261135b';
+import { buildEstate } from './estate.js?v=20261135b';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -1736,7 +1736,9 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       });
       yardGrass = null;
     };
-    if (!noGrass) ensureYardGrass();
+    // 不在世界构建里建：草是首屏成本第二大的单点（桌面 462ms），而默认
+    // 机位在 2km 高空根本画不到。调用方（main.js）在首帧画完后择机
+    // ensureYardGrass()；手机默认 noGrass，这条路径整个不存在。
     // 岸带草（湖岸那圈）已整体移除，2026-11-17 用户裁决「高空都看不到」。
     // 理由与函数体去向见 yardGrass.js 末尾注。
   }

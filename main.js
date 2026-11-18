@@ -1,11 +1,21 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261134t';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261136d';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261134k';
+import { buildWorld } from './world.js?v=20261136a';
+import { createPianoRoom } from './piano-room.js?v=pianoroom20';
+import { createStarryRoom } from './starry-room.js?v=pianoroom20';
+import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
+// 浅海珊瑚礁世界（从 threejs-underwater 搬入）：?sea 直达；两个世界靠整页跳转
+// 切换，过场是垂直深潜（underwater/transition.js），它同时充当水下的加载页。
+import { createSeaWorld } from './underwater/index.js?v=20261118g';
+import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261118d';
+// 琴房书桌（popup-books 书房的入口）：只要 site 坐标和交互半径，纯数据
+// 模块直接 import，不经过 world.estate（那要到构建完才有）。
+import { BOOK_DESK } from './estate-data.js?v=20261135b';
 import {
   CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt, viewFor,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
@@ -136,6 +146,116 @@ boot(
   },
   async (ctx) => {
     const { scene, camera, renderer, rng } = ctx;
+
+    // ── 水下世界直达（M1）────────────────────────────────────────
+    // ?sea 只建珊瑚礁，飞行世界整段跳过。渲染路径换成水下自己的后处理：
+    // 两套 tonemap 曲线不同（Uchimura vs ACES），不能共用一条管线，
+    // 否则 69 个提交标定出来的水下颜色会整体漂移。
+    if (new URLSearchParams(location.search).has('sea')) {
+      // 遮罩必须在水下构建之前铺上：整段构建约 2.6s，没遮罩就是白屏。
+      // 从天空点「潜水」过来的话，上一页已经把遮罩推到满屏了，这边 instant
+      // 直接接住，不重播一遍入场动作。
+      // ?notrans 跳过转场（headless 对照构建耗用：遮罩的 blur 动画会和
+      // 分段构建抢 rAF，这不是真机现象，但做单变量对照时得能关掉）
+      const NOTRANS = new URLSearchParams(location.search).has('notrans');
+      const arrived = consumeTransition() === 'in';
+      const tr = NOTRANS
+        ? { show() { return this; }, setStage() { return this; }, exit() { return Promise.resolve(); }, dispose() {} }
+        : createDiveTransition('in', { instant: arrived });
+      tr.show();
+      document.body.classList.add('is-underwater');
+
+      const sea = createSeaWorld({
+        renderer,
+        // 映射到 0.02–0.96：开头留一点启动感，末尾留给「已就绪」
+        onStage: (label, frac) => tr.setStage(label, 0.02 + frac * 0.94),
+      });
+      await sea.build();
+      sea.expose();
+
+      // boot 的 resize / 像素比变化都走 pipeline.setSize，包一层把水下带上
+      const _setSize = ctx.pipeline.setSize.bind(ctx.pipeline);
+      ctx.pipeline.setSize = (w, h) => { _setSize(w, h); sea.resize(w, h); };
+      let lastT = 0;
+      ctx.pipeline.render = () => sea.render(lastT);
+
+      // 水下 HUD：手势说明 + 《浮出水面》
+      const seaHud = document.getElementById('sea-hud');
+      if (seaHud) seaHud.hidden = false;
+      document.getElementById('sea-surface-btn')?.addEventListener('click', () => {
+        const up = createDiveTransition('out');
+        up.show();
+        up.setStage('正在上浮', 0.18);
+        markTransition('out');
+        // 必须等遮罩**滑到位**再跳（1.05s 动画 + show() 的双 rAF 起跑）。
+        // 早跳到 680ms 会在 62% 处把动画硬切掉：旧页面停在半途，落地页用
+        // instant 满屏接上，看到的就是「上滑到白条刚露头就卡住」。
+        // 到位后跳过去，两边都是满屏静帧，接力是无缝的。
+        const lead = matchMedia('(prefers-reduced-motion: reduce)').matches ? 520 : 1160;
+        setTimeout(() => { location.href = new URL('./', location.href).href; }, lead);
+      });
+
+      tr.setStage('珊瑚海已就绪', 1);
+      // 手动画一帧再推走遮罩：boot 的帧循环在这之后才转起来，
+      // 少这一帧就会露出黑底
+      sea.render(0);
+      tr.exit();
+
+      return {
+        update: (t, dt) => { lastT = t; sea.update(t, dt); },
+        resize: (w, h) => sea.resize(w, h),
+        dispose: () => sea.dispose(),
+      };
+    }
+
+    // ── 潜水入口 & 从水下上浮回来 ───────────────────────────────
+    // 两个世界走整页跳转（各自一条 tonemap 曲线、各自的世界构建），跳转这段
+    // 空窗由同一个垂直深潜遮罩接管：点下去先压下来再跳，落地页 instant 接住。
+    document.getElementById('dive-btn')?.addEventListener('click', () => {
+      const tr = createDiveTransition('in');
+      tr.show();
+      tr.setStage('正在下潜', 0.14);
+      markTransition('in');
+      // 同「浮出水面」：等遮罩滑到位（1.05s + 起跑的双 rAF）再跳，别把动画
+      // 从中间切断。水下的构建比天空短，落地页这一段由它自己的遮罩接着。
+      const lead = matchMedia('(prefers-reduced-motion: reduce)').matches ? 520 : 1160;
+      setTimeout(() => { location.href = new URL('?sea', location.href).href; }, lead);
+    });
+    const arrivedFromSea = consumeTransition() === 'out';
+    if (arrivedFromSea) {
+      const up = createDiveTransition('out', { instant: true });
+      up.show();
+      up.setStage('正在浮出水面', 0.32);
+      // 天空世界的构建（约 2.4s）没有真实进度可报。让细线自己往 0.94 缓慢
+      // 爬、越爬越慢（ease-out 逼近），观感是「在动」而不是「卡在 32%」；
+      // 就绪时再一口气推满。
+      let creep = 0.32;
+      const creepTimer = setInterval(() => {
+        creep += (0.94 - creep) * 0.13;
+        up.setStage(null, creep);
+      }, 220);
+      // boot 首帧后才会加 body.ready：那时才说明天空真的画出来了。
+      // 20s 兜底：设备跑不动 / 抛异常时别让遮罩永久盖住画面。
+      const tUp = performance.now();
+      const waitReady = () => {
+        const done = document.body.classList.contains('ready');
+        if (!done && performance.now() - tUp < 20000) { requestAnimationFrame(waitReady); return; }
+        clearInterval(creepTimer);
+        // 就绪后不自动推走：这一下点击是必需的，它是唯一能把启动页的
+        // AudioContext 合法建起来的手势（风 + 琶音全在启动页的 IIFE 里）。
+        // 视觉上完全看不出启动页存在——那一页的 .splash 被 head 的
+        // splash-hold 藏了，只在背后等着被点醒。
+        up.markReady('天空已就绪 · 轻触继续');
+        up.onTap(() => {
+          window.__splash?.dismiss?.();
+          // 启动页正常情况下会自己补 started；这里先补上，HUD 才不会被
+          // `body:not(.started)` 的 opacity:0 压着等它那 1.6s 收尾动画。
+          document.body.classList.add('started');
+          up.exit();
+        });
+      };
+      requestAnimationFrame(waitReady);
+    }
 
     // ── 阴影图降频 ───────────────────────────────────────────────
     // 阴影 pass 每帧把整个世界的投影体再渲一遍（实测 88 个 draw call、
@@ -849,20 +969,56 @@ boot(
     // ── 世界 ────────────────────────────────────────────────────
     // 几何在 world.js 里合批生成：一座山丘上的城堡、山脚镇子、拼布农田、
     // 森林、湖与河谷，最后只剩十几次 draw call。
+    // 两个条件都要：`?nograss` 是排查用的强制关，GFX.grass 是用户设置。
+    const noGrass = !DIAG.grass || !GFX.grass;
     const world = buildWorld({
       scene, rng, RAMP, RAMP_M, INK, sunDir, sun,
       // 院子草：手机上撮数砍半——实测这一份草单帧 6.8M 三角，占整帧四成，
       // 而飞行时单根草叶不足一个像素。?nograss 是给真机测成本用的开关。
       grassClumps: MOBILE ? 225000 : undefined,
-      // 两个条件都要：`?nograss` 是排查用的强制关，GFX.grass 是用户设置。
-      noGrass: !DIAG.grass || !GFX.grass,
+      noGrass,
     });
     const castle = world.group;
     // 院子草：高空巡航时整片草都塌成退化三角形，可以直接不画。
     // 用 let：设置面板开启时才现场建（world.ensureYardGrass），要能换引用。
     let yardGrass = world.yardGrass;
+    // 草不进首屏构建：它是构建期第二大的单点（桌面实测 462ms、29MB 顶点
+    // 缓冲），而默认机位在 2km 高空——两道塌缩加整片撤绘让它一帧都画不到。
+    // 等 body.ready（首帧真正画完、启动页显示「轻触起飞」）之后再建：
+    // 那时用户还在读启动页，这 460ms 的卡顿看不见；早一步挂 requestIdleCallback
+    // 会抢在首帧和 ready 之间，省下的时间又被它吃回去。
+    if (!noGrass) {
+      // 再读一次 GFX.grass：这一小段窗口里用户可能在设置里关掉草，
+      // 关掉的草不该被已经排好的 idle 回调又建回来。
+      const build = () => { if (GFX.grass && !yardGrass) yardGrass = world.ensureYardGrass(); };
+      const idle = window.requestIdleCallback || ((f) => setTimeout(f, 300));
+      const kick = () => idle(build, { timeout: 1500 });
+      if (document.body.classList.contains('ready')) kick();
+      else {
+        const mo = new MutationObserver(() => {
+          if (!document.body.classList.contains('ready')) return;
+          mo.disconnect();
+          kick();
+        });
+        mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+      }
+    }
     const windmills = world.windmills;
     const flags = world.flags;
+
+    // ── 琴房里的 2D 钢琴（实验）──────────────────────────────
+    // colorfigures 的钢琴是一张 SVG 线稿，进不了 3D；用 CSS3D 把它当成立在
+    // 琴房西墙前的一块画，和场景共用同一个相机。走进屋里才会显示。
+    const pianoArg = new URLSearchParams(location.search).get('piano');
+    const pianoMode = ['stand', 'floor'].includes(pianoArg) ? pianoArg : 'frame';
+    const pianoRoom = createPianoRoom({
+      scene, camera, estate: world.estate, mode: pianoMode, roomLamp,
+    });
+    // 右墙那幅《星月夜》：静帧挂画，点进去是全屏实景
+    const starryRoom = createStarryRoom({ scene, camera, estate: world.estate, renderer });
+    // DOM 层（CSS3D 挂画）之后要跑的更新：后面还有人叠层渲染，先备好钩子
+    const afterFrames = [pianoRoom?.update, starryRoom?.update].filter(Boolean);
+    window.__afterFrame = () => { for (const u of afterFrames) u(); };
 
     // 近山的高度上界（m，可低于 0 = 不在山体里）。世界的地形函数 heightAt
     // 里**没有**这两层山——它们是独立的合并网格，所以「贴着地面飞」那套
@@ -4816,6 +4972,17 @@ boot(
     const walker = new THREE.Group();
     walker.visible = false;
     scene.add(walker);
+    // 钢琴那幅是 CSS3D（压在画布上、不吃深度），人站到画前面会被「嵌进画里」。
+    // 挂画可见时把走路的角色重画一遍，盖在 CSS3D 之上；第二个 WebGL 上下文
+    // 按需创建，画布不出琴房就什么都不做。
+    const walkerOverlay = createWalkerOverlay({
+      scene, camera, renderer, walker,
+      // 挂画可见（相机在琴房里）且人也在琴房里才叠 —— 人要是走到隔壁，
+      // 叠层会把她的圆片画到墙上（叠层盖在所有 WebGL 之上，吃不到遮挡）
+      visible: () => !!pianoRoom?.shown
+        && world.estate?.roomAt(walker.position.x, walker.position.z)?.id === 'music',
+    });
+    afterFrames.push(walkerOverlay.render);
     const birdPark = new THREE.Vector3();   // 下鸟后鸟停在哪儿（只给它原地呼吸用）
     const birdParkQ = new THREE.Quaternion();   // 同上，姿态也要钉住
     // 从鸟的右侧下来。2.6m 会落在收起来的翅膀上（鸟身本体就有 3~4m 宽），
@@ -5128,6 +5295,12 @@ boot(
       groundStrideW = 0;
       // rider 先从鸟背上摘下来挂到 scene（世界变换不变），过场按世界坐标走。
       scene.attach(rider);
+      // attach 内部的欧拉分解对 yaw≈±π 的姿态（庄园落地后人面朝鸟尾方向）
+      // 会给出「翻转等价表示」x≈±π——四元数世界姿态不变，但后面转场只
+      // 插值 rotation.y，残留的 x 经 setFromEuler 重合成会变成真·上下翻转
+      // （实测庄园落点上鸟转场人整场倒挂）。归正为纯 yaw，过场从正姿起。
+      _mtE.setFromQuaternion(rider.quaternion, 'YXZ');
+      rider.rotation.set(0, _mtE.y, 0);
       rider.scale.setScalar(RIDE_SCALE);
       setRiderPose(0);
       if (scarfMesh) scarfMesh.visible = false;   // 见 scarfMesh 的注释
@@ -5169,8 +5342,11 @@ boot(
       // 围巾等上鸟走完（finishMount）再露出来——人还在地上时它已经挂在
       // 鸟背上了，看着像一根红飘带浮在鞍座上方。
       scene.attach(rider);
+      // 同 dismount：attach 的欧拉分解会把 ±π 翻转载进 rotation.x（庄园停姿
+      // yaw≈π 必现），转场只插值 y，x 残留会让人整场倒挂——归正为纯 yaw。
+      _mtE.setFromQuaternion(rider.quaternion, 'YXZ');
+      rider.rotation.set(0, _mtE.y, 0);
       rider.scale.setScalar(WALK_SCALE);
-      rider.rotation.z = 0;          // 清掉走路时的躯干侧倾，过场从正姿起
       setRiderPose(1);
       mountTween = { t: 0, up: true };
       return true;
@@ -5536,6 +5712,9 @@ boot(
       }
       // 上下鸟按钮跟着相位走：只有 ground 才露出来
       syncMountBtn();
+      // 翻书按钮同理：离地就不该再亮着（走路积分只在 ground 跑，相位一换
+      // 就没人刷它了——这里补一刀，起飞瞬间按钮收掉）
+      syncBookBtn();
       // 驾驶偏置不在相位切换时硬清零：正按着 A 去点降落的话，硬清零会让
       // 机位方位在**一帧**里从 azG+35° 跳回 azG。update 里 `!driving` 分支
       // 用 6/s 的斜坡收回，0.5 秒走完——那才是这一下该有的长度。
@@ -5730,6 +5909,66 @@ boot(
     mountBtn = document.getElementById('mount-btn');
     mountBtn?.addEventListener('click', () => { toggleMount(); });
     syncMountBtn();   // 首帧相位是 air：按钮该是藏着的
+    // ── 琴房书桌 → popup-books 书房 ────────────────────────────
+    // 桌上那本立体书（estate.js 建的）是入口：站到桌前（BOOK_DESK.reach
+    // 内）浮出「翻开书」，点按钮或按 E 把 popup-books 书房装进全屏 iframe。
+    // 走 ?sea 那种整页跳转的老路会把整个世界销毁重建，这里不跳——主世界
+    // 渲染循环挂起（boot.js suspendLoop，WebGL 上下文保留），iframe 收起
+    // 即恢复，人还站在书桌前。src 首次打开才赋值，之后一直保留：翻到一半
+    // 合上书，再翻开还在那一页。
+    const bookBtn = document.getElementById('book-btn');
+    const bookOverlay = document.getElementById('book-overlay');
+    const bookFrame = document.getElementById('book-frame');
+    const BOOK_SPOT = (() => {
+      const est = world.estate;
+      if (!est?.siteToWorld) return null;
+      const p = est.siteToWorld(BOOK_DESK.stand[0], BOOK_DESK.stand[1]);
+      return { x: p.x, z: p.z, reachSq: BOOK_DESK.reach * BOOK_DESK.reach };
+    })();
+    let bookOpen = false;
+    let bookBgmWasPlaying = false;
+    let bookHideTimer = 0;
+    const syncBookBtn = () => {
+      if (!bookBtn || !BOOK_SPOT) return;
+      const near = restPhase === 'ground'
+        && (groundPos.x - BOOK_SPOT.x) ** 2 + (groundPos.z - BOOK_SPOT.z) ** 2
+          < BOOK_SPOT.reachSq;
+      bookBtn.hidden = bookOpen || !near;
+    };
+    const openBook = () => {
+      if (bookOpen || !bookOverlay || !BOOK_SPOT) return;
+      bookOpen = true;
+      bookBtn.hidden = true;
+      // 配乐让位：popup-books 有自己的翻页声与环境音。记住打开前在不在放，
+      // 合上书只把放着的接回来——用户主动关过配乐的不拉起。
+      const bgm = document.getElementById('bgm');
+      if (bgm && !bgm.paused) { bgm.pause(); bookBgmWasPlaying = true; }
+      window.__demo?.suspendLoop();
+      if (!bookFrame.getAttribute('src')) {
+        bookFrame.src = 'popup-books/index.html';
+      }
+      bookOverlay.hidden = false;
+      requestAnimationFrame(() => bookOverlay.classList.add('is-open'));
+    };
+    const closeBook = () => {
+      if (!bookOpen || !bookOverlay) return;
+      bookOpen = false;
+      bookOverlay.classList.remove('is-open');
+      clearTimeout(bookHideTimer);
+      bookHideTimer = setTimeout(() => { bookOverlay.hidden = true; }, 450);
+      window.__demo?.resumeLoop();
+      if (bookBgmWasPlaying) {
+        bookBgmWasPlaying = false;
+        // 这里的 play() 由 iframe 里的 postMessage 触发，不算本页的用户
+        // 手势，被自动播放策略拦下就静默放弃——用户碰一下画面会恢复。
+        document.getElementById('bgm')?.play?.()?.catch?.(() => {});
+      }
+    };
+    bookBtn?.addEventListener('click', openBook);
+    // popup-books 书房在 iframe 里点「✕ 回到琴房」时 postMessage 这个字符串
+    addEventListener('message', (e) => {
+      if (e.data === 'popup-books:exit') closeBook();
+    });
     const landPanel = document.getElementById('land-panel');
     const closeLandPanel = () => {
       if (!landPanel || landPanel.hidden) return;
@@ -6560,6 +6799,12 @@ boot(
       // F = 上鸟 / 下鸟。选 F 是因为起降那排全被占了（L/T/I/O/R/M/P），
       // 而 F 在「fly」上正好记得住；单手驾驶时左手够得到。
       if (e.code === 'KeyF' && !e.repeat) { toggleMount(); return; }
+      // E = 翻书。只在「翻开书」按钮亮着（站在琴房书桌前）时响应——别处按
+      // E 不给任何反应：书桌不在视野里时弹提示反而打断飞翔。
+      if (e.code === 'KeyE' && !e.repeat && bookBtn && !bookBtn.hidden) {
+        openBook();
+        return;
+      }
       // 视角两键：I = 跟随大鸟（收回默认取景，也退出第一视角），
       // O = 自由视野（就地脱离）
       if (e.code === 'KeyI' && !e.repeat) {
@@ -8814,6 +9059,7 @@ boot(
             } else {
               groundStepT = stepGap;   // 站住：下一步一迈腿就响
             }
+            syncBookBtn();             // 站定/走动都要刷：按钮跟着「人在不在桌前」走
           }
           // 呼吸 bob：abs(sin) 在过零处速度不连续（坠-弹），16cm 幅度站
           // 草地上读成「海浪颠簸」。平滑正弦 + 5cm 才是站着喘气；走路
@@ -9375,7 +9621,9 @@ boot(
           roomLamp.position.set(_camFocus.x,
             Math.min(room.ceil - 1.0, room.floor + 2.2), _camFocus.z);
         }
-        roomLamp.intensity = 12 * roomW;
+        // 12 时灯离头顶只有半米，白衣服会直接爆成一片白（实测后背 255,250,216）；
+        // 7 是在主宅和琴房各拍过对照的档位，屋里照样暖亮、衣服留得住细节。
+        roomLamp.intensity = 7 * roomW;
         if (room && roomW > 1e-3) {
           const p0 = est.worldToSite(_camFocus.x, _camFocus.z);
           const p1 = est.worldToSite(_camGoal.x, _camGoal.z);
@@ -9723,7 +9971,9 @@ boot(
     // `?nograss` 是排查用的强制关，优先级高于这个开关——真机单变量对照时
     // 不该被一次误点打开。
     window.__gfx = {
-      get grass() { return !!yardGrass; },
+      // 读「想要什么」而不是「已经建好了没」：草现在晚首帧约 1.5s 才建，
+      // 按 !!yardGrass 读会让这段窗口里的面板显示成「关」。
+      get grass() { return DIAG.grass && GFX.grass; },
       setGrass(on) {
         // `?nograss` 在场上时这个开关不落地：连设置都不改，免得排查完回到
         // 正常链接才发现草被自己点开了（或者反过来怎么点都不出来）。
