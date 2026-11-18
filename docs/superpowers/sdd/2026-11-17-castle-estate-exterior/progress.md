@@ -240,3 +240,6 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 - 验收（真实按键，W+Shift 巡航 + 每 3s 点按 D 0.9s，日志 `/tmp/ghibli-cross2.log`）：r 从 1200 涨到 **4025**，途中近山读数 140→351→113m、鸟 y 335→375（被净空托过山脊，未穿模），r=4000 处才出现「到头了 · 前面是群山」并开始边界转向；截图 `/tmp/ghibli-cross2-final.png`
 - 外圈地形目检：`/tmp/ghibli-outer-e-from-outside.png`（草地铺到近山脚，断口消失）、`b-pass.png`、`c-trench.png`、`d-aerial.png` 均无空洞/断崖；`ghibli-outer` 探针唯一 404 是 `favicon.ico`（页面只声明了 apple-touch-icon），无害
 - 参数快检：`radius 4000 / ridgeClear 45 / freeMaxR 4500 / freeMaxY 2600 / main.js?v=20261134d`
+- 航线俯视图与手改口径（build `20261134e`，用户「用带场景内容的俯视图画给我看，想手动定制」）：新增 `tools/rings-map.js`（`shot.mjs --evalFile` 注入）——透视相机直接改写成正交（**逆投影阵同步写**，否则管线按逆阵还原视深，景深会发疯）、`fog.near=1e9` 去雾、隐藏 `material.fog===false`（远景云带/光柱/日月）与 `userData.rim`（云），DOM 覆盖层画四圈航线 + 每圈 4 个方向箭头 + 控制点白点编号 + 1km 网格 + 比例尺 + 指北 + 地标；机位 y=2900 压在天空球半径 3000 以内；交付图 `docs/diagrams/flight-rings-overview.png`
+- QA 把手：`controller.rings` / `controller.ringSpecs`（前者是等弧长采样 pos/tan，后者是原始控制点 `pts`），后续按「X 圈第 N 点改到 (x,z)」直接改 `RING_SPECS`
+- 已知差异：同一套标注逻辑走 `tools/shot.mjs`（`?shot&t=4`）出图会多出半透明白色扇状团块，`?nosplash` 直连探针版干净（`hidden: 61`，剩余高处 mesh 仅城堡塔 6 个）→ 团块不是漏网的云 mesh；交付图用直连探针版
