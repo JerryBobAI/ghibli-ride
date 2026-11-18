@@ -4113,7 +4113,10 @@ boot(
     const _m = new THREE.Matrix4();
     const _camGoal = new THREE.Vector3();
     const _skyFrom = new THREE.Vector3();   // 飞天收天交接：俯视机位
-    const _skyLook = new THREE.Vector3();   // 飞天收天交接：俯视视线落点
+    const _skyLook = new THREE.Vector3();   // 飞天：视线落点 / 交接视线落点
+    const _skyDir = new THREE.Vector3();    // 飞天：相机→视线落点方向
+    const skyExitRel = new THREE.Vector3(); // 交还航线时机位相对鸟的偏移
+    let skyExitHeld = false;
     const _camClamp = new THREE.Vector3();
     const _look = new THREE.Vector3();
     const _toBird = new THREE.Vector3();
@@ -6590,6 +6593,7 @@ boot(
     // （竖直段里这个向量几乎没方向），所以只对它限速，手动机头偏角另算——
     // 平滑整个方位会让按键转向跟着拖泥带水。
     let camAzS = null;
+    let camAzSnap = false;   // 收天交接：下一帧直接把追尾方位对齐巡航，不绕圈
     // 按住时长：升降速率 / 油门的「越按越快」从这两根计时器来。
     // （转向不再用它——见下面的 bank-to-turn）
     let holdLift = 0, holdThr = 0;
@@ -6891,10 +6895,15 @@ boot(
     const SKY = {
       cx: 0, cz: 100, y: 2800,   // 悬停点：地图中央上空
       upSec: 2.6, downSec: 7,    // 上去极速、下来给足 7s（镜头跟得上、看得清）
-      fov: 92, camUp: 110,       // 俯视半径 ≈ tan(46°)×2910 ≈ 3.0km，装得下五环与群山
-      // 悬停时机位相对鸟往北 46m：正下看时屏幕上方 = 北，鸟就落到画心下方
-      // 约 19%（≈140px），不压住地图正中的城堡，又始终在画面里。
-      off: 46,
+      fov: 92, camUp: 78,        // 俯视半径 ≈ tan(46°)×2878 ≈ 3.0km，装得下五环与群山
+      // 悬停时机位相对鸟往**南** 32m：正下看时屏幕上方 = −Z（北），鸟就落到
+      // 画心上方约 20%，不压住地图正中的城堡；南侧这个方向是有讲究的——
+      // 升/降段镜头要斜着看鸟（看得见仰头/俯冲），只有相机在鸟南侧时
+      // 「天空朝上」与「画面上 = 北」才同时成立，转场不会翻 180°。
+      off: 32,
+      back: 48, backUp: 10,      // 升/降段：镜头挂鸟侧后方 48m、高 10m（≈巡航 40/14，进出不跳）
+      upPitch: 0.80,             // 冲天：中段最大 46° 仰角
+      downPitch: 0.62,           // 俯冲：中段最大 36° 低头
     };
     let skyRide = null;           // { phase:'up'|'hold'|'down', t:0..1, from:Vector3, yaw }
     let skyZoom = 0;              // fov 混合系数（0 = 巡航视角，1 = 飞天广角）
@@ -6951,6 +6960,9 @@ boot(
       skyRide = {
         phase: 'up', t: 0,
         from: bird.position.clone(),
+        // 进飞天那一刻相机的实际相对偏移：up 前 35% 从这里滑到挂点，
+        // 否则第一帧机位会从「巡航后侧 43m」直接跳到「侧后 49m」。
+        enterRel: camera.position.clone().sub(bird.position),
         // 机头朝地图中心：俯视时鸟背在画面正中，朝向就是「地图的上方」
         yaw: Math.atan2(SKY.cx - bird.position.x, SKY.cz - bird.position.z),
       };
@@ -6965,6 +6977,10 @@ boot(
       // 悬停段相机固定在中心、鸟可能已经不在正中：收天从**当前位置**起算，
       // 否则第一帧会从中心瞬移到别处再往回走。
       skyRide.downFrom = bird.position.clone();
+      // 落点方位：悬停时机头朝地图中心，落点却在背后——不转身就是倒着落。
+      // down 段 yaw 从 holdYaw 平滑转到它（见 update 的姿态那段）。
+      skyRide.downYaw = Math.atan2(
+        skyRide.from.x - bird.position.x, skyRide.from.z - bird.position.z);
       skyRide.t = 1;
       toast('收天 · 回到原位');
     };
@@ -8207,9 +8223,24 @@ boot(
           skyRide.from.y + (sy - skyRide.from.y) * e,
           skyRide.from.z + (sz - skyRide.from.z) * e,
         );
-        // 机头朝地图中心、机身水平：俯视时看到的是鸟背，
-        // 「上 = 北（−Z）」和总览俯视图同一口径。
-        _fwd.set(Math.sin(skyRide.yaw), 0, Math.cos(skyRide.yaw));
+        // 姿态：up 段仰头冲天、down 段低头俯冲。角度取 sin(πe)——中段最大、
+        // 两端归零，起手不会突然抬头、顶点和触地前也都已回平，和 hold 的
+        // 平飞、交还航线后的巡航姿态都连续。
+        const tiltDir = skyRide.phase === 'up' ? 1 : skyRide.phase === 'down' ? -1 : 0;
+        const tiltMax = skyRide.phase === 'down' ? SKY.downPitch : SKY.upPitch;
+        const pitch = tiltDir * tiltMax * Math.sin(Math.PI * e);
+        // 机头方位：hold 朝地图中心；down 段平滑转向落点（转身放在前半程，
+        // 落地的最后一段已经是朝着落点低头扎下去）。
+        let yawF = skyRide.yaw;
+        if (skyRide.phase === 'down' && skyRide.downYaw != null) {
+          let dY = skyRide.downYaw - skyRide.yaw;
+          dY = Math.atan2(Math.sin(dY), Math.cos(dY));
+          const w = 1 - skyRide.t;
+          yawF += dY * (w * w * (3 - 2 * w));
+        }
+        skyRide.yawNow = yawF;
+        const cp = Math.cos(pitch);
+        _fwd.set(Math.sin(yawF) * cp, Math.sin(pitch), Math.cos(yawF) * cp);
         _right.crossVectors(_fwd, _up).normalize();
         _upv.crossVectors(_right, _fwd).normalize();
         _m.makeBasis(_right, _upv, _fwd.clone().negate());
@@ -8218,14 +8249,21 @@ boot(
         // 城堡在中心偏右 11%——不再互相遮挡，人和鸟就是这个视角的主体。
         bird.visible = true;
         speedMps = 0;                 // 悬停：速度读数、加速张角都归零
-        if (skyRide.phase === 'down' && skyRide.t <= 0) skyRide = null;
+        if (skyRide.phase === 'down' && skyRide.t <= 0) {
+          // 交接起点用上一帧的实际机位偏移：down 末镜头挂在鸟侧后方，
+          // 方向随 yawF 走，不能拿「正上方」近似，否则混合第一帧会跳。
+          skyExitRel.copy(camera.position).sub(bird.position);
+          skyExitHeld = true;
+          camAzSnap = true;
+          skyRide = null;
+        }
       }
       // 光柱是**远景**现象（见构造那段注释）：从正上方俯视时它们变成满屏
       // 斜白条，把整张地图切成几块。飞天悬停段收掉，收天途中就放回来。
       {
         // 侧移从 up 结束才开始渐入：上升段相机跟鸟正下（鸟在画心），
         // 悬停/下降段往北让出 62m，鸟落到画心下方、中心城堡露出来。
-        const offGoal = skyRide && skyRide.phase !== 'up' ? 1 : 0;
+        const offGoal = skyRide && (skyRide.phase !== 'up' || skyRide.t > 0.55) ? 1 : 0;
         if (dt > 0) skyOffK += (offGoal - skyOffK) * (1 - Math.exp(-3 * dt));
         else skyOffK = offGoal;
         if (skyRide) skyOut = 1;
@@ -8790,12 +8828,39 @@ boot(
         // 鸟永远在画心，收天全程看得见它一路落下去。
         // 用 rotation 而不是 lookAt：正下看时视线与默认 up 平行，lookAt 退化。
         // 绕 X 转 −90° 让屏幕上方对应 −Z（北），和总览俯视图同一口径。
+        // 离开地面/回到地面时镜头挂在鸟侧后方 42m —— 正下看只能看到鸟背，
+        // 仰头冲天、低头俯冲这两个姿态全被压扁成轮廓；挂到侧后方才读得出来。
+        // 升到顶/刚开始收天这一段再滑到正上方做俯视全图。k 是「俯视程度」，
+        // 和鸟位置共用同一条 smoothstep，两个方向的截图路径都是 t 的纯函数。
+        const e = skyRide.t * skyRide.t * (3 - 2 * skyRide.t);
+        // up 段用 e³：前 2/3 挂在鸟后上方平视——鸟仰头朝天的姿态、背后整片
+        // 天空才是「冲天」；早点升到正上方就只剩俯视地图了。末段才快拉到
+        // 正上方接住 hold。down 段反过来用 e：先看全图，再随俯冲跟下来。
+        const k = skyRide.phase === 'hold' ? 1 : (skyRide.phase === 'up' ? e * e * e : e);
+        const yawF = skyRide.yawNow != null ? skyRide.yawNow : skyRide.yaw;
+        const back = SKY.back * (1 - k);
+        const high = SKY.backUp + (SKY.camUp - SKY.backUp) * k;
         camera.position.set(
-          bird.position.x,
-          bird.position.y + SKY.camUp,
-          bird.position.z - SKY.off * skyOffK,
+          bird.position.x - Math.sin(yawF) * back,
+          bird.position.y + high,
+          bird.position.z - Math.cos(yawF) * back + SKY.off * skyOffK,
         );
-        camera.rotation.set(-Math.PI / 2, 0, 0, 'YXZ');
+        if (skyRide.phase === 'up' && skyRide.enterRel) {
+          const w = 1 - _s01(e / 0.35);
+          if (w > 1e-3) {
+            _skyFrom.copy(bird.position).add(skyRide.enterRel);
+            camera.position.lerp(_skyFrom, w);
+          }
+        }
+        // 视线：k=0 看鸟（侧后方追随），k=1 看鸟下方 200m 的地面（正下俯视），
+        // 用 k² 让下压集中在后段。这里写 YXZ 欧拉而不是 lookAt：正下看时
+        // lookAt 与默认 up 平行会退化，而且欧拉写死的「画面上 = 北」全段一致，
+        // 从俯视切到斜视、再切回巡航时画面不会翻 180°。
+        _skyLook.set(bird.position.x, bird.position.y - 200 * k * k, bird.position.z);
+        _skyDir.copy(_skyLook).sub(camera.position).normalize();
+        camera.rotation.set(
+          Math.asin(THREE.MathUtils.clamp(_skyDir.y, -1, 1)),
+          Math.atan2(-_skyDir.x, -_skyDir.z), 0, 'YXZ');
       } else if (debugOrbit) {
         // 调试盘旋：圆心固定，相机按固定角速度绕圈，视线永远落在圆心上方
         // 的看点上。dt=0（截图路径）不推进，画面仍是 t 的纯函数。
@@ -8885,7 +8950,11 @@ boot(
         // 地面这一支用追尾方位（没接过就是固定机位 azG）；空中照旧 azG+航迹。
         const azGround = groundW ? (groundCamAz === null ? azG : groundCamAz) : azG;
         const azBaseGoal = azGround + dH * hw;
-        if (dt <= 0 || camAzS === null) {
+        if (dt <= 0 || camAzS === null || camAzSnap) {
+          // 收天时鸟刚转身朝落点，交还后机头又回到航线切线——方位差着近
+          // 180°，按 149°/s 平滑过去，镜头会绕着鸟扫半圈、中途贴到 14m。
+          // 交接这一刻直接对齐，剩下的位置差由 skyOut 混合直线滑完。
+          camAzSnap = false;
           camAzS = azBaseGoal;          // 截图路径：方位必须是 t 的纯函数
         } else {
           const d = Math.atan2(Math.sin(azBaseGoal - camAzS), Math.cos(azBaseGoal - camAzS));
@@ -9245,8 +9314,10 @@ boot(
           // 收天交接：相机从「鸟正上方 150m 垂直向下看」滑回巡航机位，
           // 视线同步从正下转到鸟前方。不混合的话 down 走完那一帧机位
           // 从 150m 高直接砸到鸟背后 40m，读作被甩了一把。
-          _skyFrom.set(bird.position.x, bird.position.y + SKY.camUp, bird.position.z - SKY.off * skyOffK);
-          _skyLook.set(bird.position.x, bird.position.y - 900, bird.position.z);
+          _skyFrom.copy(bird.position);
+          if (skyExitHeld) _skyFrom.add(skyExitRel);
+          else _skyFrom.y += SKY.camUp;
+          _skyLook.set(bird.position.x, bird.position.y, bird.position.z);
           camera.position.lerp(_skyFrom, skyOut);
           _look.lerp(_skyLook, skyOut);
         }
