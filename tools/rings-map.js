@@ -2,7 +2,7 @@
 // 用法：node tools/shot.mjs 'index.html?nosplash' docs/diagrams/flight-rings-overview.png \
 //         --evalFile=tools/rings-map.js --w=2400 --h=2400
 //
-// 正交相机垂直下看 + DOM 覆盖层标注：四圈航线、方向箭头、控制点编号、地标、
+// 正交相机垂直下看 + DOM 覆盖层标注：五圈航线、方向箭头、控制点编号、地标、
 // 1km 网格、比例尺、指北、飞行边界 r=4km、近山/远山环带。
 // 坐标一律世界 x/z（米），上 = 北（−Z），右 = 东（+X），视野半高 5.8km（含群山）。
 // 说明：
@@ -71,7 +71,8 @@
 
   const F = (s, w = 400) => `${w} ${s}px "PingFang SC","Hiragino Sans GB",sans-serif`;
   const FONT = F(16), FONT_S = F(13), FONT_T = F(28, 600), FONT_B = F(15, 600);
-  const COLOR = { castle: '#e8830c', lake: '#0aa6ad', outer: '#2f5fe0', estate: '#c22f9c' };
+  const COLOR = { castle: '#e8830c', lake: '#0aa6ad', outer: '#2f5fe0', estate: '#c22f9c', huge: '#7a3fc4' };
+  const LAND_COLOR = '#5b6b7d';   // 降落环绕单独一色，别和航线环的品红混
   const rings = c.rings;
   const specOf = (key) => c.ringSpecs.find((s) => s.key === key);
 
@@ -189,25 +190,34 @@
     });
   }
 
-  // 7) 庭院圈
+  // 7) 降落环绕（进庄园用，不是巡航环）
   const est = window.__world.estate;
   const EC = est.siteToWorld(55, 77.5);
   const R_EST = 190;
   g.setLineDash([9, 7]);
   g.lineWidth = 4;
-  g.strokeStyle = COLOR.estate;
+  g.strokeStyle = LAND_COLOR;
   g.beginPath();
   g.ellipse(px(EC.x), py(EC.z), R_EST * perM, R_EST * perM, 0, 0, Math.PI * 2);
   g.stroke();
   g.setLineDash([]);
 
-  // 8) 航线名（离城堡最远点外侧 + 引线）
+  // 8) 航线名。五条环的「离城堡最远点」全挤在西南，标签会叠成一摞；
+  //    给每条环指定一个出标方向，取环上离该方向最近的点当引线锚点。
+  const LABEL_DIR = {
+    castle: [1, 0.25], lake: [-0.85, 0.62], outer: [0.1, 1],
+    estate: [-0.95, -0.35], huge: [-0.3, -1],
+  };
   for (const ring of rings) {
     const spec = specOf(ring.key);
     const pos = ring.pos;
-    let bi = 0, bd = -1;
+    const [ux, uz] = LABEL_DIR[ring.key] || [1, 0];
+    const ul = Math.hypot(ux, uz) || 1;
+    let bi = 0, bd = -2;
     for (let i = 0; i < pos.length; i += 3) {
-      const dd = pos[i] * pos[i] + pos[i + 2] * pos[i + 2];
+      const dx = pos[i] - 0, dz = pos[i + 2] - 100;
+      const dl = Math.hypot(dx, dz) || 1;
+      const dd = (dx / dl) * (ux / ul) + (dz / dl) * (uz / ul);
       if (dd > bd) { bd = dd; bi = i; }
     }
     const ox = pos[bi] - 0, oz = pos[bi + 2] - 100;
@@ -239,10 +249,10 @@
   {
     const x = px(EC.x) + 26, y = py(EC.z) + 16;
     g.fillStyle = 'rgba(255,255,255,.93)';
-    g.strokeStyle = COLOR.estate; g.lineWidth = 2.2;
+    g.strokeStyle = LAND_COLOR; g.lineWidth = 2.2;
     g.beginPath(); g.roundRect(x, y - 24, 250, 66, 8); g.fill(); g.stroke();
-    g.fillStyle = COLOR.estate; g.font = FONT;
-    g.fillText('庭院圈（降落环绕）', x + 9, y - 5);
+    g.fillStyle = LAND_COLOR; g.font = FONT;
+    g.fillText('降落环绕（进庄园）', x + 9, y - 5);
     g.fillStyle = 'rgba(30,40,55,.75)'; g.font = FONT_S;
     g.fillText('半径 190 m · 圆心 = 宅院中心', x + 9, y + 14);
     g.fillText(`世界坐标 (${Math.round(EC.x)}, ${Math.round(EC.z)})`, x + 9, y + 30);
@@ -292,7 +302,7 @@
       const sp = specOf(r2.key);
       return [COLOR[r2.key], r2.label, `${(r2.len / 1000).toFixed(2)} km · ${sp ? sp.pts.length : '?'} 点`];
     }),
-    [COLOR.estate, '庭院圈（降落环绕）', 'r = 190 m'],
+    [LAND_COLOR, '降落环绕（进庄园）', 'r = 190 m'],
   ];
   const lx = 30, ly = 100;
   const lw = 420, lh = 18 + items.length * 28 + 2 * 26;
