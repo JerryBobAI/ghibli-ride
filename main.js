@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130za';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261134a';
+import { buildWorld } from './world.js?v=20261134b';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -3309,6 +3309,7 @@ boot(
     // 下鸟要把骑姿换成站姿：四肢的句柄留在这里，切姿态只改旋转和脚的位置，
     // 不重建网格、不动材质。s 的顺序就是建模时的 [-1, 1]（左 / 右）。
     const riderLimbs = { legs: [], boots: [], arms: [], tails: [] };
+    const headParts = [];   // 头组部件(站姿收颈 baseZ+0.20*kk,见 setRiderPose)
     // 两个尺度。骑在鸟上时 0.85 —— 翼展 22m 的大鸟背上，人得按这个比例才
     // 「坐得住」；可是同一副身体下到地上就是 3.3m 的巨人：庄园的一层墙高
     // 4.2m、大门 3.1m，他站在门廊下头顶快碰到横梁，整条街都像玩具屋
@@ -3436,7 +3437,7 @@ boot(
       const HEAD_Y = 2.36, HEAD_Z = -0.30, HEAD_R = 0.68;
       const head = part(new THREE.SphereGeometry(HEAD_R, 26, 18), MR.skin, 0.04);
       head.position.set(0, HEAD_Y, HEAD_Z);
-      rider.add(head);
+      rider.add(head); head.userData.headZ = head.position.z; headParts.push(head);
 
       // 头发：球壳在正前方（-z）挖掉一个 0.32π 的开口当脸，
       // 其余整圈包住——这是「发际线」最省事的做法。
@@ -3446,7 +3447,7 @@ boot(
         MR.hair, 0.035,
       );
       hair.position.set(0, HEAD_Y, HEAD_Z);
-      rider.add(hair);
+      rider.add(hair); hair.userData.headZ = hair.position.z; headParts.push(hair);
 
       // 补一顶「头顶盖」。phi 开口是一条从北极到南极的经线缝，
       // 脸前面那道口子的上半段会一直开到头顶——不补的话，天灵盖是秃的
@@ -3456,7 +3457,7 @@ boot(
         MR.hair, 0.035,
       );
       crown.position.set(0, HEAD_Y, HEAD_Z);
-      rider.add(crown);
+      rider.add(crown); crown.userData.headZ = crown.position.z; headParts.push(crown);
 
       // 齐刘海：一道压在眉毛上方的弧形发片，正好盖住开口的上沿
       const bangs = part(
@@ -3464,7 +3465,7 @@ boot(
         MR.hair, 0.03,
       );
       bangs.position.set(0, HEAD_Y, HEAD_Z);
-      rider.add(bangs);
+      rider.add(bangs); bangs.userData.headZ = bangs.position.z; headParts.push(bangs);
 
       // 双马尾：从耳后甩出来的两束，是这个角色唯一读得清的剪影特征
       // （原来那顶宽檐帽就是干这个的，帽子一摘就得有东西顶上）
@@ -3514,6 +3515,7 @@ boot(
         tail.position.y = 0.575;
         inner.add(tail);
         rider.add(mount);
+        mount.userData.headZ = mount.position.z; headParts.push(mount);
         tails.push({ mesh: inner, phase: sx > 0 ? 0 : 1.7 });
         riderLimbs.tails.push({ mount, rideQ: mount.quaternion.clone(), standQ });
       }
@@ -3526,15 +3528,15 @@ boot(
         const eye = new THREE.Mesh(new THREE.SphereGeometry(0.118, 12, 10), MR.eye);
         eye.position.set(0.262 * sx, 2.28, -0.905);
         eye.scale.set(1.0, 1.22, 0.42);
-        rider.add(eye);
+        rider.add(eye); eye.userData.headZ = eye.position.z; headParts.push(eye);
         const hi = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 6), MR.eyeHi);
         hi.position.set(0.292 * sx, 2.325, -0.965);
-        rider.add(hi);
+        rider.add(hi); hi.userData.headZ = hi.position.z; headParts.push(hi);
       }
       const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), MR.mouth);
       mouth.position.set(0, 2.07, -0.945);
       mouth.scale.set(1.55, 0.72, 0.42);
-      rider.add(mouth);
+      rider.add(mouth); mouth.userData.headZ = mouth.position.z; headParts.push(mouth);
 
       // 腮红：两片压扁的浅粉贴在颧骨上。近景里肤色再白，没有这两块
       // 脸就是一颗光球——高光能画亮，脸色画不出来。
@@ -3542,7 +3544,7 @@ boot(
         const blush = new THREE.Mesh(new THREE.SphereGeometry(0.10, 12, 8), MR.blush);
         blush.position.set(0.375 * sx, 2.10, -0.845);
         blush.scale.set(1.30, 0.55, 0.30);
-        rider.add(blush);
+        rider.add(blush); blush.userData.headZ = blush.position.z; headParts.push(blush);
       }
 
       // 项链：参考图里那条细串珠，转成 6 段的圆环，远远地只是一道青色短线
@@ -3560,7 +3562,13 @@ boot(
         armG.position.set(0.58 * s, 1.34, -0.74);
         armG.rotation.x = -1.02;
         armG.rotation.z = 0.24 * s;
-        const arm = part(new THREE.CapsuleGeometry(0.17, 1.21, 6, 14), MR.sweaterD, 0.04);
+        // 胶囊必须以**肩**为轴，不能以自身中点为轴：站姿要转到 ~175° 才垂下，
+        // 以中点为轴时另一半（0.775）会从肩后翘到脑后，近景里就是一根插在后脑的
+        // 黑棍（用户「手没有自然地前后挥动」的第一现场）。改成从 -0.10（肩内一
+        // 点点）伸到 +0.75（腕），手仍在 +0.82——骑姿前伸长度不变，站姿整条手臂
+        // 落在肩正下方，前后摆才像摆臂而不是甩棍。
+        const arm = part(new THREE.CapsuleGeometry(0.17, 0.51, 6, 14), MR.sweaterD, 0.04);
+        arm.position.y = 0.325;
         armG.add(arm);
         const cuff = part(new THREE.CylinderGeometry(0.185, 0.165, 0.16, 16), MR.sweaterD, 0.03);
         cuff.position.y = 0.62;
@@ -3614,12 +3622,16 @@ boot(
       const STAND_POSE = { legX: 0.02, legZ: 0.07, armX: -3.05, armZ: 0.32 };
       setRiderPose = (k) => {
         const kk = THREE.MathUtils.clamp(k, 0, 1);
+        // 站姿收颈:躯干恒 0.20 前倾=骑姿伏鸟背的角度,站到地上就是「驼背
+        // 探头」(用户截图实锤「脖子太靠前」);头组(壳/发/脸/马尾)也整体
+        // 前探。站姿躯干收到 0.05、头组后收 0.20;骑姿不变,过场随 kk 渐变。
+        torso.rotation.x = 0.20 + (0.05 - 0.20) * kk;
+        for (const hp of headParts) hp.position.z = hp.userData.headZ + 0.20 * kk;
         const legX = RIDE_POSE.legX + (STAND_POSE.legX - RIDE_POSE.legX) * kk;
         const legZ = RIDE_POSE.legZ + (STAND_POSE.legZ - RIDE_POSE.legZ) * kk;
         // 手臂的建模朝向是「手在 +Y 那头」：骑姿 -1.02 是把手按到鸟背上，
         // 站姿要转到接近 180°（-2.78）才垂下来。写 -0.10 的话手会朝天举着。
         const armX = RIDE_POSE.armX + (STAND_POSE.armX - RIDE_POSE.armX) * kk;
-        const armZ = RIDE_POSE.armZ + (STAND_POSE.armZ - RIDE_POSE.armZ) * kk;
         for (let i = 0; i < riderLimbs.legs.length; i++) {
           riderLimbs.legs[i].rotation.set(legX, 0, legZ * (i === 0 ? -1 : 1));
         }
@@ -3630,8 +3642,13 @@ boot(
             riderLimbs.arms[i].position.y,
             ARM_RIDE.z + (ARM_STAND.z - ARM_RIDE.z) * kk,
           );
+          // 外张方向左右对称：Rz 正角把 +y 倒向 -x，同一个 armZ 乘 sgn 时两只
+          // 手其实都朝**内**——骑姿里正好按向鸟背中线，站姿里却会并到裙子里面去。
+          // 站姿改乘 -sgn 向体侧张开，两者按 kk 有号插值，过场中不会跳。
+          const zRide = RIDE_POSE.armZ * sgn;
+          const zStand = -STAND_POSE.armZ * sgn;
           riderLimbs.arms[i].rotation.x = armX;
-          riderLimbs.arms[i].rotation.z = armZ * sgn;
+          riderLimbs.arms[i].rotation.z = zRide + (zStand - zRide) * kk;
         }
         for (const t of riderLimbs.tails) {
           t.mount.quaternion.slerpQuaternions(t.rideQ, t.standQ, kk);
@@ -3655,8 +3672,8 @@ boot(
           // 加大到 0.92 反而糟——那会让一个极端越过水平线，手臂变成朝前
           // 伸的横杆。手臂是整根胶囊，没有肘，靠前后摆 + 外张的呼吸分量
           // 给「挥舞」感。
-          riderLimbs.arms[i].rotation.x = STAND_POSE.armX - sw * 0.42 * d;
-          riderLimbs.arms[i].rotation.z = (STAND_POSE.armZ + cw * 0.10) * (i === 0 ? -1 : 1);
+          riderLimbs.arms[i].rotation.x = STAND_POSE.armX - sw * 0.72 * d;   // 0.42→0.72:0.45 缩放+背面机位下 0.42 读不出摆动(用户「手没有自然地前后挥动」实锤);以 -3.05(175°)为中心 ±0.72 到 148°~202°,离水平线(90°)余量足不越杠
+          riderLimbs.arms[i].rotation.z = (STAND_POSE.armZ + cw * 0.10) * (i === 0 ? 1 : -1);
         }
       };
 
@@ -4507,7 +4524,8 @@ boot(
     // 自动走过去上鸟：玩家点了「上鸟」但站在 MOUNT_REACH 外时记下鸟的位置，
     // 走路积分接管方向，走到跟前自动完成（不用他自己挪过去）。
     let autoMountTarget = null;
-    let autoMountT0 = 0;
+    let autoMountPath = null;   // 路网 waypoint 序列(buildWalkPath 产物;null=直线模式)
+    let autoMountIdx = 0;
     let autoCancelT = 0;                       // 玩家持续推方向键的时长（>0.35s 交还控制权）
     // 人在庄园房间里的权重 0~1：进出门口那一下机位从室外挂距收到室内，
     // 用这个权重渐入渐出，不硬切（见相机段的庄园室内机位）。
@@ -4586,6 +4604,61 @@ boot(
         }
       }
       return [px0, pz0];
+    };
+    // ── 自动上鸟寻路(路网视线图)─────────────────────────────────
+    // 直线朝鸟走(旧版)在庄园里=穿草坪/蹭墙卡花坛,「最短但很不自然」
+    // (用户实锤)。庄园本身铺了路带(roads)和门洞(doors):把人、鸟、
+    // 路带端点/中点、门外点连成视线图(两两每 2m 采样 walkBlocked),
+    // Dijkstra 最短=沿路走的 waypoint 序列。节点 ~30 个,remount 时算
+    // 一次(毫秒级)。视线直连可达时路径=直线(=旧版行为)。
+    const buildWalkPath = (sx, sz, tx, tz) => {
+      const est = world.estate;
+      if (!est?.siteToWorld) return null;
+      const nodes = [{ x: sx, z: sz }, { x: tx, z: tz }];
+      for (const r of est.roads || []) {
+        for (const [px, pz] of [[r.x0, r.y0], [(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2], [r.x1, r.y1]]) {
+          const w = est.siteToWorld(px, pz);
+          nodes.push({ x: w.x, z: w.z });
+        }
+      }
+      for (const d of est.doors || []) {
+        if (!d.outsideSite) continue;
+        const w = est.siteToWorld(d.outsideSite[0], d.outsideSite[1]);
+        nodes.push({ x: w.x, z: w.z });
+      }
+      const N = nodes.length;
+      const clear = (a, b) => {
+        const d = Math.hypot(b.x - a.x, b.z - a.z);
+        const steps = Math.max(2, Math.ceil(d / 2));
+        for (let i = 1; i < steps; i++) {
+          const t = i / steps;
+          if (walkBlocked(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t)) return false;
+        }
+        return true;
+      };
+      const adj = Array.from({ length: N }, () => []);
+      for (let i = 0; i < N; i++) {
+        for (let j = i + 1; j < N; j++) {
+          const d = Math.hypot(nodes[j].x - nodes[i].x, nodes[j].z - nodes[i].z);
+          if (d > 70 || d < 0.5) continue;
+          if (!clear(nodes[i], nodes[j])) continue;
+          adj[i].push([j, d]); adj[j].push([i, d]);
+        }
+      }
+      const dist = Array(N).fill(Infinity), prev = Array(N).fill(-1), done = Array(N).fill(false);
+      dist[0] = 0;
+      for (;;) {
+        let u = -1;
+        for (let i = 0; i < N; i++) if (!done[i] && (u < 0 || dist[i] < dist[u])) u = i;
+        if (u < 0 || dist[u] === Infinity) break;
+        if (u === 1) break;
+        done[u] = true;
+        for (const [v, w] of adj[u]) if (dist[u] + w < dist[v]) { dist[v] = dist[u] + w; prev[v] = u; }
+      }
+      if (dist[1] === Infinity) return null;
+      const path = [];
+      for (let v = 1; v !== -1; v = prev[v]) path.unshift({ x: nodes[v].x, z: nodes[v].z });
+      return path;
     };
     const _walkF = new THREE.Vector3();
     const _walkR = new THREE.Vector3();
@@ -4753,6 +4826,7 @@ boot(
     };
     const dismount = () => {
       autoMountTarget = null;
+      autoMountPath = null;
 
       if (!mounted) return false;
       if (mountTween) return false;
@@ -4804,7 +4878,8 @@ boot(
         // 远的时候不再让他自己挪：他按下「上鸟」就是要上鸟。记下鸟的位置，
         // 走路积分接管方向（见 ground 相那段），走到 MOUNT_REACH 内自动完成。
         autoMountTarget = { x: home.x, z: home.z };
-        autoMountT0 = t;
+        autoMountPath = buildWalkPath(groundPos.x, groundPos.z, home.x, home.z);
+        autoMountIdx = 0;
         if (!groundWalkInit) {
           groundWalkInit = true;
           groundPos.set(walker.position.x, walker.position.y + STAND_OFF, walker.position.z);
@@ -7954,17 +8029,30 @@ boot(
               autoMountTarget = null;
               toast('已取消上鸟');
             } else {
-              const adx = autoMountTarget.x - groundPos.x;
-              const adz = autoMountTarget.z - groundPos.z;
+              // 跟随 waypoint(路网路径),最后一段=鸟本身;直线模式
+              // path=null 目标恒为鸟。中间点 1.4m 内切换,最后段近即完成。
+              let tgx = autoMountTarget.x, tgz = autoMountTarget.z, lastSeg = true;
+              if (autoMountPath && autoMountIdx < autoMountPath.length - 1) {
+                const wp = autoMountPath[autoMountIdx];
+                if (Math.hypot(wp.x - groundPos.x, wp.z - groundPos.z) < 1.4) autoMountIdx++;
+                const cur = autoMountPath[Math.min(autoMountIdx, autoMountPath.length - 1)];
+                tgx = cur.x; tgz = cur.z;
+                lastSeg = false;
+              }
+              const adx = tgx - groundPos.x;
+              const adz = tgz - groundPos.z;
               const ad = Math.hypot(adx, adz);
-              if (ad <= MOUNT_REACH * 0.85) {
+              if (lastSeg && ad <= MOUNT_REACH * 0.85) {
                 autoMountTarget = null;
+                autoMountPath = null;
                 moving = false;
                 remount();
-              } else {
+              } else if (ad > 0.2) {
                 _walkDir.set(adx / ad, 0, adz / ad);
                 moving = true;
                 autoActive = true;
+              } else {
+                moving = false;   // waypoint 切换窗(1.4m 内):原地等一帧再取新点
               }
             }
           }
@@ -8984,6 +9072,8 @@ boot(
       // QA：近山的解析剖面（不给 UI 用）。净空是否成立靠它取样核对。
       ridgeAt,
       castleTopAt,
+      // QA：走路姿态直调（冻结 update 后按相位摆手脚拍定帧，验收摆臂用）。
+      rider, walker, setRiderWalk, setRiderPose,
       state: () => ({
         boost, diveK, steer, steerV, elapsed, fov: camera.fov,
         followCam, freeYaw, freePitch, viewYaw, viewYawOff, viewPitch,
