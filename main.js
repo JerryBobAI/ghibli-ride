@@ -8189,11 +8189,29 @@ boot(
       // 是从当前位置现做的，也可能跨过山脚。
       {
         const px = bird.position.x, pz = bird.position.z;
-        let need = ridgeAt(px, pz) + TUNING.ridgeClear;
-        if (restPhase === 'air') {
-          need = Math.max(need,
-            world.heightAt(px, pz) + GROUND_CLEAR,
-            castleTopAt(px, pz) + TUNING.castleClear);
+        // 「这一列有多高的实体」：山体 / 地形 / 建筑三层取高 + 各自余量。
+        // 前瞻和本帧都走这一个口径，别再各写一份。
+        const needAt = (x, z) => {
+          let n = ridgeAt(x, z) + TUNING.ridgeClear;
+          if (restPhase === 'air') {
+            n = Math.max(n,
+              world.heightAt(x, z) + GROUND_CLEAR,
+              castleTopAt(x, z) + TUNING.castleClear);
+          }
+          return n;
+        };
+        let need = needAt(px, pz);
+        // 前瞻：抬升斜坡按 λ2.6 收敛，95% 要 ~1.2s；而快档换圈的地速能到
+        // 600m/s——等脚底下出现屋顶再抬头，0.2s 已经飞进墙里了（实测从城堡圈
+        // 点庭院圈，净空 −29m，直接从主堡穿过去）。所以按**本帧实际航向**
+        // 往前看 1.2s 的路，取沿途最高的净空需求。这是所有障碍的通用前置，
+        // 山脊、庄园、城堡走同一条路，不是给谁特判。
+        // 速度用外层 speedMps（本帧已由驾驶段写完）；vDrv 是那个 if 块里的
+        // 局部量，这里够不着。
+        const spd = Math.max(speedMps, 1);
+        for (let i = 1; i <= 4; i++) {
+          const ahead = spd * 0.3 * i;
+          need = Math.max(need, needAt(px + _dirV.x * ahead, pz + _dirV.z * ahead));
         }
         const want = Math.max(0, need - bird.position.y);
         if (dt > 0) {
@@ -8204,6 +8222,15 @@ boot(
         } else {
           terrLift = want;      // 截图路径：状态必须仍然是 t 的纯函数
           terrLiftV = 0;
+        }
+        // 兜底：真低于净空了（轮廓突变、掉帧、瞬移）就直接托住。
+        // 穿模一次都不允许——宁可这一帧被气流顶一下，也不许从墙里穿过去。
+        if (restPhase === 'air') {
+          const deficit = bird.position.y + terrLift - need;
+          if (deficit < 0) {
+            terrLift -= deficit;
+            terrLiftV = Math.max(terrLiftV, 0);
+          }
         }
         bird.position.y += terrLift;
         // 被山托着爬升时抬一点机头。只位移不抬头，读起来是坐电梯。

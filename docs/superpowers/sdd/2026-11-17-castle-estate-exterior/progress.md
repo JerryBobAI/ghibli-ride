@@ -287,3 +287,7 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 - 实测（`/tmp/ghibli-crab.mjs`）：castle→outer 8.7s / outer→lake 8.6s / lake→huge 8.8s（改前 17.5s / 17.1s / 17.5s），机头侧滑 1.3~1.8°、机头偏航 30~49°/s 与改前一致（几何没变）；地速峰值 522 / 705 / 606m/s（×2 后的真实值，仍在机头护栏 900m/s 内）
 - 慢档回归：`AUTO=1` 自动游走 castle→lake 30.9s、地速 111~152m/s，与改前同档（未被 ×2 波及）
 - 验收：`node --check` 通过、`npm test` 36/36、零 JS 异常；本机与局域网 `index.html` 均 200
+- 通用净空前瞻（build `20261134ae`，用户「默认开始点庭院圈直接穿模穿过城堡，穿模都不允许，通用修改」）：伤前净空只有「脚下一列」，抬升斜坡 λ2.6（95% 要 ~1.2s）跟不上快档 600m/s 的地速——实测 castle→estate 过渡进入城堡轮廓 26 帧、**最低净空 −34m**（从主堡正中间穿过），`terrLift` 只到 ~12
+- 修法（通用，非城堡特判）：净空需求抽成 `needAt(x,z)`（山体 / 地形 / 建筑三层同口径），按**本帧实际航向** `_dirV` × `speedMps` 前瞻 0.3/0.6/0.9/1.2s 共 4 点取最大；再加硬兜底——真低于净空就直接托住（宁可这一帧被气流顶一下，也不许穿过去）
+- 关键坑（作用域）：`vDrv` 是驾驶段 `if (dt > 0)` 块里的局部量，净空段在外层函数体——直接引用会 `ReferenceError: vDrv is not defined`，每帧 600+ 异常而画面看着还在飞（异常只中断后续逻辑）。改用外层的 `speedMps`（本帧已写完）
+- 实测：castle→estate 最低净空 **+35.6m**（原 −34.2），零 JS 异常；estate→castle / huge→estate / estate→huge / lake→estate 四条都 0 帧进入城堡轮廓；`npm test` 36/36
