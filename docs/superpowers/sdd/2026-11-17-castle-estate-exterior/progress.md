@@ -291,3 +291,12 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 - 修法（通用，非城堡特判）：净空需求抽成 `needAt(x,z)`（山体 / 地形 / 建筑三层同口径），按**本帧实际航向** `_dirV` × `speedMps` 前瞻 0.3/0.6/0.9/1.2s 共 4 点取最大；再加硬兜底——真低于净空就直接托住（宁可这一帧被气流顶一下，也不许穿过去）
 - 关键坑（作用域）：`vDrv` 是驾驶段 `if (dt > 0)` 块里的局部量，净空段在外层函数体——直接引用会 `ReferenceError: vDrv is not defined`，每帧 600+ 异常而画面看着还在飞（异常只中断后续逻辑）。改用外层的 `speedMps`（本帧已写完）
 - 实测：castle→estate 最低净空 **+35.6m**（原 −34.2），零 JS 异常；estate→castle / huge→estate / estate→huge / lake→estate 四条都 0 帧进入城堡轮廓；`npm test` 36/36
+- 飞天（build `20261134b0`/`b1`，用户「盘旋加个飞天，极速拉升到最高空俯视全地图（地图中央），取消后回到原位」）：`SKY = { cx:0, cz:100, y:2800, upSec:2.6, fov:92, camUp:80 }`，按 `skyRide = { phase:'up'|'hold'|'down', t, from }` 三段状态机接管鸟的位置——升 2.6s（smoothstep）、悬停冻结 `flightT`、收天原路滑回 `from`（起飞前一帧的位置逐位相同）
+- 高度为什么是 2800：天空球半径 3000，相机必须留在球内否则整屏空色；相机在 2880 + fov 92 → 俯视半径 ≈ tan46°×2880 ≈ 3.0km，正好装下五环（最外 `huge` r≈2650）与环绕群山
+- 关键坑（正下看必须写 rotation 不能用 lookAt）：视线与默认 up 平行会退化。改 `camera.rotation.set(-Math.PI/2, 0, 0, 'YXZ')`，屏幕上方 = −Z（北），与 `tools/rings-map.js` 总览俯视图同口径
+- 关键坑（鸟挡城堡）：第一版相机在鸟正上方 80m，鸟占画面中心正好压住主堡。改 hold 段 `bird.visible = false` + 相机钉在地图中心上空；up/down 两段按 `k` 在「中心上空」与「鸟上方」间插值，`endSkyRide` 先记 `downFrom` 避免收天首帧瞬移
+- 光柱收尾：光柱是**远景**现象，从正上方俯视变成满屏斜白条把地图切成几块 → hold 段整组 `shaftMeshes` 隐藏，离开 hold（down/结束/切取景）立刻恢复（`shaftsHidden` 单布尔防每帧遍历）
+- 配套让位：`flightT` 冻结、`speedMps = 0`、偏航/抬升输入全部短路（`!skyRide`）、fov 用 `skyZoom` 指数混合到 92（离场平滑回落）、景深 `setFocus(camera.position.y)` + 光圈 ×0.12
+- UI：`ORBIT_BTNS` 加 `['sky','飞天']`，与「环绕宅院」同一单选组；再点一次 = 收天并取消高亮；收天途中再点 = 反向回升
+- 实测（`/tmp/ghibli-sky.mjs`）：y 341→2800（2.6s）、相机 2880、fov 92、hold 稳定、aria-pressed true→false、收天 y 回 341、零 JS 异常；截图 `/tmp/sky-hold.png` 确认群山/河流/湖/农田/中央城堡全在框内且无光柱
+- 验收：`node --check`、`npm test` 36/36
