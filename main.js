@@ -6,6 +6,8 @@ import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261134o';
 import { buildWorld } from './world.js?v=20261134k';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
+// 浅海珊瑚礁世界（从 threejs-underwater 搬入）：?sea 直达，M1 骨架验收
+import { createSeaWorld } from './underwater/index.js?v=20261118f';
 import {
   CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt, viewFor,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
@@ -136,6 +138,26 @@ boot(
   },
   async (ctx) => {
     const { scene, camera, renderer, rng } = ctx;
+
+    // ── 水下世界直达（M1）────────────────────────────────────────
+    // ?sea 只建珊瑚礁，飞行世界整段跳过。渲染路径换成水下自己的后处理：
+    // 两套 tonemap 曲线不同（Uchimura vs ACES），不能共用一条管线，
+    // 否则 69 个提交标定出来的水下颜色会整体漂移。
+    if (new URLSearchParams(location.search).has('sea')) {
+      const sea = createSeaWorld({ renderer });
+      await sea.build();
+      sea.expose();
+      // boot 的 resize / 像素比变化都走 pipeline.setSize，包一层把水下带上
+      const _setSize = ctx.pipeline.setSize.bind(ctx.pipeline);
+      ctx.pipeline.setSize = (w, h) => { _setSize(w, h); sea.resize(w, h); };
+      let lastT = 0;
+      ctx.pipeline.render = () => sea.render(lastT);
+      return {
+        update: (t, dt) => { lastT = t; sea.update(t, dt); },
+        resize: (w, h) => sea.resize(w, h),
+        dispose: () => sea.dispose(),
+      };
+    }
 
     // ── 阴影图降频 ───────────────────────────────────────────────
     // 阴影 pass 每帧把整个世界的投影体再渲一遍（实测 88 个 draw call、
