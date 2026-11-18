@@ -30,7 +30,7 @@ const EMBED_CSS = `
   #fig { width: 100% !important; max-width: none !important; margin: 0 !important; }
 `;
 
-export function createPianoRoom({ scene, camera, estate, mode = 'frame' }) {
+export function createPianoRoom({ scene, camera, estate, mode = 'frame', roomLamp = null }) {
   const wrap = document.getElementById('css3d');
   if (!wrap || !estate) return null;
 
@@ -100,7 +100,10 @@ export function createPianoRoom({ scene, camera, estate, mode = 'frame' }) {
   const inward = estate.siteToWorld(WALL.x + 2, WALL.y);
   const ix = inward.x - anchor.x;
   const iz = inward.z - anchor.z;
-  const lamp = new THREE.PointLight(0xffd8a4, 3.2, 12, 1.0);
+  // 正常游玩时庄园自带的室内跟随灯（roomLamp）是亮着的，这盏只是「灯没亮时」
+  // （?pose 截图机位冻结了控制器）的补光 —— 两盏叠在一起会把白衣服照爆。
+  const LAMP_I = 3.2;
+  const lamp = new THREE.PointLight(0xffd8a4, LAMP_I, 12, 1.0);
   lamp.position.set(anchor.x + ix, estate.groundY + 3.35, anchor.z + iz);
   scene.add(lamp);
 
@@ -292,6 +295,9 @@ export function createPianoRoom({ scene, camera, estate, mode = 'frame' }) {
   const say = (type) => { try { frameEl.contentWindow.postMessage({ type }, '*'); } catch { /* 还没加载完 */ } };
 
   function update() {
+    // 室内跟随灯亮着 → 补光退到 0；只有截图机位（灯被冻在 0）才补满
+    const follow = roomLamp ? Math.min(1, roomLamp.intensity / 7) : 0;
+    lamp.intensity = LAMP_I * (1 - follow);
     if (zoom) {
       const k = Math.min(1, (performance.now() - zoom.t0) / zoom.dur);
       const f = zoom.from + (zoom.to - zoom.from) * zoom.ease(k);
