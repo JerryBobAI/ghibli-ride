@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130za';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261134d';
+import { buildWorld } from './world.js?v=20261134e';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -9074,6 +9074,8 @@ boot(
       castleTopAt,
       // QA：走路姿态直调（冻结 update 后按相位摆手脚拍定帧，验收摆臂用）。
       rider, walker, setRiderWalk, setRiderPose,
+      // QA：航线采样与控制点（俯视图标注 / 手动定制航线用）。
+      rings, ringSpecs: RING_SPECS,
       state: () => ({
         boost, diveK, steer, steerV, elapsed, fov: camera.fov,
         followCam, freeYaw, freePitch, viewYaw, viewYawOff, viewPitch,
