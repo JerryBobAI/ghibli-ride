@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130za';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261133a';
+import { buildWorld } from './world.js?v=20261134a';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -5385,15 +5385,22 @@ boot(
       landPanel.hidden = true;
       landBtn?.setAttribute('aria-expanded', 'false');
     };
+    // 「取消降落 · 拉起回巡航」这段爬升里，按钮显示的就是「降落」（见 setRest），
+    // 按下去本来就是「重新降」——它必须和巡航中一样先问落哪。旧版这里落进
+    // `restPhase !== 'air'` 的 toggleRest 分支，reverseRest 直接
+    // beginLanding('降落') 默认城堡：玩家选过庭院、取消一次，就再也看不到
+    // 面板，一路默认落回城堡（实测「选庭院 → 取消 → 再按」复现）。
+    const asksWhere = () => restPhase === 'air'
+      || (restPhase === 'ascend' && ascendOrigin === 'descend');
     landPanel?.addEventListener('click', (e) => {
       const b = e.target.closest('[data-pad]');
       if (!b) return;
       closeLandPanel();
-      if (restPhase !== 'air') return;
+      if (!asksWhere()) return;
       beginLanding('降落', b.dataset.pad);
     });
     landBtn?.addEventListener('click', () => {
-      if (restPhase !== 'air') { closeLandPanel(); toggleRest(); return; }
+      if (!asksWhere()) { closeLandPanel(); toggleRest(); return; }
       if (!landPanel) { startLand(); return; }
       landPanel.hidden = !landPanel.hidden;
       landBtn.setAttribute('aria-expanded', String(!landPanel.hidden));
