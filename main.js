@@ -9,7 +9,7 @@ import { createWeatherFX } from './weather-fx.js?v=20261125e';
 // 浅海珊瑚礁世界（从 threejs-underwater 搬入）：?sea 直达；两个世界靠整页跳转
 // 切换，过场是垂直深潜（underwater/transition.js），它同时充当水下的加载页。
 import { createSeaWorld } from './underwater/index.js?v=20261118g';
-import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261118a';
+import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261118d';
 import {
   CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt, viewFor,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
@@ -219,8 +219,18 @@ boot(
       const waitReady = () => {
         const done = document.body.classList.contains('ready');
         if (!done && performance.now() - tUp < 20000) { requestAnimationFrame(waitReady); return; }
-        up.setStage('天空已就绪', 1);
-        setTimeout(() => up.exit(), 280);
+        // 就绪后不自动推走：这一下点击是必需的，它是唯一能把启动页的
+        // AudioContext 合法建起来的手势（风 + 琶音全在启动页的 IIFE 里）。
+        // 视觉上完全看不出启动页存在——那一页的 .splash 被 head 的
+        // splash-hold 藏了，只在背后等着被点醒。
+        up.markReady('天空已就绪 · 轻触继续');
+        up.onTap(() => {
+          window.__splash?.dismiss?.();
+          // 启动页正常情况下会自己补 started；这里先补上，HUD 才不会被
+          // `body:not(.started)` 的 opacity:0 压着等它那 1.6s 收尾动画。
+          document.body.classList.add('started');
+          up.exit();
+        });
       };
       requestAnimationFrame(waitReady);
     }

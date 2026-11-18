@@ -50,6 +50,31 @@ const CSS = `
 .sea-transition.is-shown { transform: translateY(0); }
 /* 跨页接力的第二段：上一页已经把遮罩推到满屏，落地这页直接就是终点位，不重播 */
 .sea-transition.is-instant { transition: none; }
+/* 就绪态：整块遮罩变成「轻触继续」。这一下点击是必需的——浏览器只允许在
+   用户手势里起 AudioContext，天空的风声和琶音全靠它。 */
+.sea-transition.is-ready { cursor: pointer; }
+/* 就绪提示会压在渐变最亮的下半段（浅青→米白），白字在那儿根本读不出来，
+   所以给它自己一块深色胶囊。 */
+.sea-transition.is-ready .sea-transition-status {
+  color: #fff;
+  font-size: 12px;
+  letter-spacing: 0.22em;
+  padding: 9px 20px 9px 22px;
+  border-radius: 999px;
+  background: rgba(4, 26, 38, 0.42);
+  box-shadow: 0 2px 16px rgba(4, 24, 36, 0.22);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  animation: sea-tap-pulse 2.4s ease-in-out infinite;
+}
+@keyframes sea-tap-pulse {
+  0%, 100% { opacity: 0.72; }
+  50%      { opacity: 1; }
+}
+.sea-transition.is-ready .sea-transition-bar > i {
+  background: rgba(255, 255, 255, 1);
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.6);
+}
 .sea-transition.is-gone { transform: translateY(100%); }
 .sea-transition[data-dir="out"].is-gone { transform: translateY(-100%); }
 
@@ -176,6 +201,7 @@ const CSS = `
   .sea-transition-shafts i,
   .sea-transition-bubbles i { animation: none; }
   .sea-transition-bubbles i { opacity: 0.4; }
+  .sea-transition.is-ready .sea-transition-status { animation: none; opacity: 1; }
 }
 `;
 
@@ -265,6 +291,18 @@ export function createDiveTransition(dir = 'in', opts = {}) {
   const bar = el.querySelector('.sea-transition-bar > i');
   const statusEl = el.querySelector('.sea-transition-status');
   let gone = false;
+  let ready = false;
+  let onTap = null;
+
+  // 就绪后整块遮罩就是一颗按钮。用 pointerdown 而不是 click：手势解锁音频要求
+  // 事件处在用户激活（user activation）窗口里，pointerdown 比 click 更早也最稳。
+  el.addEventListener('pointerdown', (e) => {
+    if (!ready || !onTap || gone) return;
+    e.preventDefault();
+    const fn = onTap;
+    onTap = null;      // 一次性：连点时别把回调放两遍
+    fn();
+  });
 
   // 第一帧后再加类，否则浏览器会把「初始 transform」和「目标 transform」
   // 合并成一帧，动画直接跳过
@@ -282,6 +320,21 @@ export function createDiveTransition(dir = 'in', opts = {}) {
     setStage(label, frac = 0) {
       if (bar) bar.style.width = `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%`;
       if (statusEl && label) statusEl.textContent = label;
+      return api;
+    },
+    /**
+     * 切成「就绪态」：进度条走满、文案换成提示、整块遮罩可点。
+     * 用在跨页落地上——世界已经建好，剩下的只是等一次用户手势来起音频。
+     */
+    markReady(label) {
+      ready = true;
+      el.classList.add('is-ready');
+      api.setStage(label || '轻触继续', 1);
+      return api;
+    },
+    /** 注册就绪后的点击回调。只保留最后一个。 */
+    onTap(cb) {
+      onTap = typeof cb === 'function' ? cb : null;
       return api;
     },
     /** 推走并移除。resolve 在动画结束后。 */
