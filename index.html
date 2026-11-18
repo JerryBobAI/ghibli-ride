@@ -41,6 +41,13 @@
   /* 上浮回来的那一页：启动页藏起来（但 DOM 留着给音频用），
      整段加载过程由上层转场遮罩接管。写在 head 里是为了第一帧就不闪。 */
   html.splash-hold .splash { display: none !important; }
+  /* main.js 执行前（模块还在下载）页面只有 body 的深色底，从上一页满屏的
+     深海渐变切过来会闪一下黑。先用同一个渐变把底铺上，遮罩上来后同色无缝。 */
+  html.splash-hold body {
+    background: linear-gradient(0deg,
+      #ffe9c2 0%, #f7dcae 9%, #cfe2d6 20%, #7dc6d0 36%,
+      #2f93b4 56%, #12556f 77%, #061e2c 100%) fixed;
+  }
 </style>
 <link rel="stylesheet" href="./src/site.css?v=20261121e">
 </head>
@@ -1666,6 +1673,6 @@ body.is-underwater .climate-panel { display: none !important; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261134d2"></script>
+<script type="module" src="./main.js?v=20261134d4"></script>
 </body>
 </html>
