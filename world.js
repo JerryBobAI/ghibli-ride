@@ -1736,7 +1736,9 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       });
       yardGrass = null;
     };
-    if (!noGrass) ensureYardGrass();
+    // 不在世界构建里建：草是首屏成本第二大的单点（桌面 462ms），而默认
+    // 机位在 2km 高空根本画不到。调用方（main.js）在首帧画完后择机
+    // ensureYardGrass()；手机默认 noGrass，这条路径整个不存在。
     // 岸带草（湖岸那圈）已整体移除，2026-11-17 用户裁决「高空都看不到」。
     // 理由与函数体去向见 yardGrass.js 末尾注。
   }
