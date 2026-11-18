@@ -351,7 +351,25 @@ export async function boot(options, build) {
     renderer.setAnimationLoop(frame);
   }
 
-  window.__demo = { ctx, controller, pipeline, renderer, camera, scene, governor, perfHud };
+  // 书房（popup-books iframe 叠加层）打开期间挂起主循环：三处省——GPU 不再
+  // 出帧、controller 不积分、pipeline 不压 post。WebGL 上下文保留，恢复时
+  // 直接接回；dt 在 frame 里被 clamp 到 0.05，挂多久回来都不会跳变。
+  let suspended = false;
+  const suspendLoop = () => {
+    if (suspended || isCapture) return;
+    suspended = true;
+    renderer.setAnimationLoop(null);
+  };
+  const resumeLoop = () => {
+    if (!suspended) return;
+    suspended = false;
+    renderer.setAnimationLoop(frame);
+  };
+
+  window.__demo = {
+    ctx, controller, pipeline, renderer, camera, scene, governor, perfHud,
+    suspendLoop, resumeLoop,
+  };
   // 锁帧状态给 QA 脚本读。注意自然判定路径在桌面上验不出来：这台机器是 GPU
   // 受限，把 CPU 拖慢 8 倍 rAF 仍满帧，低帧只会在真机降频时出现。所以锁帧
   // 机制本身用 forceSlow() 验（帧间隔是否真的翻倍、dt 是否仍正确）。

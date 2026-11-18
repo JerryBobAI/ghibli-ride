@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261134p';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261135b';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261134k';
+import { buildWorld } from './world.js?v=20261136a';
 import { createPianoRoom } from './piano-room.js?v=pianoroom20';
 import { createStarryRoom } from './starry-room.js?v=pianoroom20';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -13,6 +13,9 @@ import { createWeatherFX } from './weather-fx.js?v=20261125e';
 // 切换，过场是垂直深潜（underwater/transition.js），它同时充当水下的加载页。
 import { createSeaWorld } from './underwater/index.js?v=20261118g';
 import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261118d';
+// 琴房书桌（popup-books 书房的入口）：只要 site 坐标和交互半径，纯数据
+// 模块直接 import，不经过 world.estate（那要到构建完才有）。
+import { BOOK_DESK } from './estate-data.js?v=20261135b';
 import {
   CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt, viewFor,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
@@ -5613,6 +5616,9 @@ boot(
       }
       // 上下鸟按钮跟着相位走：只有 ground 才露出来
       syncMountBtn();
+      // 翻书按钮同理：离地就不该再亮着（走路积分只在 ground 跑，相位一换
+      // 就没人刷它了——这里补一刀，起飞瞬间按钮收掉）
+      syncBookBtn();
       // 驾驶偏置不在相位切换时硬清零：正按着 A 去点降落的话，硬清零会让
       // 机位方位在**一帧**里从 azG+35° 跳回 azG。update 里 `!driving` 分支
       // 用 6/s 的斜坡收回，0.5 秒走完——那才是这一下该有的长度。
@@ -5807,6 +5813,66 @@ boot(
     mountBtn = document.getElementById('mount-btn');
     mountBtn?.addEventListener('click', () => { toggleMount(); });
     syncMountBtn();   // 首帧相位是 air：按钮该是藏着的
+    // ── 琴房书桌 → popup-books 书房 ────────────────────────────
+    // 桌上那本立体书（estate.js 建的）是入口：站到桌前（BOOK_DESK.reach
+    // 内）浮出「翻开书」，点按钮或按 E 把 popup-books 书房装进全屏 iframe。
+    // 走 ?sea 那种整页跳转的老路会把整个世界销毁重建，这里不跳——主世界
+    // 渲染循环挂起（boot.js suspendLoop，WebGL 上下文保留），iframe 收起
+    // 即恢复，人还站在书桌前。src 首次打开才赋值，之后一直保留：翻到一半
+    // 合上书，再翻开还在那一页。
+    const bookBtn = document.getElementById('book-btn');
+    const bookOverlay = document.getElementById('book-overlay');
+    const bookFrame = document.getElementById('book-frame');
+    const BOOK_SPOT = (() => {
+      const est = world.estate;
+      if (!est?.siteToWorld) return null;
+      const p = est.siteToWorld(BOOK_DESK.stand[0], BOOK_DESK.stand[1]);
+      return { x: p.x, z: p.z, reachSq: BOOK_DESK.reach * BOOK_DESK.reach };
+    })();
+    let bookOpen = false;
+    let bookBgmWasPlaying = false;
+    let bookHideTimer = 0;
+    const syncBookBtn = () => {
+      if (!bookBtn || !BOOK_SPOT) return;
+      const near = restPhase === 'ground'
+        && (groundPos.x - BOOK_SPOT.x) ** 2 + (groundPos.z - BOOK_SPOT.z) ** 2
+          < BOOK_SPOT.reachSq;
+      bookBtn.hidden = bookOpen || !near;
+    };
+    const openBook = () => {
+      if (bookOpen || !bookOverlay || !BOOK_SPOT) return;
+      bookOpen = true;
+      bookBtn.hidden = true;
+      // 配乐让位：popup-books 有自己的翻页声与环境音。记住打开前在不在放，
+      // 合上书只把放着的接回来——用户主动关过配乐的不拉起。
+      const bgm = document.getElementById('bgm');
+      if (bgm && !bgm.paused) { bgm.pause(); bookBgmWasPlaying = true; }
+      window.__demo?.suspendLoop();
+      if (!bookFrame.getAttribute('src')) {
+        bookFrame.src = 'popup-books/index.html';
+      }
+      bookOverlay.hidden = false;
+      requestAnimationFrame(() => bookOverlay.classList.add('is-open'));
+    };
+    const closeBook = () => {
+      if (!bookOpen || !bookOverlay) return;
+      bookOpen = false;
+      bookOverlay.classList.remove('is-open');
+      clearTimeout(bookHideTimer);
+      bookHideTimer = setTimeout(() => { bookOverlay.hidden = true; }, 450);
+      window.__demo?.resumeLoop();
+      if (bookBgmWasPlaying) {
+        bookBgmWasPlaying = false;
+        // 这里的 play() 由 iframe 里的 postMessage 触发，不算本页的用户
+        // 手势，被自动播放策略拦下就静默放弃——用户碰一下画面会恢复。
+        document.getElementById('bgm')?.play?.()?.catch?.(() => {});
+      }
+    };
+    bookBtn?.addEventListener('click', openBook);
+    // popup-books 书房在 iframe 里点「✕ 回到琴房」时 postMessage 这个字符串
+    addEventListener('message', (e) => {
+      if (e.data === 'popup-books:exit') closeBook();
+    });
     const landPanel = document.getElementById('land-panel');
     const closeLandPanel = () => {
       if (!landPanel || landPanel.hidden) return;
@@ -6635,6 +6701,12 @@ boot(
       // F = 上鸟 / 下鸟。选 F 是因为起降那排全被占了（L/T/I/O/R/M/P），
       // 而 F 在「fly」上正好记得住；单手驾驶时左手够得到。
       if (e.code === 'KeyF' && !e.repeat) { toggleMount(); return; }
+      // E = 翻书。只在「翻开书」按钮亮着（站在琴房书桌前）时响应——别处按
+      // E 不给任何反应：书桌不在视野里时弹提示反而打断飞翔。
+      if (e.code === 'KeyE' && !e.repeat && bookBtn && !bookBtn.hidden) {
+        openBook();
+        return;
+      }
       // 视角两键：I = 跟随大鸟（收回默认取景），O = 自由视野（就地脱离）
       if (e.code === 'KeyI' && !e.repeat) {
         if (!followCam) { setFollow(true); toast('跟随镜头 · 大鸟视角'); }
@@ -8794,6 +8866,7 @@ boot(
             } else {
               groundStepT = stepGap;   // 站住：下一步一迈腿就响
             }
+            syncBookBtn();             // 站定/走动都要刷：按钮跟着「人在不在桌前」走
           }
           // 呼吸 bob：abs(sin) 在过零处速度不连续（坠-弹），16cm 幅度站
           // 草地上读成「海浪颠簸」。平滑正弦 + 5cm 才是站着喘气；走路

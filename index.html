@@ -203,10 +203,23 @@
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 8.2c1.7 0 1.7-1.5 3.4-1.5s1.7 1.5 3.4 1.5 1.7-1.5 3.4-1.5 1.7 1.5 3.4 1.5 1.7-1.5 3.4-1.5"/><path d="M12 10.6v7.6"/><path d="M8.4 14.8 12 18.4l3.6-3.6"/></svg></span>
     <span class="lbl">潜水</span>
   </button>
+  <!-- 翻书：走到琴房书桌前才出现（main.js 按距离显隐）。翻开的是 popup-books
+       书房（iframe 叠加层，本页世界原地挂起，不是 ?sea 那种整页跳转）。 -->
+  <button class="hud-btn hud-book" id="book-btn" type="button" aria-label="翻开书桌上的立体书" hidden>
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 6.4c-1.6-1.5-3.9-2-6.2-2v13c2.3 0 4.6.5 6.2 2 1.6-1.5 3.9-2 6.2-2v-13c-2.3 0-4.6.5-6.2 2z"/><path d="M12 6.4v13"/></svg></span>
+    <span class="lbl">翻开书</span>
+  </button>
   <button class="hud-btn hud-help" id="help-btn" type="button" aria-expanded="false" aria-controls="help-panel" aria-label="操作说明">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.4" r="0.95" fill="currentColor" stroke="none"/></svg></span>
     <span class="lbl">操作</span>
   </button>
+</div>
+<!-- 书房覆盖层：popup-books 书房目录册整页装进 iframe。打开时主世界渲染
+     循环挂起（boot.js suspendLoop，WebGL 上下文保留），关闭即恢复——所以
+     没有 ?sea 那种转场/重建，进出都是一层 CSS 淡入淡出。src 首次打开才赋值，
+     之后保留：翻到一半合上书，再翻开还在那一页。 -->
+<div class="book-overlay" id="book-overlay" hidden>
+  <iframe class="book-frame" id="book-frame" title="popup-books 书房"></iframe>
 </div>
 <!-- 水下世界 HUD：进 ?sea 后 body 带 .is-underwater，飞行那套 HUD 全部隐藏，
      只留这一条。手势说明必须常驻——水下没有可见提示的话，没人知道 ⌘/⌥+双指
@@ -676,6 +689,35 @@ input, textarea, [contenteditable] {
 .hud-mount.is-away .ico-on { display: inline-flex; }
 /* 人已经在地上：这颗按钮变绿边，提示「还能回去」 */
 .hud-mount.is-away { border-color: rgba(150,205,175,0.6); }
+/* 翻书：只在地面上、且站在琴房书桌前出现（main.js 按距离显隐）。
+   边色用书脊那套暗红，和起降/上下鸟区分。 */
+.hud-book { border-color: rgba(216,140,120,0.5); }
+.hud-book[hidden] { display: none; }
+/* 书房覆盖层：全屏 iframe。淡入带 2% 的缩放——纯 opacity 的出现读起来
+   像「闪一下」，带一点推进感才像「凑近书桌翻开书」。收起时反向。
+   iframe 自身背景不透明：加载完成的瞬间不会透出主世界。 */
+.book-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: #1a1512;
+  opacity: 0;
+  transform: scale(0.98);
+  transition: opacity 0.42s ease, transform 0.42s cubic-bezier(0.22, 0.8, 0.3, 1);
+  pointer-events: none;
+}
+.book-overlay.is-open {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.book-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: #1a1512;
+}
 /* 右下角常驻条：起降 + 说明，两颗一排。底部对齐，说明在右——手指/鼠标
    最后落的位置就是这两个高频道具。 */
 .hud-helpbar {
@@ -1684,7 +1726,7 @@ body.is-underwater .climate-panel { display: none !important; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=pianoroom20"></script>
+<script type="module" src="./main.js?v=20261136a"></script>
 <script type="module">
 // 实验用：带 ?pose=music（或 estate-cam.js 里的其它机位）打开就直接站到那儿。
 // 世界是异步搭出来的，所以要等 __world.estate 就位再把机位脚本拉进来。

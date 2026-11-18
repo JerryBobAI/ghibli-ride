@@ -7,7 +7,7 @@ import {
   FRUIT_TREES, WATER_TOWER, estateBlocked,
   estateTopAtSite, estateContains, estateRoomAt, estateFloorAt, slideAlongWalls,
   WALL_T, BUILDING_OPENINGS,
-} from './estate-data.js?v=20261134a';
+} from './estate-data.js?v=20261135b';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 7, 5);
@@ -516,9 +516,11 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       }
       H.setClass(CLS.accent);
       boxL(2.2, 1.8, 0.16, cx, base + 2.9, 66.06, P.winWarm);
-      // 东门（门扇往外开着，洞口通到屋里）+ 两级石阶
+      // 东门（门扇绕南缘门轴往外半开 45°——原先平贴墙外一块直板，从东面
+      // 看是一根突兀的竖条，还和门匾视线重叠；斜开之后门是「门」）
       H.setClass(CLS.wood);
-      boxL(1.3, 2.6, 0.18, 26.7, base + 1.3, 58.2, P.barkDark);
+      H.addGeo(B, new THREE.BoxGeometry(1.3, 2.6, 0.14),
+        H.xf(26.55, base + 1.9, 60.35, 0, Math.PI / 4, 0), P.barkDark);
       H.setClass(CLS.stone);
       boxL(1.2, 0.18, 2.4, 26.8, base + 0.09, 59, P.stoneCool);
       boxL(1.2, 0.18, 2.4, 27.4, base + 0.27, 59, P.stoneCool);
@@ -530,6 +532,28 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       boxL(0.5, 0.5, 2.0, 28.2, base + 0.25, 61.5, P.bark);
       H.setClass(CLS.foliage);
       H.addGeo(B, SPHERE, H.xf(28.2, base + 0.6, 57.2, 0, 0, 0, 0.5), P.leafB);
+      // 北墙下的书桌，桌上合着一本立体书——走近按 E / 点「翻开书」无缝进
+      // popup-books 书房（iframe 叠加层，见 main.js book-btn）。位置与碰撞
+      // 都定在 estate-data 的 BOOK_DESK，两处必须对齐。
+      const dy = base + 0.6;                       // 琴房地坪
+      H.setClass(CLS.wood);
+      boxL(2.4, 0.07, 0.9, 15.3, dy + 0.755, 53.05, P.bark);           // 桌面
+      for (const [lx, lz] of [[14.25, 52.72], [16.35, 52.72],
+        [14.25, 53.38], [16.35, 53.38]]) {
+        boxL(0.09, 0.72, 0.09, lx, dy + 0.36, lz, P.barkDark);         // 四腿
+      }
+      // 合着的书：暗红封面夹米白纸页，斜一点才像随手搁下的。书心在桌面
+      // 偏左（台灯占右角），书脊朝西——进门第一眼看见的是书脊不是纸页。
+      H.box(B, 0.46, 0.024, 0.34, 14.95, dy + 0.792, 53.0, 0.3, P.roof);
+      H.box(B, 0.42, 0.062, 0.31, 14.95, dy + 0.835, 53.0, 0.3, P.trim);
+      H.box(B, 0.46, 0.024, 0.34, 14.95, dy + 0.878, 53.0, 0.3, P.roof);
+      H.box(B, 0.05, 0.112, 0.345, 14.71, dy + 0.848, 52.93, 0.3,
+        new THREE.Color(P.roof).multiplyScalar(0.72).getHex());
+      // 台灯：黄铜杆座 + 暖罩，压住桌右角，给书桌一个视觉锚点
+      H.setClass(CLS.accent);
+      H.cyl(B, 0.1, 0.13, 0.03, 10, 16.15, dy + 0.785, 53.2, P.gold);
+      H.cyl(B, 0.018, 0.018, 0.34, 6, 16.15, dy + 0.955, 53.2, P.gold);
+      H.cyl(B, 0.1, 0.16, 0.14, 10, 16.15, dy + 1.15, 53.2, P.winWarm);
     }
 
     // ── 游戏厅：26×12，低坡蓝灰瓦 + 院子侧外廊 ─────────────
@@ -825,6 +849,65 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     H.setClass(CLS.stone);
   }
 
+  // ── 门匾：每栋建筑门洞上方挂一块木匾 ─────────────────────
+  // 牌板进顶点色批次；字面是独立 plane（批次几何吃不到贴图），canvas
+  // 写楷体字。字体走系统楷体栈，缺楷体的平台回退 serif——匾额不值得
+  // 为它挂 webfont。坐标全是 site 坐标 + ESTATE_Y 上的标高，与批次一致。
+  // 挂点按 BUILDING_OPENINGS 的门洞算：洞顶 +0.5，墙外表面外浮 0.06。
+  const PLAQUES = [
+    { text: '主宅', x: 55, z: 5.94, y: 4.6, ry: Math.PI },          // 前门朝南
+    { text: '琴房', x: 26.06, z: 59, y: 3.9, ry: Math.PI / 2 },     // 东门朝东
+    { text: '游戏厅', x: 79.94, z: 58, y: 3.9, ry: -Math.PI / 2 },  // 西门朝西
+    // 工坊是单坡顶、前檐垂得低（南缘下缘 ≈3.94），洞顶 3.6 到檐下只有
+    // 0.34m——匾下移嵌进门楣带，顶部 0.08 藏进檐板后面，字区刚好露出
+    { text: '工坊', x: 28, z: 103.94, y: 3.77, ry: Math.PI },       // 南门朝南
+    { text: '洗车间', x: 53, z: 105.94, y: 2.2, ry: Math.PI },      // 棚前脸无门洞
+  ];
+  function buildPlaques() {
+    for (const q of PLAQUES) {
+      const bw = 0.62 * q.text.length + 0.5;
+      H.setClass(CLS.wood);
+      boxL(bw, 0.6, 0.09, q.x, ESTATE_Y + q.y, q.z, 0x54402e);
+      const scale = 110;                          // px / m
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(bw * scale);
+      cv.height = Math.round(0.6 * scale);
+      const g = cv.getContext('2d');
+      g.fillStyle = '#54402e';
+      g.fillRect(0, 0, cv.width, cv.height);
+      g.fillStyle = 'rgba(0,0,0,0.18)';           // 下沿压暗，牌有厚度感
+      g.fillRect(0, cv.height * 0.72, cv.width, cv.height * 0.28);
+      const rim = Math.max(2, scale * 0.025);
+      g.strokeStyle = '#c9a04e';
+      g.lineWidth = rim;
+      g.strokeRect(rim * 0.9, rim * 0.9,
+        cv.width - rim * 1.8, cv.height - rim * 1.8);
+      g.fillStyle = '#f2e4c8';
+      g.font = `${Math.round(0.34 * scale)}px "Kaiti SC","STKaiti","KaiTi","BiauKai","Noto Serif SC",serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.shadowColor = 'rgba(0,0,0,0.5)';
+      g.shadowBlur = 2;
+      g.shadowOffsetY = 1;
+      g.fillText(q.text, cv.width / 2, cv.height / 2 + 1);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(bw - 0.08, 0.52),
+        new THREE.MeshBasicMaterial({ map: tex }),
+      );
+      // 字面沿法线浮出牌面 0.056（半厚 0.045 + 缝 0.011），ry 即法线朝向
+      mesh.position.set(
+        q.x + Math.sin(q.ry) * 0.056,
+        ESTATE_Y + q.y,
+        q.z + Math.cos(q.ry) * 0.056,
+      );
+      mesh.rotation.y = q.ry;
+      root.add(mesh);
+    }
+  }
+
   buildPlatforms();
   buildRetainingWalls();
   buildGates();
@@ -834,6 +917,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
   buildOutbuildings();
   buildCourtyard();
   buildEstateTrees();
+  buildPlaques();
 
   H.setClass(CLS.stone);
   const mesh = H.finish(B, MAT.v, 1.0015, outlineMat);
