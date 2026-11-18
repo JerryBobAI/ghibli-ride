@@ -323,5 +323,9 @@ export function createPianoRoom({ scene, camera, estate, mode = 'frame' }) {
     iframe: frameEl,
   };
 
-  return { update, obj, frame, iframe: frameEl, setMode: (m) => { place(m); setShown(shown); } };
+  return {
+    update, obj, frame, iframe: frameEl,
+    setMode: (m) => { place(m); setShown(shown); },
+    get shown() { return shown; },
+  };
 }

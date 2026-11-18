@@ -4,51 +4,39 @@
 // 的 WebGL 页面，常驻在墙里会白吃一个渲染循环。所以墙上挂静帧（1280×720
 // 的 JPEG），点进去才在遮罩之上起那个页面，关掉即销毁。
 //
-// 和 piano-room.js 是同一套路子：CSS3D 层压在 WebGL 画布上、不参与深度测试，
-// 所以靠「相机在琴房里 + 离画不远」门控；进全屏走「放大 → 深蓝遮罩 → 换页」。
+// 这块画面走**真 WebGL 平面**而不是 CSS3D：CSS3D 层压在画布之上、不参与
+// 深度测试，人一走到画前面就会「嵌进画里」（实测）。静帧没有交互需求，
+// 用贴图平面就能让走路的角色正常挡在画前面。
 import * as THREE from 'three';
-import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
 
 const ROOM_ID = 'music';
 const PICTURE = { w: 3.2, h: 1.8 };             // 16:9
-const PX = { w: 1280, h: 720 };
 const WALL = { x: 19, y: 52.7 };                // y0 墙内侧面（室内从 y=52.6 起）
 const FRAME_H = 1.85;                           // 画心离室内地坪的高度（m）
 const NEAR = 16;
 const NIGHT = '#101a3a';                        // 与星月夜页面 body 同色，转场看不出接缝
+const WALL_SRC = './assets/starry-night/wall.jpg';
 
-export function createStarryRoom({ scene, camera, estate }) {
-  const wrap = document.getElementById('css3d');
-  if (!wrap || !estate) return null;
+export function createStarryRoom({ scene, camera, estate, renderer }) {
+  if (!estate) return null;
 
-  const cssRenderer = new CSS3DRenderer();
-  cssRenderer.setSize(window.innerWidth, window.innerHeight);
-  Object.assign(cssRenderer.domElement.style, {
-    position: 'absolute', top: '0', left: '0', pointerEvents: 'none',
-  });
-  wrap.appendChild(cssRenderer.domElement);
-  const cssScene = new THREE.Scene();
+  // ── 画：一块贴图平面 ────────────────────────────────────────
+  // 首屏不拉这张 350KB 的静帧：等真的走进琴房再补（首屏传输是算过账的）
+  const material = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(PICTURE.w, PICTURE.h), material);
+  scene.add(mesh);
 
-  // ── 画：一张静帧 ───────────────────────────────────────────
-  const holder = document.createElement('div');
-  Object.assign(holder.style, {
-    width: `${PX.w}px`, height: `${PX.h}px`, background: 'transparent',
-    position: 'relative', cursor: 'pointer',
-  });
-  const img = document.createElement('img');
-  // 首屏不拉这张 350KB 的静帧：等真的走进琴房再补 src（首屏传输是算过账的）
-  const WALL_SRC = './assets/starry-night/wall.jpg';
-  img.alt = '星月夜';
-  Object.assign(img.style, {
-    width: '100%', height: '100%', display: 'block',
-    pointerEvents: 'none', userSelect: 'none',
-  });
-  holder.appendChild(img);
-
-  const obj = new CSS3DObject(holder);
-  const BASE_SCALE = PICTURE.w / PX.w;
-  obj.scale.setScalar(BASE_SCALE);
-  cssScene.add(obj);
+  let texLoaded = false;
+  function loadWallTex() {
+    if (texLoaded) return;
+    texLoaded = true;
+    new THREE.TextureLoader().load(WALL_SRC, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = renderer?.capabilities?.getMaxAnisotropy?.() ?? 8;
+      material.map = tex;
+      material.needsUpdate = true;
+    });
+  }
 
   // ── 画框：同钢琴那幅的深木色 ────────────────────────────────
   const frame = new THREE.Group();
@@ -74,40 +62,70 @@ export function createStarryRoom({ scene, camera, estate }) {
   const here = estate.siteToWorld(WALL.x, WALL.y);
   const ahead = estate.siteToWorld(WALL.x, WALL.y + 1);   // 画面朝 +site y（屋里）
   const floorY = estate.groundY + 0.6;
-  obj.position.set(here.x, floorY + FRAME_H, here.z);
-  obj.rotation.set(0, Math.atan2(ahead.x - here.x, ahead.z - here.z), 0);
-  frame.position.copy(obj.position);
-  frame.rotation.y = obj.rotation.y;
+  mesh.position.set(here.x, floorY + FRAME_H, here.z);
+  mesh.rotation.y = Math.atan2(ahead.x - here.x, ahead.z - here.z);
+  frame.position.copy(mesh.position);
+  frame.rotation.y = mesh.rotation.y;
 
   // ── 显示门控：人在琴房里、离画不远 ──────────────────────────
   let shown = false;
   let veiled = false;
   const paintVis = () => {
     const vis = shown && !veiled;
-    holder.style.display = vis ? '' : 'none';
-    holder.style.pointerEvents = vis ? 'auto' : 'none';
+    mesh.visible = vis;
     frame.visible = vis;
   };
   const setShown = (v) => {
     if (v === shown) return;
     shown = v;
-    if (v && !img.src) img.src = WALL_SRC;
+    if (v) loadWallTex();
     paintVis();
   };
   paintVis();
 
-  const onResize = () => cssRenderer.setSize(window.innerWidth, window.innerHeight);
-  window.addEventListener('resize', onResize);
-
   // ── 点画 → 钻进星月夜 ───────────────────────────────────────
+  // 平面在 WebGL 里，点击要自己做射线；命中就吞掉这一下，别让背后的
+  // 「点一下加速/转弯」跟着触发。
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const dom = renderer?.domElement ?? null;
+  const hit = (e) => {
+    if (!shown || veiled) return false;
+    ndc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    return raycaster.intersectObject(mesh, false).length > 0;
+  };
+
   let full = null;
   let zoom = null;
   let busy = false;
+  let swallowUp = false;
 
   const onKey = (e) => {
     if (e.code === 'Escape') { e.stopPropagation(); closeFull(); }
     else e.stopImmediatePropagation();        // 别让 WASD 在背后把飞机开走
   };
+
+  window.addEventListener('pointerdown', (e) => {
+    if (e.button || !(e.target instanceof HTMLCanvasElement)) return;
+    if (!hit(e)) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    swallowUp = true;
+    openFull();
+  }, true);
+  window.addEventListener('pointerup', (e) => {
+    if (!swallowUp) return;
+    swallowUp = false;
+    e.stopImmediatePropagation();
+  }, true);
+  let myPointer = false;
+  window.addEventListener('pointermove', (e) => {
+    if (!dom) return;
+    const over = e.target instanceof HTMLCanvasElement && hit(e);
+    if (over && !myPointer) { dom.style.cursor = 'pointer'; myPointer = true; }
+    else if (!over && myPointer) { dom.style.cursor = ''; myPointer = false; }
+  });
 
   function buildOverlay() {
     const root = document.createElement('div');
@@ -146,10 +164,10 @@ export function createStarryRoom({ scene, camera, estate }) {
     if (full || busy) return;
     busy = true;
     window.addEventListener('keydown', onKey, true);
-    const rect = holder.getBoundingClientRect();
+    const rect = screenRect();
     const cover = Math.max(
-      window.innerWidth / Math.max(rect.width, 1),
-      window.innerHeight / Math.max(rect.height, 1),
+      window.innerWidth / Math.max(rect.w, 1),
+      window.innerHeight / Math.max(rect.h, 1),
     ) * 1.35;
     const box = buildOverlay();
     document.body.appendChild(box.root);
@@ -166,7 +184,7 @@ export function createStarryRoom({ scene, camera, estate }) {
     setTimeout(() => {
       veiled = true;
       paintVis();
-      obj.scale.setScalar(BASE_SCALE);
+      mesh.scale.setScalar(1);
       frame.scale.setScalar(1);
       box.iframe.style.opacity = '1';
       box.iframe.style.transform = 'scale(1)';
@@ -184,7 +202,7 @@ export function createStarryRoom({ scene, camera, estate }) {
     window.removeEventListener('keydown', onKey, true);
     veiled = false;
     paintVis();
-    obj.scale.setScalar(BASE_SCALE * 1.5);
+    mesh.scale.setScalar(1.5);
     frame.scale.setScalar(1.5);
     zoom = {
       t0: performance.now(), dur: 520, from: 1.5, to: 1,
@@ -195,13 +213,25 @@ export function createStarryRoom({ scene, camera, estate }) {
     setTimeout(() => box.root.remove(), 540);   // iframe 一起销毁，WebGL 上下文释放
   }
 
-  holder.addEventListener('click', (e) => { e.stopPropagation(); openFull(); });
+  // 画在屏幕上的投影矩形（QA/截图脚本要点它的中心）
+  function screenRect() {
+    const v = new THREE.Vector3();
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [sx, sy] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) {
+      v.set(sx * PICTURE.w, sy * PICTURE.h, 0).applyMatrix4(mesh.matrixWorld).project(camera);
+      const px = (v.x * 0.5 + 0.5) * window.innerWidth;
+      const py = (-v.y * 0.5 + 0.5) * window.innerHeight;
+      x0 = Math.min(x0, px); x1 = Math.max(x1, px);
+      y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+    }
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
 
   function update() {
     if (zoom) {
       const k = Math.min(1, (performance.now() - zoom.t0) / zoom.dur);
       const f = zoom.from + (zoom.to - zoom.from) * zoom.ease(k);
-      obj.scale.setScalar(BASE_SCALE * f);
+      mesh.scale.setScalar(f);
       frame.scale.setScalar(f);
       if (zoom.veilAt != null && !zoom.veiled && k >= zoom.veilAt) {
         zoom.veiled = true;
@@ -211,18 +241,18 @@ export function createStarryRoom({ scene, camera, estate }) {
     }
     const room = estate.roomAt(camera.position.x, camera.position.z);
     const inRoom = !!room && room.id === ROOM_ID;
-    const near = camera.position.distanceTo(obj.position) < NEAR;
+    const near = camera.position.distanceTo(mesh.position) < NEAR;
     setShown(inRoom && near);
-    if (shown) cssRenderer.render(cssScene, camera);
   }
 
   // QA/截图用
   window.__starryRoom = {
-    obj, frame,
+    mesh, frame,
     get shown() { return shown; },
     get full() { return full; },
+    screenRect,
     openFull, closeFull,
   };
 
-  return { update, obj, frame, openFull, closeFull };
+  return { update, mesh, frame, openFull, closeFull };
 }

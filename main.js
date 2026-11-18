@@ -4,8 +4,9 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261134p';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261134k';
-import { createPianoRoom } from './piano-room.js?v=pianoroom18';
-import { createStarryRoom } from './starry-room.js?v=pianoroom18';
+import { createPianoRoom } from './piano-room.js?v=pianoroom19';
+import { createStarryRoom } from './starry-room.js?v=pianoroom19';
+import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom19';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 // 浅海珊瑚礁世界（从 threejs-underwater 搬入）：?sea 直达；两个世界靠整页跳转
@@ -1004,11 +1005,10 @@ boot(
     const pianoMode = ['stand', 'floor'].includes(pianoArg) ? pianoArg : 'frame';
     const pianoRoom = createPianoRoom({ scene, camera, estate: world.estate, mode: pianoMode });
     // 右墙那幅《星月夜》：静帧挂画，点进去是全屏实景
-    const starryRoom = createStarryRoom({ scene, camera, estate: world.estate });
+    const starryRoom = createStarryRoom({ scene, camera, estate: world.estate, renderer });
+    // DOM 层（CSS3D 挂画）之后要跑的更新：后面还有人叠层渲染，先备好钩子
     const afterFrames = [pianoRoom?.update, starryRoom?.update].filter(Boolean);
-    if (afterFrames.length) {
-      window.__afterFrame = () => { for (const u of afterFrames) u(); };
-    }
+    window.__afterFrame = () => { for (const u of afterFrames) u(); };
 
     // 近山的高度上界（m，可低于 0 = 不在山体里）。世界的地形函数 heightAt
     // 里**没有**这两层山——它们是独立的合并网格，所以「贴着地面飞」那套
@@ -4881,6 +4881,17 @@ boot(
     const walker = new THREE.Group();
     walker.visible = false;
     scene.add(walker);
+    // 钢琴那幅是 CSS3D（压在画布上、不吃深度），人站到画前面会被「嵌进画里」。
+    // 挂画可见时把走路的角色重画一遍，盖在 CSS3D 之上；第二个 WebGL 上下文
+    // 按需创建，画布不出琴房就什么都不做。
+    const walkerOverlay = createWalkerOverlay({
+      scene, camera, renderer, walker,
+      // 挂画可见（相机在琴房里）且人也在琴房里才叠 —— 人要是走到隔壁，
+      // 叠层会把她的圆片画到墙上（叠层盖在所有 WebGL 之上，吃不到遮挡）
+      visible: () => !!pianoRoom?.shown
+        && world.estate?.roomAt(walker.position.x, walker.position.z)?.id === 'music',
+    });
+    afterFrames.push(walkerOverlay.render);
     const birdPark = new THREE.Vector3();   // 下鸟后鸟停在哪儿（只给它原地呼吸用）
     const birdParkQ = new THREE.Quaternion();   // 同上，姿态也要钉住
     // 从鸟的右侧下来。2.6m 会落在收起来的翅膀上（鸟身本体就有 3~4m 宽），
