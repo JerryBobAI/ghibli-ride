@@ -3864,6 +3864,10 @@ boot(
     let routePhaseOff = 0;
     let morphFromOff = 0;
     let morphToOff = 0;
+    // 航线时钟相对真实秒的倍率（油门 / 收翅 / 俯冲都会改它，实测 0.7~1.2）。
+    // 换圈的相位判据要靠它把「沿轨 m/s」算准：不加的话模型以为鸟比实际快，
+    // 会容忍更大的横漂，收翅慢飞时就会飘成「空中停住」。
+    let routeClockK = 1;
     const RING_COUNT = rings.length;
     const ROUTE_MORPH_MIN = 14;
     // 上限 30 是三条嵌套环时代的数（最远一对 800m）。加了庭院圈（r≈550、
@@ -3933,46 +3937,148 @@ boot(
         return;
       }
       const u0 = phaseU() + routePhaseOff;   // 源环此刻的相位
+      // 目标环的采样相位要减掉 routePhaseOff。routePointAt 里源环取 u+routePhaseOff、
+      // 目标环取 u+morphToOff，两环的**相对**相位差是 d − routePhaseOff。以前判据
+      // 直接按 d 算，评估的是一条不会发生的航线：起始页 routePhaseOff=0 恰好对得上，
+      // 换过几次圈之后它逐段累积（实测到 0.9 圈），判据就彻底瞎了——挑出来的相位
+      // 落地后变成 15m/s 的倒飞、切线侧滑 180°。
+      const bOff = -routePhaseOff;
       // ① 相位对齐。各环的 u=0 起点在环上各占一处，直接按「同一个 u」混，
       //    两环在同一点上能差 1.1~1.7km（实测城堡圈→湖圈 1163m）。那段时间
       //    位移导数 = 两个方向相差很大的沿轨速度 + 整段几十 m/s 的横向漂移，
       //    两个沿轨分量互相抵消，鸟会在空中顿住、然后机头朝前**倒着飞**
-      //    十几秒。先在目标环上找离源环当前点最近的那个相位：各环绕行
-      //    方向一致（有向面积同为负），最近点的切线必然同向，抵消就没了。
+      //    十几秒。所以要在目标环上挑一个相位。
+      //
+      //    判据不能是「离当前位置最近」：那样挑出来的点在**侧面**，横向位移
+      //    全部压在垂直方向（城堡圈→大圈实测航向偏出 50°，读起来是横着平移）。
+      //    挑「前方汇合」——目标点在身前、侧滑角最小——位移的主体就变成沿轨
+      //    前进，横的那一截摊在几公里航程上。两种候选都算一遍取好的那个，
+      //    所以最坏也退化成原来的最近点。
+      const speedA = rings[routeRing].len / lapSec * routeClockK;
+      const speedB = rings[to].len / lapSec * routeClockK;
+      // vRef 只当「地速太低就别算方向」的门槛用；真正的快慢基准是下面逐点的
+      // vExp。曾经拿 vRef = min(speedA, speedB) 当统一基准去罚超速，从慢环切到
+      // 快环（庭院圈 50m/s → 城堡圈 112m/s）时终点速度本身就等于 2.2×vRef，
+      // 整段被判超速，所有候选被这一项顶成同一个分，判据直接失去分辨力。
+      const vRef = Math.max(40, Math.min(speedA, speedB));
+      const CRAB_TAPS = 17;
+      // 时长律是「横不横」的总开关：漂移速度 ≈ 1.5×间距/时长，而时长 ∝ 间距，
+      // 所以除数直接决定了漂移速度（除数 130 时恒定 ~195m/s ≈ 1.6×巡航速，
+      // 航向被顶出 58°）。除数拉到 95 后漂移降到 ~140m/s，同样的间距时长涨
+      // 约 37%（实测城堡圈→大圈 6.6s→17.5s，因为判据同时选了间距更大的
+      // 相位）。再往下（80）收益递减且明显变拖，不取。
+      const durFor = (gap) => (fast
+        ? THREE.MathUtils.clamp(gap / 95, 3.5, 18)
+        : THREE.MathUtils.clamp(gap / 40, ROUTE_MORPH_MIN, ROUTE_MORPH_MAX));
+      // 该相位下整段过渡里最难看的几处，都折成「角度」相加：
+      //   ① 侧滑——真实速度相对名义前进方向（两切线混合）偏出去多少。漂移项
+      //      ẇ·(pB−pA) 是纯横向的，它就是「横着飞」的度量。
+      //   ② 掉速/冲速——两条环的沿轨速度互相抵消时地速会塌下去（外圈→湖圈
+      //      实测最狠到 15m/s，鸟在空中几乎定住）；反过来漂移项和沿轨同向时
+      //      地速会冲到基准的两三倍（实测 551m/s，读起来是「弹射」）。
+      //      两者都相对**该点应有的速度** vExp 衡量，不跟固定的 vRef 比。
+      //   ③ 甩头——相邻采样点之间速度方向转得太快。只看 ①② 时，方向可以
+      //      在两个采样点之间甩过去（城堡圈→超大圈实测机头单帧转了 22°，
+      //      读起来是「抽了一下」）；这一项按度/秒罚。
+      // 端点处 w 的导数恰好是 0，①② 都自然归零，所以落地/出发不会被罚。
+      const crabFor = (d, dur) => {
+        // 这段过渡里 u 推进多少（真实时长 × 航线钟倍率 ÷ 一圈秒数）
+        const du = dur * routeClockK / lapSec;
+        let worst = 0;
+        let prevAng = NaN;
+        for (let k = 0; k < CRAB_TAPS; k++) {
+          const x = k / (CRAB_TAPS - 1);
+          const w = x * x * (3 - 2 * x);
+          const dw = 6 * x * (1 - x) / dur;   // smoothstep 的导数 = 漂移速度系数
+          const u = u0 + du * x;
+          ringSample(rings[routeRing], u, _rpA, _rtA);
+          ringSample(rings[to], u + d + bOff, _rpB, _rtB);
+          // 真实速度 = 两条环各自沿轨速度的加权和 + 相位差位移的漂移项
+          const vx = (1 - w) * speedA * _rtA.x + w * speedB * _rtB.x + dw * (_rpB.x - _rpA.x);
+          const vz = (1 - w) * speedA * _rtA.z + w * speedB * _rtB.z + dw * (_rpB.z - _rpA.z);
+          const spd = Math.hypot(vx, vz);
+          // 名义前进方向 = 两条切线的混合（和 routeTangentAt 同一套语义）
+          const tx = (1 - w) * _rtA.x + w * _rtB.x;
+          const tz = (1 - w) * _rtA.z + w * _rtB.z;
+          const tl = Math.hypot(tx, tz);
+          const cosT = tl > 1e-6 && spd > 1e-6 ? (vx * tx + vz * tz) / (tl * spd) : 0;
+          let bad = Math.acos(THREE.MathUtils.clamp(cosT, -1, 1)) * 180 / Math.PI;
+          // 该点应有的地速：两条环沿轨速度按同一权重混合（和 w 同步从 A 走到 B）
+          const vExp = Math.max(1, (1 - w) * speedA + w * speedB);
+          const ratio = spd / vExp;
+          // 掉速比侧滑更难看：地速塌到应有速度 60% 以下时鸟在空中几乎停住
+          bad += 180 * Math.max(0, 0.6 - ratio);
+          // 冲速：超过应有速度 1.8 倍开始罚（实测不罚时峰值到 5 倍，像弹射）
+          bad += 150 * Math.max(0, ratio - 1.8);
+          if (spd > vRef * 0.25) {
+            const ang = Math.atan2(vz, vx);
+            if (!Number.isNaN(prevAng)) {
+              let da = ang - prevAng;
+              while (da > Math.PI) da -= 2 * Math.PI;
+              while (da < -Math.PI) da += 2 * Math.PI;
+              const rate = Math.abs(da) * 180 / Math.PI / (dur / (CRAB_TAPS - 1));
+              bad += 2 * Math.max(0, rate - 30);
+            }
+            prevAng = ang;
+          }
+          if (bad > worst) worst = bad;
+        }
+        return worst;
+      };
+      const gapFor = (d) => {
+        let s = 0;
+        for (let k = 0; k < 8; k++) {
+          const u = u0 + k / 8;
+          ringSample(rings[routeRing], u, _rpA, null);
+          ringSample(rings[to], u + d + bOff, _rpB, null);
+          s += Math.hypot(_rpA.x - _rpB.x, _rpA.z - _rpB.z);
+        }
+        return s / 8;
+      };
+      // 候选一：最近点（粗 256 格 + 细化到 1/2048 圈）。老判据，留着兜底——
+      // 两环形状凑巧使得最近点的过渡也不难看时，就没必要换相位。
       ringSample(rings[routeRing], u0, _rpA, null);
-      let bestD = 0, bestGap = Infinity;
+      let nearD = 0, nearGap = Infinity;
       const COARSE = 256;
       for (let k = 0; k < COARSE; k++) {
         const d = k / COARSE;
-        ringSample(rings[to], u0 + d, _rpB, null);
+        ringSample(rings[to], u0 + d + bOff, _rpB, null);
         const g = Math.hypot(_rpA.x - _rpB.x, _rpA.z - _rpB.z);
-        if (g < bestGap) { bestGap = g; bestD = d; }
+        if (g < nearGap) { nearGap = g; nearD = d; }
       }
-      // 细化：粗解两侧各一格再切 8 份（1/2048 圈，约 1~2m 分辨率）
       const step = 1 / COARSE;
-      const base = bestD;
       for (let k = -8; k <= 8; k++) {
-        const d = base + (k * step) / 8;
-        ringSample(rings[to], u0 + d, _rpB, null);
+        const d = nearD + (k * step) / 8;
+        ringSample(rings[to], u0 + d + bOff, _rpB, null);
         const g = Math.hypot(_rpA.x - _rpB.x, _rpA.z - _rpB.z);
-        if (g < bestGap) { bestGap = g; bestD = d; }
+        if (g < nearGap) { nearGap = g; nearD = d; }
       }
-      // ② 时长按**对齐后**的间距算——这才是鸟要横着漂多远
-      let sum = 0;
-      for (let k = 0; k < 8; k++) {
-        const u = u0 + k / 8;
-        ringSample(rings[routeRing], u, _rpA, null);
-        ringSample(rings[to], u + bestD, _rpB, null);
-        sum += Math.hypot(_rpA.x - _rpB.x, _rpA.z - _rpB.z);
+      // 候选二：前方汇合。整圈扫 128 格，再在胜出者附近细化一格。
+      // 每个候选的时长按它自己的间距算——间距大的自然摊得久，侧滑才压得住。
+      let fwdD = nearD, fwdBest = Infinity;
+      for (let k = 0; k < 128; k++) {
+        const d = k / 128;
+        const c = crabFor(d, durFor(gapFor(d)));
+        if (c < fwdBest) { fwdBest = c; fwdD = d; }
       }
-      // 手动指定（点角标里的环按钮）走快档：玩家已经明确说了要去哪，慢悠悠
-      // 飘 20~45 秒读成「点了没反应」。横向速度按 130m/s 给，最远一对
-      // 3.1km 压在 12s 内（smoothstep 峰值 ≈1.5 倍平均，≈390m/s，读起来
-      // 是一次很陡的压坡转向，不是瞬移）；随机游走那种「顺手换个方向」
-      // 的过渡仍用慢档，两个节拍不混。
-      routeMorphSec = fast
-        ? THREE.MathUtils.clamp(sum / 8 / 130, 3.5, 12)
-        : THREE.MathUtils.clamp(sum / 8 / 40, ROUTE_MORPH_MIN, ROUTE_MORPH_MAX);
+      for (let k = -4; k <= 4; k++) {
+        const d = fwdD + k / 1024;
+        const c = crabFor(d, durFor(gapFor(d)));
+        if (c < fwdBest) { fwdBest = c; fwdD = d; }
+      }
+      // 谁赢用谁的相位 + 时长。前方汇合只在严格更优时才换掉最近点，
+      // 所以最坏情况就是改之前的行为，不会「变差」。
+      let bestD = nearD;
+      if (fwdBest < Infinity && fwdBest < crabFor(nearD, durFor(gapFor(nearD))) - 1e-6) {
+        bestD = fwdD;
+      }
+      // ② 时长跟着选中的相位走：间距越大摊得越久，横向速度才不会顶上去
+      routeMorphSec = durFor(gapFor(bestD));
+      // QA 快照：能直接看出这次换圈选的是最近点还是前方汇合、各自多少分。
+      if (window.__demo) window.__demo.lastMorph = {
+        u0, off: routePhaseOff, nearD, fwdD, fwdBest, nearScore: crabFor(nearD, durFor(gapFor(nearD))),
+        bestD, dur: routeMorphSec, fast, gap: gapFor(bestD), clockK: routeClockK,
+      };
       routeMorphFast = fast;
       morphFromOff = routePhaseOff;
       morphToOff = bestD;
@@ -7695,6 +7801,7 @@ boot(
           ? speedAt(cine.route, (performance.now() - recT0) / 1000) : 1;
         const dtw = dt * (1 + boost * TUNING.boostMul) * driveThr * glideK
           * (1 + TUNING.diveBoost * diveK);
+        routeClockK = dt > 1e-6 ? dtw / dt : 1;
         elapsed += dtw;
         t = elapsed;
         // 航线时钟只在空中走：落地期间冻结，起飞时鸟回到的还是刚才那段航线。
@@ -7836,12 +7943,15 @@ boot(
       // 实测航向单帧转了 11°~15°（切线段是解析的、看不出来），直接跟就是
       // 机头「抽」一下。所以再过一道 40ms 低通——时间常数比换圈时长（十几秒）
       // 小两个数量级，中段那点本来就平滑的转向几乎不滞后。
-      // 上下两个界：极小值防 dt→0 时 normalize 出 NaN，上限 400m/s
-      // 拦相位跳变/落地传送这类「位移不是飞行」的帧（最高速约 195m/s）。
+      // 上下两个界：极小值防 dt→0 时 normalize 出 NaN，上限拦相位跳变/落地
+      // 传送这类「位移不是飞行」的帧（那是几百米一帧）。取 900m/s 而不是巡航
+      // 速度：换圈时位移一半是横向漂移，两环离得远时峰值能到 440m/s，
+      // 用 400 卡会把中段几帧整个丢掉，机头等它恢复时「抽」一下（实测
+      // 城堡圈→超大圈单帧转 22°）。
       if (routeTarget !== routeRing && _havePrevRouteP && dt > 0) {
         _noseD.copy(_p).sub(_prevRouteP);
         const dLen = _noseD.length();
-        if (dLen > 1e-3 && dLen < 400 * dt) {
+        if (dLen > 1e-3 && dLen < 900 * dt) {
           _noseD.divideScalar(dLen);
           if (_noseSmoothOk) _noseSmooth.lerp(_noseD, 1 - Math.exp(-25 * dt)).normalize();
           else { _noseSmooth.copy(_noseD); _noseSmoothOk = true; }
