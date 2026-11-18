@@ -2,3 +2,6 @@
 node_modules/
 # 局域网 HTTPS 证书（含 CA 私钥，绝不入库）
 certs/
+# Claude Code 本机产物（本地权限、worktrees 工作区副本）。本项目不共享
+# skills/agents，整个目录不入库。
+.claude/
