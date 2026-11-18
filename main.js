@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130za';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261134e';
+import { buildWorld } from './world.js?v=20261134k';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -4161,6 +4161,12 @@ boot(
         d: '切到自由视野后，自由相机能升到多高。高空看云海时可以拉到几千；太大不会自动用，得自己推' },
       { k: 'freeMaxR', label: '机位最远', min: 500, max: 4800, step: 100, unit: 'm', g: '范围',
         d: '切到自由视野后，自由相机能离世界中心多远。默认跟飞行边界同量级，飞过山脊后也能跟出去看谷地' },
+      { k: 'edgeSoft', label: '软边界', min: 100, max: 900, step: 50, unit: 'm', g: '范围',
+        d: '离飞行边界还有多远开始减速。往外飞的速度逐米变慢，是「空气变稠」的提示；左右转向和沿边飞不受影响' },
+      { k: 'edgeDrag', label: '边界减速', min: 0, max: 0.95, step: 0.05, unit: '×', g: '范围',
+        d: '顶到软边界最外圈时，往外飞的速度被削掉多少（0.85 = 只剩 15%）。只削外飞方向，横向不受影响' },
+      { k: 'edgeTurn', label: '边界导流', min: 0, max: 0.8, step: 0.05, unit: 'rad/s', g: '范围',
+        d: '真顶到边界、且没按转向键时，沿山边带开的转向速度（1.2s 内渐入）。按着 A/D 时完全不接管' },
     ];
     // 手感页分三个子页，按「多久会去改一次」排：空中操控（最常用）在前，
     // 起降走路、镜头范围在后。滑杆自己的 g 只在页内做小标题，不兼任分页——
@@ -4196,6 +4202,10 @@ boot(
       // lookBackDur = 归位这段转场走 95% 要几秒（越长越像自然回眸）。
       lookBack: 2.0, lookBackDur: 2.0,
       radius: 4000, ridgeClear: 45, castleClear: 14, freeMaxY: 2600, freeMaxR: 4500,
+      // 边界手感三件套：软区宽 450m、外飞速度最多削 85%、导流 0.3rad/s。
+      // 旧版是「越界即灌 ±0.55rad/s + 推位置」：头朝山笔直飞时两侧对称，
+      // 永远选同一侧——用户读作「莫名其妙自动往左拐」。
+      edgeSoft: 450, edgeDrag: 0.85, edgeTurn: 0.3,
       // 起飞默认放慢到 80：140 时整段只有 2 秒上下，读起来是「瞬间腾空、
       // 镜头一下拉远」。慢一点才像一只大鸟真的把自己抬起来。
       landSpeed: 130, takeoffSpeed: 80,
@@ -6363,6 +6373,9 @@ boot(
     let driveYaw = 0;         // 航向偏角（rad，+ = 右转）；到 ±π 折返，按住就是绕圈
     let turnIdle = 99;        // 距上一次转向输入的秒数（松手后多久才开始回正）
     let edgeShown = false;    // 「到头了」只弹一次，退回内圈才重新武装
+    let edgeSoftShown = false; // 「前面是群山 · 开始减速」同理，两段提示各弹一次
+    let edgeContact = 0;      // 贴着硬边的时间（秒）：导流按它渐入，别一碰就抢杆
+    const edgeTrace = { enter: 0, turn: 0, skipYaw: 0, shown: 0, r: 0, kYaw: 0, dt: 0 };
     const _edgeT = new THREE.Vector3();
     const _aimV = new THREE.Vector3();
     // 驾驶位移存**世界坐标**，不存「航线系下的 lat/fwd 两个标量」。
@@ -7414,6 +7427,9 @@ boot(
     }
 
     function update(t, dt = 0) {
+      // 转向键读数提到函数级：后面「世界半径边界」的导流要用它决定接不接管，
+      // 而它原本是驾驶分支里的 const——边界块在分支外，读不到会 ReferenceError。
+      let kYaw = 0;
       // 阴影图按节拍刷新（autoUpdate 已在建场景时关掉）。截图必须逐帧都刷：
       // 出片是「状态 = t 的纯函数」，不能带着上一帧的影子。
       if (SHADOW_EVERY > 1) {
@@ -7460,7 +7476,8 @@ boot(
         if (Math.abs(wheelSteer) < 1e-3) wheelSteer = 0;
         // 左手拇指的模拟舵量走同一条 kYaw：横拖进侧翼、竖拖进升降。
         // 盘旋期间左手让位——彩蛋自己管航向，但右手视角照旧。
-        const kYaw = THREE.MathUtils.clamp(
+        // 赋值给函数级 kYaw（不是 const 新声明）：边界导流要用同一个读数。
+        kYaw = THREE.MathUtils.clamp(
           kYawKeys + wheelSteer + (driving && !orbit ? touchSteer : 0), -1, 1);
         const kLift = driving && !orbit
           ? THREE.MathUtils.clamp(
@@ -7645,6 +7662,29 @@ boot(
         // t̂ 绕 Y 转θ 的 y 分量不变，所以 dir−t̂ 天然是水平的，不会给
         // driveOff 带来竖直分量（有的话会直接顶进 bird.position.y）。
         _offV.copy(_dirV).addScaledVector(_t0, -1).multiplyScalar(vDrv);
+        // 软边界：离边界 edgeSoft 米内，**往外飞**的位移逐米削到只剩 edgeDrag 的余量。
+        // 读数是「空气变稠、推不动了」，而不是被谁掰方向：沿边/转向都不受影响，
+        // 沿航线时钟那一段另算（见下面那段逆风）。位置还是上一帧的（本帧的
+        // bird.position 要到下面才组装），正好是「离边界多远」的实时读数。
+        if (dt > 0 && TUNING.edgeSoft > 0 && TUNING.edgeDrag > 0) {
+          const soft = Math.min(TUNING.edgeSoft, TUNING.radius * 0.35);
+          const rPrev = Math.hypot(bird.position.x, bird.position.z);
+          const kEdge = _s01((rPrev - (TUNING.radius - soft)) / soft);
+          if (kEdge > 0) {
+            _offV.multiplyScalar(1 - TUNING.edgeDrag * kEdge);
+            // 航线时钟那 140m/s 不经过 driveOff，上面的乘法削不到它；顺着航线的
+            // 外飞分量得单独顶回来。不顶的话「减速」最多只有 15%（实测越界曲线
+            // 几乎没变），玩家在软区里读不到「空气变稠」。只反外指方向：沿边飞、
+            // 掉头回去都不受影响。
+            const nx = rPrev > 1e-6 ? bird.position.x / rPrev : 0;
+            const nz = rPrev > 1e-6 ? bird.position.z / rPrev : 0;
+            const vTanOut = Math.max(0, _t0.x * nx + _t0.z * nz) * vDrv;
+            if (vTanOut > 0) {
+              _offV.x -= nx * vTanOut * kEdge * TUNING.edgeDrag;
+              _offV.z -= nz * vTanOut * kEdge * TUNING.edgeDrag;
+            }
+          }
+        }
         driveOff.addScaledVector(_offV, dt);
         // 回航线：只在**松手**时接管，而且很轻（2%/s，上限 10m/s）。
         // 旧版是 20%/s、上限 160m/s，而且按住时还留 30%——那就是「被绳子拽」
@@ -7848,30 +7888,52 @@ boot(
         if (orbit.age * orbit.w >= Math.PI * 2) endOrbit();
       }
 
-      // 世界半径边界。**只推位置**读起来是「被一堵看不见的墙挡住、侧着滑走」，
-      // 用户的原话是「靠近山脉的时候会自动掉头」。真实飞机被山挡住是
-      // **转**：所以越界时同时把机头顺着边界掰回来（选减小外指分量的那一侧），
-      // 位置回推只留一半——转弯先到位，位置自然就不出界了。
+      // 世界半径边界，三段式：
+      //   ① 软区（radius − edgeSoft 以内）：上一帧的外飞位移已被削 → 减速 + 提示；
+      //   ② 硬边（r > radius）：推位置（越推越狠，读作软墙），**不抢玩家的转向键**；
+      //   ③ 导流：只有没按转向键时，才在 1.2s 内渐入地把机头沿边带开。
+      // 旧版越界就每帧往 driveYaw 里灌 ±0.55rad/s：头朝山笔直飞时左右完全对称，
+      // 选边永远倒向同一侧，读起来就是「莫名其妙自己往左拐」，而且一起手就是满舵。
       if (dt > 0) {
         const r = Math.hypot(bird.position.x, bird.position.z);
+        const nx = r > 1e-6 ? bird.position.x / r : 0;
+        const nz = r > 1e-6 ? bird.position.z / r : 0;
+        const soft = Math.min(TUNING.edgeSoft, TUNING.radius * 0.35);
+        if (soft > 0 && r > TUNING.radius - soft) {
+          if (!edgeSoftShown) { edgeSoftShown = true; toast('前面是群山 · 开始减速'); }
+        } else if (edgeSoftShown && r < TUNING.radius - soft - 150) {
+          edgeSoftShown = false;               // 退回内圈才重新武装，贴边不反复弹
+        }
         if (r > TUNING.radius) {
           const over = r - TUNING.radius;
-          const nx = bird.position.x / r, nz = bird.position.z / r;
-          // 选转向：把当前速度方向试转 +0.1rad，哪边外指分量更小就往哪边转
-          _edgeT.copy(_dirV).applyAxisAngle(_up, 0.1);
-          const out0 = _dirV.x * nx + _dirV.z * nz;
-          const out1 = _edgeT.x * nx + _edgeT.z * nz;
-          driveYaw += (out1 < out0 ? -1 : 1) * 0.55 * dt;
-          turnIdle = 0;                      // 这是「被边界带着转」，不算闲置
-          const back = Math.min(over, (10 + over) * dt);
+          edgeTrace.enter++; edgeTrace.r = +r.toFixed(1); edgeTrace.kYaw = kYaw; edgeTrace.dt = +dt.toFixed(3);
+          edgeContact += dt;
+          // 回推只留「贴住」的量：越往外推得越狠，但每帧都吃 dt，是连续的力
+          const back = Math.min(over, (6 + over) * dt);
           bird.position.x -= nx * back;
           bird.position.z -= nz * back;
           // 修正量写回世界偏移——只改这一帧的位置，下一帧又会从旧偏移重建出去
           driveOff.x -= nx * back;
           driveOff.z -= nz * back;
-          if (!edgeShown) { edgeShown = true; toast('到头了 · 前面是群山'); }
-        } else if (edgeShown && r < TUNING.radius - 220) {
-          edgeShown = false;                 // 退回内圈才重新武装，贴着边界不反复弹
+          // 导流：玩家按着 A/D 就一点都不管——操控权永远在玩家手里
+          if (!kYaw && TUNING.edgeTurn > 0) {
+            // 选转向：把当前速度方向试转 +0.1rad，哪边外指分量更小就往哪边转
+            _edgeT.copy(_dirV).applyAxisAngle(_up, 0.1);
+            const out0 = _dirV.x * nx + _dirV.z * nz;
+            const out1 = _edgeT.x * nx + _edgeT.z * nz;
+            const ramp = Math.min(1, edgeContact / 1.2);
+            driveYaw += (out1 < out0 ? -1 : 1) * TUNING.edgeTurn * ramp * dt;
+            turnIdle = 0;                      // 这是「被边界带着转」，不算闲置
+            edgeTrace.turn++;
+          } else {
+            edgeTrace.skipYaw++;
+          }
+          if (!edgeShown) { edgeShown = true; edgeTrace.shown++; toast('到头了 · 前面是群山'); }
+        } else {
+          edgeContact = 0;
+          if (edgeShown && r < TUNING.radius - 220) {
+            edgeShown = false;                 // 退回内圈才重新武装，贴着边界不反复弹
+          }
         }
       }
 
@@ -9086,6 +9148,9 @@ boot(
         restBoost, ascendOrigin, boostHold,
         turnDir, turnAge,
         driveYaw, driveLat, driveLatV, driveFwd, driveLift, liftV, liftRate, driveThr,
+        // QA：边界状态机读数（软区提示武装 / 硬边接触秒数 / 导流是否该接管）
+        edgeDbg: { contact: +edgeContact.toFixed(2), soft: edgeSoftShown, hard: edgeShown,
+          idle: +turnIdle.toFixed(2), ...edgeTrace },
         // 触屏：收翅档位 / 生效倍率 / 左手模拟量 / 盘旋状态（QA 验手势用）
         glideGear, glideK, touchSteer, touchLift,
         orbit: orbit ? { a: orbit.a, R: orbit.R, age: orbit.age, v: orbit.v } : null,
