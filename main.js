@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261134l';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261134o';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261134k';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
@@ -3847,7 +3847,9 @@ boot(
     let routeMorphT = 1;        // 过渡进度 0~1，1 = 已经落在目标环上
     let routeMorphing = false;
     let routeMorphSec = 18;     // 这一段过渡的时长（按两环间距算）
+    let routeMorphFast = false; // 这一段是「点按钮指定」的赶路（时长按快档算）
     let routePending = -1;      // 过渡中又收到选圈：等这段走完再执行
+    let routePendingFast = false;
     let routeLegEnd = -1;       // 本段结束时的圈序号（flightT / lapSec，可带小数）
     let routePickArmed = false; // 握过舵、还没按位置选过圈
     // 角标里点过某条环就锁住：调试时想「钉在这一条上」比对，随机游走必须停。
@@ -3923,9 +3925,10 @@ boot(
     // 内→外一样），湖圈↔大圈 800m → 约 26s，最远一对（3.1km）→ 45s。夹在
     // 14~45s：再快就会读成
     // 「被横着推过去」，再慢又会让人觉得「怎么一直在慢慢飘」。
-    const startRingMorph = (to) => {
+    const startRingMorph = (to, fast = false) => {
       if (to < 0 || to === routeRing) {
         routeTarget = routeRing; routeW = 0; routeMorphing = false; routeMorphT = 1;
+        routeMorphFast = false;
         morphFromOff = morphToOff = routePhaseOff;
         return;
       }
@@ -3962,7 +3965,15 @@ boot(
         ringSample(rings[to], u + bestD, _rpB, null);
         sum += Math.hypot(_rpA.x - _rpB.x, _rpA.z - _rpB.z);
       }
-      routeMorphSec = THREE.MathUtils.clamp(sum / 8 / 40, ROUTE_MORPH_MIN, ROUTE_MORPH_MAX);
+      // 手动指定（点角标里的环按钮）走快档：玩家已经明确说了要去哪，慢悠悠
+      // 飘 20~45 秒读成「点了没反应」。横向速度按 130m/s 给，最远一对
+      // 3.1km 压在 12s 内（smoothstep 峰值 ≈1.5 倍平均，≈390m/s，读起来
+      // 是一次很陡的压坡转向，不是瞬移）；随机游走那种「顺手换个方向」
+      // 的过渡仍用慢档，两个节拍不混。
+      routeMorphSec = fast
+        ? THREE.MathUtils.clamp(sum / 8 / 130, 3.5, 12)
+        : THREE.MathUtils.clamp(sum / 8 / 40, ROUTE_MORPH_MIN, ROUTE_MORPH_MAX);
+      routeMorphFast = fast;
       morphFromOff = routePhaseOff;
       morphToOff = bestD;
       routeTarget = to;
@@ -7312,9 +7323,14 @@ boot(
           routePhaseOff = morphToOff;
           routeW = 0;
           routeMorphing = false;
-          const pend = routePending;
+          // 手动指定圈时给一句到达确认：过渡有十几秒，起点的「飞往 X」早
+          // 就淡了，没有这句分不清「已经在 X 上」和「还在慢慢飘」。
+          if (routeMorphFast) toast(`已接入 ${ringShort[RING_SPECS[routeRing].key]}`);
+          routeMorphFast = false;
+          const pend = routePending, pendFast = routePendingFast;
           routePending = -1;
-          if (pend >= 0 && pend !== routeRing) startRingMorph(pend);
+          routePendingFast = false;
+          if (pend >= 0 && pend !== routeRing) startRingMorph(pend, pendFast);
         }
       }
     }
@@ -9061,8 +9077,20 @@ boot(
       // 点了就锁：调试时「钉在这条环上」才成立，否则随机游走走完 1~3 圈
       // 就自己换走了。锁到再点「自动」为止（stepRoute ①② 都跳过）。
       ringLock = true;
-      if (routeMorphing) routePending = to;
-      else if (to !== routeRing) startRingMorph(to);
+      const name = ringShort[RING_SPECS[to].key];
+      if (routeMorphing) {
+        // 正在换圈时又点了另一条：排队，并说清楚现在排着谁
+        routePending = to;
+        routePendingFast = true;
+        toast(`飞往 ${name} · 这一段换完就转`);
+      } else if (to !== routeRing) {
+        // 指定去某条环是「赶路」不是「游荡」：走快档（见 startRingMorph），
+        // 起点就说清楚要几秒，不然十几秒的过渡看起来就是没反应
+        startRingMorph(to, true);
+        toast(`飞往 ${name} · 约 ${Math.max(1, Math.round(routeMorphSec))}s`);
+      } else {
+        toast(`已在 ${name} 上`);
+      }
       routeLegEnd = Infinity;
       routePickArmed = false;
       return routeMorphing ? routeTarget : routeRing;
