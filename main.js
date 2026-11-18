@@ -7,7 +7,7 @@ import { buildWorld } from './world.js?v=20261134k';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 // 浅海珊瑚礁世界（从 threejs-underwater 搬入）：?sea 直达，M1 骨架验收
-import { createSeaWorld } from './underwater/index.js?v=20261118f';
+import { createSeaWorld } from './underwater/index.js?v=20261118g';
 import {
   CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt, viewFor,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,

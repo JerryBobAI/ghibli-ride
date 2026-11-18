@@ -7,16 +7,16 @@
 // 模块 import 一律带 ?v=：静态服务器只发 Last-Modified，改水下代码后
 // URL 不变浏览器会吃旧的 ES module。改动下面任一文件就递增这个版本号。
 import * as THREE from 'three';
-import { shared, SURFACE_Y } from './water.js?v=20261118d';
-import { buildSeabed, heightAt } from './seabed.js?v=20261118d';
-import { buildDebris } from './debris.js?v=20261118d';
-import { buildReef } from './reef.js?v=20261118d';
-import { buildBommies } from './bommies.js?v=20261118d';
-import { colonyLayout, bommieLayout } from './reefLayout.js?v=20261118d';
-import { buildFish } from './fish.js?v=20261118d';
-import { buildWaterSurface, buildBackdrop } from './watersurface.js?v=20261118d';
-import { buildShafts, buildParticles, buildSunGlow } from './lightshafts.js?v=20261118d';
-import { createPost } from './post.js?v=20261118d';
+import { shared, SURFACE_Y } from './water.js?v=20261118e';
+import { buildSeabed, heightAt } from './seabed.js?v=20261118e';
+import { buildDebris } from './debris.js?v=20261118e';
+import { buildReef } from './reef.js?v=20261118e';
+import { buildBommies } from './bommies.js?v=20261118e';
+import { colonyLayout, bommieLayout } from './reefLayout.js?v=20261118e';
+import { buildFish } from './fish.js?v=20261118e';
+import { buildWaterSurface, buildBackdrop } from './watersurface.js?v=20261118e';
+import { buildShafts, buildParticles, buildSunGlow } from './lightshafts.js?v=20261118e';
+import { createPost } from './post.js?v=20261118e';
 
 export function createSeaWorld({ renderer, onStage = null } = {}) {
   const qs = new URLSearchParams(location.search);
@@ -172,6 +172,11 @@ export function createSeaWorld({ renderer, onStage = null } = {}) {
   const el = renderer.domElement;
   const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
   const markInput = () => { cam.manualTimer = 0; };
+  // 键盘按下态（下面 keydown/keyup 维护）。按住 ⌘ 的双指滑动在 Chrome/Safari
+  // 里会被改写成 ctrlKey=true（浏览器靠这个标记触发页面缩放），光看事件本身
+  // 分不出「真捏合」和「⌘+双指」，所以另记 Meta 的真实按下态来区分。
+  const keys = new Set();
+  const metaDown = () => keys.has('MetaLeft') || keys.has('MetaRight');
 
   // 步长一律按场景可达范围归一：一屏的累计手势 ≈ 走完整个可用范围。
   // lift 上限 5.5：水面提到 8.4m 后，升起来能看到光柱和礁丘的层次
@@ -212,17 +217,23 @@ export function createSeaWorld({ renderer, onStage = null } = {}) {
   on(window, 'pointerup', (e) => { if (e.pointerType !== 'touch') btn = 0; });
   on(el, 'contextmenu', (e) => e.preventDefault());
 
-  // 触控板/滚轮。判据只看事件形状，顺序固定：捏合 → ⌘ → ⌥ → 鼠标滚轮 → 无修饰双指
-  on(el, 'wheel', (e) => {
+  // 触控板/滚轮。顺序：⌘平移 → 捏合 → ⌥平移 → 鼠标滚轮 → 无修饰环绕。
+  // ⌘ 必须排在捏合前面且用 metaDown() 判：浏览器会把 ⌘+双指重写成
+  // ctrlKey=true，只看 e.ctrlKey 会把平移误判成缩放。
+  on(window, 'wheel', (e) => {
+    if (!built) return;
+    // 绑在 window 上是为了不被 HUD 遮挡；但面板内部的滚动要还给面板自己
+    if (e.target?.closest?.('.sound-panel, .help-panel, .climate-panel, .land-panel')) return;
     e.preventDefault();
     markInput();
     const dy = e.deltaY, dx = e.deltaX;
     const isMouseWheel = dx === 0 && Number.isInteger(dy) && Math.abs(dy) >= 50;
-    if (e.ctrlKey) {
+    if (e.metaKey || metaDown()) {
+      // ⌘+双指：上下升降 + 左右横移
+      doLift(dy); doSide(dx);
+    } else if (e.ctrlKey) {
       // 捏合：一次连发几十个小 delta，按比例增量走，单帧钳 ±0.22
       doDolly(clampN(dy * 0.012, -0.22, 0.22));
-    } else if (e.metaKey) {
-      doLift(dy); doSide(dx);
     } else if (e.altKey) {
       doSide(-dx); doLift(-dy);
     } else if (isMouseWheel) {
@@ -270,7 +281,6 @@ export function createSeaWorld({ renderer, onStage = null } = {}) {
   on(window, 'pointerup', endTouch);
   on(window, 'pointercancel', endTouch);
 
-  const keys = new Set();
   on(window, 'keydown', (e) => {
     if (e.code === 'Space') { cam.autoPaused = !cam.autoPaused; e.preventDefault(); return; }
     keys.add(e.code); markInput();
