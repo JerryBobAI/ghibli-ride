@@ -264,3 +264,6 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 - `lake-low`：u 0.52 → **0.85**（湖西侧开阔水面），yaw 0.872 → **1.884**（左转 58° 把主堡拉回左上地平线、河道斜穿右半），竖屏 yaw 1.301 → 2.313；hero 5.4s 正飞在湖心上方，水面占画面下半
 - `lake-golden`：u 0.19 → **0.90**，yaw 2.247 → **1.671**（西岸北飞、回头 33°），竖屏 yaw 2.533 → 1.957；英雄帧主堡落左三分之一、秋林压中景、湖光从前景铺到右侧河口
 - 验收：四条终稿图 `/tmp/final-ll2.png`（横）/`/tmp/final-ll2-p.png`（竖）/`/tmp/final-lg.png`/`/tmp/final-lg-p.png`；`node --check`、`npm test` 36/36
+- 选环快档 + 焦点框（build `20261134p`，用户「点完有蓝框 / 选圈太慢不知道生效没有」）：①`perf.js` 的调试按钮补 `outline:none` + `-webkit-tap-highlight-color:transparent`，另注入一条 `#perf-hud button:focus-visible` 描边给键盘焦点；②`startRingMorph(to, fast)` 新增快档，横向速度按 130m/s（`sum/8/130`，夹 3.5~12s），随机游走仍走慢档 14~45s
+- 反馈：点按钮立刻 toast「飞往 X · 约 Ns」，过渡中再点另一条入队并提示「这一段换完就转」，落地 toast「已接入 X」，点当前所在环提示「已在 X 上」
+- 实测（CDP 真实鼠标点击角标按钮）：城堡圈出发 → 湖圈 11s / 大圈 10s / 庭院圈 12s / 超大圈 12s；换圈中途 `dCamBird` 稳定 43~44m（相机没被甩开）；`document.activeElement` 的 `outline-style` 为 `none`；零 JS 异常

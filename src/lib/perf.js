@@ -55,6 +55,14 @@ export function createPerfHud(opts = {}) {
   bar.hidden = true;
   el.appendChild(bar);
   el.hidden = true;
+  // 上面的 outline:none 把鼠标点按的焦点框去掉了；键盘 Tab 走到按钮时
+  // 仍然要看得见焦点，所以补一条只在 `:focus-visible` 生效的描边。
+  if (!document.getElementById('perf-hud-focus')) {
+    const st = document.createElement('style');
+    st.id = 'perf-hud-focus';
+    st.textContent = '#perf-hud button:focus-visible{outline:2px solid rgba(160,215,255,0.9);outline-offset:1px}';
+    document.head.appendChild(st);
+  }
 
   let sum = 0;
   let n = 0;
@@ -99,6 +107,10 @@ export function createPerfHud(opts = {}) {
       'color:inherit',
       'cursor:pointer',
       'pointer-events:auto',
+      // 点完不要把浏览器的焦点框留在按钮上：连点比对时一圈蓝边很扎眼，
+      // 而且它和下面 setActive 的选中态叠在一起，分不清哪个才是状态。
+      'outline:none',
+      '-webkit-tap-highlight-color:transparent',
     ].join(';');
     // 按钮不在 canvas 上，画面手势收不到这一下；stopPropagation 只用来
     // 拦住 document 上「点空白关面板」那一类监听。
