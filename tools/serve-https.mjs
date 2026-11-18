@@ -6,6 +6,7 @@ import { createReadStream } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 // 根目录先取真实路径：后面所有包含性校验都拿规范路径比较，
 // 否则 certs/ 或 .git 是符号链接时，前缀比较会被绕过。
@@ -33,6 +34,13 @@ const MIME = {
   '.ogg': 'audio/ogg',
   '.glb': 'model/gltf-binary',
 };
+
+// 文本资源 gzip：首屏 JS 约 2.9MB，压完 0.72MB；手机弱网实测这是
+// 「首屏 30s 还是 8s」的分水岭。音频/图片已压缩过，跳过。
+const GZIP_EXT = new Set([
+  '.html', '.js', '.mjs', '.css', '.json', '.webmanifest', '.svg', '.gltf',
+]);
+const gzCache = new Map();   // realFile -> { mtimeMs, gz }
 
 const server = createServer({
   cert: await readFile(CERT),
@@ -73,7 +81,8 @@ const server = createServer({
     }
     const st = await stat(realFile);
     if (!st.isFile()) { res.writeHead(404).end('not found'); return; }
-    const type = MIME[extname(realFile).toLowerCase()] || 'application/octet-stream';
+    const ext = extname(realFile).toLowerCase();
+    const type = MIME[ext] || 'application/octet-stream';
     const head = {
       'Content-Type': type,
       'Accept-Ranges': 'bytes',
@@ -81,6 +90,27 @@ const server = createServer({
       'Last-Modified': st.mtime.toUTCString(),
     };
     const range = req.headers.range;
+    // 文本走 gzip（Range 请求都是音视频，不会命中这里）。
+    // 压缩后是一次性发出的 Buffer，不再声明 Accept-Ranges——字节偏移
+    // 指的是未压缩文件，声明了反而会误导播放器的 Range 探测。
+    if (!range && GZIP_EXT.has(ext) && /gzip/i.test(req.headers['accept-encoding'] || '')) {
+      let hit = gzCache.get(realFile);
+      if (!hit || hit.mtimeMs !== st.mtimeMs) {
+        hit = { mtimeMs: st.mtimeMs, gz: gzipSync(await readFile(realFile), { level: 6 }) };
+        gzCache.set(realFile, hit);
+      }
+      res.writeHead(200, {
+        'Content-Type': type,
+        'Cache-Control': 'no-cache',
+        'Last-Modified': st.mtime.toUTCString(),
+        'Content-Encoding': 'gzip',
+        'Vary': 'Accept-Encoding',
+        'Content-Length': hit.gz.length,
+      });
+      if (req.method === 'HEAD') { res.end(); return; }
+      res.end(hit.gz);
+      return;
+    }
     if (range && /^bytes=/.test(range)) {
       const [s, e] = range.replace(/^bytes=/, '').split('-');
       const start = s ? Number(s) : 0;
