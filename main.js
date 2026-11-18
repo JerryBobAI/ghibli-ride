@@ -181,8 +181,12 @@ boot(
         up.show();
         up.setStage('正在上浮', 0.18);
         markTransition('out');
-        // 先让上浮动作跑起来再跳，跨页时视觉是连续的
-        setTimeout(() => { location.href = new URL('./', location.href).href; }, 680);
+        // 必须等遮罩**滑到位**再跳（1.05s 动画 + show() 的双 rAF 起跑）。
+        // 早跳到 680ms 会在 62% 处把动画硬切掉：旧页面停在半途，落地页用
+        // instant 满屏接上，看到的就是「上滑到白条刚露头就卡住」。
+        // 到位后跳过去，两边都是满屏静帧，接力是无缝的。
+        const lead = matchMedia('(prefers-reduced-motion: reduce)').matches ? 520 : 1160;
+        setTimeout(() => { location.href = new URL('./', location.href).href; }, lead);
       });
 
       tr.setStage('珊瑚海已就绪', 1);
@@ -206,19 +210,31 @@ boot(
       tr.show();
       tr.setStage('正在下潜', 0.14);
       markTransition('in');
-      setTimeout(() => { location.href = new URL('?sea', location.href).href; }, 700);
+      // 同「浮出水面」：等遮罩滑到位（1.05s + 起跑的双 rAF）再跳，别把动画
+      // 从中间切断。水下的构建比天空短，落地页这一段由它自己的遮罩接着。
+      const lead = matchMedia('(prefers-reduced-motion: reduce)').matches ? 520 : 1160;
+      setTimeout(() => { location.href = new URL('?sea', location.href).href; }, lead);
     });
     const arrivedFromSea = consumeTransition() === 'out';
     if (arrivedFromSea) {
       const up = createDiveTransition('out', { instant: true });
       up.show();
       up.setStage('正在浮出水面', 0.32);
+      // 天空世界的构建（约 2.4s）没有真实进度可报。让细线自己往 0.94 缓慢
+      // 爬、越爬越慢（ease-out 逼近），观感是「在动」而不是「卡在 32%」；
+      // 就绪时再一口气推满。
+      let creep = 0.32;
+      const creepTimer = setInterval(() => {
+        creep += (0.94 - creep) * 0.13;
+        up.setStage(null, creep);
+      }, 220);
       // boot 首帧后才会加 body.ready：那时才说明天空真的画出来了。
       // 20s 兜底：设备跑不动 / 抛异常时别让遮罩永久盖住画面。
       const tUp = performance.now();
       const waitReady = () => {
         const done = document.body.classList.contains('ready');
         if (!done && performance.now() - tUp < 20000) { requestAnimationFrame(waitReady); return; }
+        clearInterval(creepTimer);
         // 就绪后不自动推走：这一下点击是必需的，它是唯一能把启动页的
         // AudioContext 合法建起来的手势（风 + 琶音全在启动页的 IIFE 里）。
         // 视觉上完全看不出启动页存在——那一页的 .splash 被 head 的
