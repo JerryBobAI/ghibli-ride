@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261130za';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261134b';
+import { buildWorld } from './world.js?v=20261134d';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import {
@@ -4151,16 +4151,16 @@ boot(
         d: '拖动 / 双指环顾后停手多久，镜头开始自动转回设置页选的那个机位；0 = 不自动归位，只按 R 回正' },
       { k: 'lookBackDur', label: '归位时长', min: 0.5, max: 8, step: 0.5, unit: 's', g: '镜头',
         d: '自动归位这段转场要花多久（按走到 95% 算）：调长像自然回眸，调短像松手弹回去。归位开关在上面那行' },
-      { k: 'radius', label: '飞行边界', min: 600, max: 3800, step: 100, unit: 'm', g: '范围',
-        d: '离世界中心最远能飞多远。2800 左右到山脚，再往上就得爬坡——飞得进山体时鸟会被山托高，不会穿石头' },
+      { k: 'radius', label: '飞行边界', min: 600, max: 4600, step: 100, unit: 'm', g: '范围',
+        d: '离世界中心最远能飞多远。近山脚约 2600，默认 4000 可以翻过近山脊进山外的谷地；飞得进山体时鸟会被山托高，不会穿石头' },
       { k: 'ridgeClear', label: '山体净空', min: 5, max: 130, step: 5, unit: 'm', g: '范围',
         d: '贴近近山时，鸟至少比山面高出多少米；调小能贴山脊飞，调大则更早被托起来' },
       { k: 'castleClear', label: '建筑净空', min: 4, max: 60, step: 2, unit: 'm', g: '范围',
         d: '飞过城堡（主堡/角塔/城墙）时至少留多高；压到 4m 就是贴着塔尖掠过（鸟不会穿模，只是贴得近）' },
       { k: 'freeMaxY', label: '机位最高', min: 200, max: 10000, step: 100, unit: 'm', g: '范围',
         d: '切到自由视野后，自由相机能升到多高。高空看云海时可以拉到几千；太大不会自动用，得自己推' },
-      { k: 'freeMaxR', label: '机位最远', min: 500, max: 3800, step: 100, unit: 'm', g: '范围',
-        d: '切到自由视野后，自由相机能离世界中心多远' },
+      { k: 'freeMaxR', label: '机位最远', min: 500, max: 4800, step: 100, unit: 'm', g: '范围',
+        d: '切到自由视野后，自由相机能离世界中心多远。默认跟飞行边界同量级，飞过山脊后也能跟出去看谷地' },
     ];
     // 手感页分三个子页，按「多久会去改一次」排：空中操控（最常用）在前，
     // 起降走路、镜头范围在后。滑杆自己的 g 只在页内做小标题，不兼任分页——
@@ -4195,7 +4195,7 @@ boot(
       // 环顾回位：lookBack = 停手后等多久开始归位（0 = 关掉），
       // lookBackDur = 归位这段转场走 95% 要几秒（越长越像自然回眸）。
       lookBack: 2.0, lookBackDur: 2.0,
-      radius: 2900, ridgeClear: 45, castleClear: 14, freeMaxY: 2600, freeMaxR: 3400,
+      radius: 4000, ridgeClear: 45, castleClear: 14, freeMaxY: 2600, freeMaxR: 4500,
       // 起飞默认放慢到 80：140 时整段只有 2 秒上下，读起来是「瞬间腾空、
       // 镜头一下拉远」。慢一点才像一只大鸟真的把自己抬起来。
       landSpeed: 130, takeoffSpeed: 80,
