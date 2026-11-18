@@ -300,3 +300,11 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 - UI：`ORBIT_BTNS` 加 `['sky','飞天']`，与「环绕宅院」同一单选组；再点一次 = 收天并取消高亮；收天途中再点 = 反向回升
 - 实测（`/tmp/ghibli-sky.mjs`）：y 341→2800（2.6s）、相机 2880、fov 92、hold 稳定、aria-pressed true→false、收天 y 回 341、零 JS 异常；截图 `/tmp/sky-hold.png` 确认群山/河流/湖/农田/中央城堡全在框内且无光柱
 - 验收：`node --check`、`npm test` 36/36
+- 飞天二轮（build `20261134b5`，用户「最高处看不到人和大鸟 / 恢复降落太快，镜头要尽量跟上」）：三个改动，全部走同一条「相机与鸟解耦」的思路
+- 鸟常显 + 机位侧移：hold 不再 `bird.visible=false`。正下看时屏幕上方 = −Z（北），机位相对鸟往北 46m，鸟就落在画心下方约 19%（≈140px）——地图正中的城堡露出来、人和鸟全程在画面里；机位高度 150→110m（鸟从 7% 画高放大到 10%，约 60px）。侧移用 `skyOffK` 在 up 结束后的 1s 内渐入，上升段仍是鸟在画心
+- 降落分档：`SKY.downSec = 7`（原与 up 共用 2.6s，等于 946m/s 直坠）。up 保持「极速」2.6s，down 7s（≈350m/s）
+- **相机全程同距跟随**：三阶段统一「鸟正上方 camUp」，hold 时鸟钉在中心所以等价于钉中心。原来 up 跟鸟、hold 钉中心、down 用 `1−t` 而鸟用 smoothstep，半路相机落后鸟 160m——鸟会被甩出画心
+- 收天交接（`skyOut`）：down 走完把位置交还航线那一帧，巡航机位在鸟背后 40m、俯视机位在鸟上方 110m，直接切换是一帧砸下来。现在用 2.2/s 指数混合相机位置 + 视线落点（俯视时约等于正下 900m），fov 用同一条慢斜坡从 92 回 50
+- 光柱改为飞天全段（含 down）收起，回落瞬间恢复
+- 实测（`/tmp/ghibli-sky2.mjs`）：up 2.57s / down 6.98s；三段 camDist 恒定 110（hold/down 119.2 含侧移）、鸟全程 visible；交接段 dist 115.2→43.1 平滑、帧间最大跳变 4.2m、fov 92→50.1；零 JS 异常；`npm test` 36/36
+- 截图：`/tmp/sky2-hold-a.png`（悬停：鸟在画心下方、城堡在正中）、`/tmp/sky2-down.png`（下降途中）、`/tmp/sky2-rest.png`（收天完成回巡航视角）
