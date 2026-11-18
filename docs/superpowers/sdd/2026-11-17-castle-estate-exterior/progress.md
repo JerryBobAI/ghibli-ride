@@ -230,3 +230,13 @@ Spec: `docs/superpowers/specs/2026-11-17-castle-estate-design.md` (read)
 - 降落面板「选庭院→取消→再按默认城堡」（build `20261134a`）：复现成功，根因是**取消降落后的爬升段**（`restPhase='ascend'`、`ascendOrigin='descend'`）按钮文字仍是「降落」，但按钮点击走 `restPhase !== 'air'` 分支 → `toggleRest → reverseRest → beginLanding('降落')` 不传 target，默认 `'castle'`，面板没机会出现；玩家在这个 4–18 秒窗口里再按一次，就一路落回城堡
 - 修法：新增 `asksWhere()`（`air`，或「取消降落」的爬升段）——按钮点击与面板选项都改走它；真鼠标事件 CDP 复测两条路径都是 `onEstate: true / y=71.6`。L 键与画布点击仍是「直接落城堡」的快捷键（原设计），不弹面板
 - 验收：`npm test` 36/36；CDP 全流程（巡航选庭院→落地庄园→起飞→再选庭院→爬升中按降落重弹面板→再选庭院→落庄园）零异常
+- 走路姿态（build `20261134b`，用户「脖子太靠前、手没有自然前后挥动」）：①收颈——头组整体后移 0.20m，躯干骑姿 0.20rad → 站姿 0.05rad 按 `k` 有号插值；②摆臂幅度 0.42 → 0.72rad；③手臂胶囊**以肩为轴**重做（原几何以自身中点为轴，站姿转到 ~175° 时另一半从肩后翘到脑后，近景是一根插在后脑的黑棍）；④站姿外张改乘 `-sgn`（Rz 正角把 +Y 倒向 −X，同号是两手都向内，站姿会并进裙子），`setRiderPose` 里有号插值防过场跳变
+- 验收：`npm test` 36/36；冻结 update 后按相位定帧截图 `/tmp/ghibli-rig-side-a0..a3.png`、`front-a1/a3.png`、`back-a0.png`——棍子消失、两手垂在体侧（hand x≈1.02 > 裙半径 0.90）、前后摆臂反相
+- 自动上鸟自然路线（build `20261134b`）：新增 `buildWalkPath(sx,sz,tx,tz)`——以庄园道路端点/中点、门外点为节点（每点 8 邻向 2m 采样 `walkBlocked`），Dijkstra 求视线可连边；点「上鸟」时若不在鸟旁，沿 waypoint 走（<1.4m 切下一个），比原来直线走撞墙/切楼的路径自然
+- 验收：CDP 真实事件——庭院降落 → 下鸟 → 走 24.8m 进屋 → 按 F → 沿 waypoint 绕行回鸟 → `MOUNTED`；`/tmp/ghibli-automount-{landed,far,after}.png`
+- 放开近山边界（build `20261134d`，用户「山的这头也应该可以飞过去」）：根因是 `TUNING.radius` 默认 2900 挡在近山脚（近山环 3000–3700）之前，不是净空问题
+- 地形外圈：地形盘原来到 `ISLE=3800` 直接断成水面，边界一放开「翻过山脊往下看」就是草地被一刀切——`world.js` 在近山环外补 40 圈等距环到 5000（内圈幂次分布一个顶点不动），填平近山与远山之间的谷底
+- 参数：`radius` 默认 2900 → **4000**、滑杆上限 3800 → 4600；`freeMaxR`（自由机位最远）3400 → **4500**、上限 3800 → 4800，跟飞行边界同量级，飞过山脊后自由视野也跟得出去
+- 验收（真实按键，W+Shift 巡航 + 每 3s 点按 D 0.9s，日志 `/tmp/ghibli-cross2.log`）：r 从 1200 涨到 **4025**，途中近山读数 140→351→113m、鸟 y 335→375（被净空托过山脊，未穿模），r=4000 处才出现「到头了 · 前面是群山」并开始边界转向；截图 `/tmp/ghibli-cross2-final.png`
+- 外圈地形目检：`/tmp/ghibli-outer-e-from-outside.png`（草地铺到近山脚，断口消失）、`b-pass.png`、`c-trench.png`、`d-aerial.png` 均无空洞/断崖；`ghibli-outer` 探针唯一 404 是 `favicon.ico`（页面只声明了 apple-touch-icon），无害
+- 参数快检：`radius 4000 / ridgeClear 45 / freeMaxR 4500 / freeMaxY 2600 / main.js?v=20261134d`

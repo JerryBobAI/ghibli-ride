@@ -968,10 +968,18 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     // 极坐标网格在半径 1.5~2km 处只有 20~30m 一格，而航线正好在那圈上。
     // 格距大于田块的一半时，拼布就被顶点色插值糊成一团水彩——加密到 ~20m。
     const RINGS = 420, SEG = 700;
+    // 外圈：近山环之外补一圈地。地形盘原来到 ISLE(3800) 就断，断口直接露水——
+    // 飞行边界一放开，「翻过山脊往下看」就是草地被一刀切成水面。补 40 圈等距环
+    // 到 5000，把近山环与远山之间的谷底填平（环距 ~30m，比地平线附近还细），
+    // 内圈的幂次分布一个顶点都不动。
+    const OUT_RINGS = 40, OUT_R = 5000;
+    const NR = RINGS + OUT_RINGS;
+    const radii = new Float32Array(NR + 1);
+    for (let i = 0; i <= RINGS; i++) radii[i] = ISLE * Math.pow(i / RINGS, 1.7);
+    for (let k = 1; k <= OUT_RINGS; k++) radii[RINGS + k] = ISLE + (OUT_R - ISLE) * (k / OUT_RINGS);
     const pos = [], idx = [];
-    for (let i = 0; i <= RINGS; i++) {
-      const t = i / RINGS;
-      const r = ISLE * Math.pow(t, 1.7);
+    for (let i = 0; i <= NR; i++) {
+      const r = radii[i];
       for (let j = 0; j <= SEG; j++) {
         const a = (j / SEG) * TAU;
         const x = Math.cos(a) * r, z = Math.sin(a) * r;
@@ -991,7 +999,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     }
     // 绕序决定法线朝上还是朝下。极坐标里「环内角 + 环外角」的先后一写反，
     // 整片地面就会被背面剔除——看到的只剩底下那层水面。
-    for (let i = 0; i < RINGS; i++) {
+    for (let i = 0; i < NR; i++) {
       for (let j = 0; j < SEG; j++) {
         const a = i * (SEG + 1) + j;
         const b = a + SEG + 1;
@@ -1079,7 +1087,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     // 12 个扇区：每块 30° 楔形，绕着看时背后那几块整块被剔除。
     const NSEC = 12;
     const secTri = Array.from({ length: NSEC }, () => []);
-    for (let i = 0; i < RINGS; i++) {
+    for (let i = 0; i < NR; i++) {
       for (let j = 0; j < SEG; j++) {
         const a = i * (SEG + 1) + j;
         const b = a + SEG + 1;
