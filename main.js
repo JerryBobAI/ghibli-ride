@@ -3869,6 +3869,12 @@ boot(
     // 会容忍更大的横漂，收翅慢飞时就会飘成「空中停住」。
     let routeClockK = 1;
     const RING_COUNT = rings.length;
+    // 快档换圈（点角标里的环按钮）额外把航线时钟 ×2：从 debug 窗口点名去某条环
+    // 是「赶路」，17 秒的过渡读成没反应。几何原样保留——时长同时除以同一个倍率，
+    // 判据也按同一个倍率算，所以挑出来的相位、侧滑角、横移全部不变，只是整段
+    // 走得更快（峰值地速 ~600m/s，仍在机头护栏 900m/s 以内）。
+    const MORPH_FAST_SPEED_K = 2;
+    let routeMorphSpeedK = 1;
     const ROUTE_MORPH_MIN = 14;
     // 上限 30 是三条嵌套环时代的数（最远一对 800m）。加了庭院圈（r≈550、
     // 贴着城堡北坡）和超大圈（r≈2.6km）之后，最远一对实测 3.1km
@@ -3933,6 +3939,7 @@ boot(
       if (to < 0 || to === routeRing) {
         routeTarget = routeRing; routeW = 0; routeMorphing = false; routeMorphT = 1;
         routeMorphFast = false;
+        routeMorphSpeedK = 1;
         morphFromOff = morphToOff = routePhaseOff;
         return;
       }
@@ -3954,8 +3961,10 @@ boot(
       //    挑「前方汇合」——目标点在身前、侧滑角最小——位移的主体就变成沿轨
       //    前进，横的那一截摊在几公里航程上。两种候选都算一遍取好的那个，
       //    所以最坏也退化成原来的最近点。
-      const speedA = rings[routeRing].len / lapSec * routeClockK;
-      const speedB = rings[to].len / lapSec * routeClockK;
+      const speedK = fast ? MORPH_FAST_SPEED_K : 1;
+      // 过渡期间的实际沿轨速度：航线时钟的基础倍率 × 快档额外倍率
+      const speedA = rings[routeRing].len / lapSec * routeClockK * speedK;
+      const speedB = rings[to].len / lapSec * routeClockK * speedK;
       // vRef 只当「地速太低就别算方向」的门槛用；真正的快慢基准是下面逐点的
       // vExp。曾经拿 vRef = min(speedA, speedB) 当统一基准去罚超速，从慢环切到
       // 快环（庭院圈 50m/s → 城堡圈 112m/s）时终点速度本身就等于 2.2×vRef，
@@ -3967,9 +3976,12 @@ boot(
       // 航向被顶出 58°）。除数拉到 95 后漂移降到 ~140m/s，同样的间距时长涨
       // 约 37%（实测城堡圈→大圈 6.6s→17.5s，因为判据同时选了间距更大的
       // 相位）。再往下（80）收益递减且明显变拖，不取。
-      const durFor = (gap) => (fast
+      // 倍率快档下时长同除 speedK：整段的弧长、漂移量、侧滑角全都不变，
+      // 只是用两倍速度走完，所以上面挑出来的相位不用重算。
+      const durBase = (gap) => (fast
         ? THREE.MathUtils.clamp(gap / 95, 3.5, 18)
         : THREE.MathUtils.clamp(gap / 40, ROUTE_MORPH_MIN, ROUTE_MORPH_MAX));
+      const durFor = (gap) => durBase(gap) / speedK;
       // 该相位下整段过渡里最难看的几处，都折成「角度」相加：
       //   ① 侧滑——真实速度相对名义前进方向（两切线混合）偏出去多少。漂移项
       //      ẇ·(pB−pA) 是纯横向的，它就是「横着飞」的度量。
@@ -3982,8 +3994,8 @@ boot(
       //      读起来是「抽了一下」）；这一项按度/秒罚。
       // 端点处 w 的导数恰好是 0，①② 都自然归零，所以落地/出发不会被罚。
       const crabFor = (d, dur) => {
-        // 这段过渡里 u 推进多少（真实时长 × 航线钟倍率 ÷ 一圈秒数）
-        const du = dur * routeClockK / lapSec;
+        // 这段过渡里 u 推进多少（真实时长 × 航线钟倍率 × 快档倍率 ÷ 一圈秒数）
+        const du = dur * routeClockK * speedK / lapSec;
         let worst = 0;
         let prevAng = NaN;
         for (let k = 0; k < CRAB_TAPS; k++) {
@@ -4074,6 +4086,9 @@ boot(
       }
       // ② 时长跟着选中的相位走：间距越大摊得越久，横向速度才不会顶上去
       routeMorphSec = durFor(gapFor(bestD));
+      // 计时（dt/morphSec）和实际推进（航线时钟 × 这个倍率）用的是同一个
+      // 归一化的秒，所以几何一点没变，只是被压缩进更短的墙钟时间里。
+      routeMorphSpeedK = speedK;
       // QA 快照：能直接看出这次换圈选的是最近点还是前方汇合、各自多少分。
       if (window.__demo) window.__demo.lastMorph = {
         u0, off: routePhaseOff, nearD, fwdD, fwdBest, nearScore: crabFor(nearD, durFor(gapFor(nearD))),
@@ -7436,6 +7451,8 @@ boot(
           routePhaseOff = morphToOff;
           routeW = 0;
           routeMorphing = false;
+          // 交接完立刻把倍率还给 1：巡航不该一直挂着赶路速度
+          routeMorphSpeedK = 1;
           // 手动指定圈时给一句到达确认：过渡有十几秒，起点的「飞往 X」早
           // 就淡了，没有这句分不清「已经在 X 上」和「还在慢慢飘」。
           if (routeMorphFast) toast(`已接入 ${ringShort[RING_SPECS[routeRing].key]}`);
@@ -7807,7 +7824,10 @@ boot(
         // 航线时钟只在空中走：落地期间冻结，起飞时鸟回到的还是刚才那段航线。
         // 世界时钟（t）不停——云影和旗子跟着一起冻住的话，整片天像按了空格键。
         // 盘旋期间也冻结：位置由彩蛋接管，航线不该在下面偷偷往前走。
-        if (restPhase === 'air' && !orbit) flightT += dtw * cineK;
+        // routeMorphSpeedK 只在这段过渡里 ≠1：点环赶路时航线时钟和地速一起
+        // ×2，过渡时长已同除该倍率，所以弧长/漂移/侧滑全不变。
+        // 注意它**不进** routeClockK——那是判据用的基础倍率，再乘一次会双重计数。
+        if (restPhase === 'air' && !orbit) flightT += dtw * cineK * routeMorphSpeedK;
         const uNow = phaseU();
         // 先在各环里决定这一帧走哪条（或混到哪），再取切线：位移积分、
         // 机头、姿态必须用的是**同一帧、同一条混合环**的切线。
@@ -7820,7 +7840,7 @@ boot(
         // 速度用航线自己的地面速度（含 boost 与油门），不是常数 140：
         // 两路速度不一致时，合速度方向就不是 dir，机头又和航迹分家了。
         const vDrv = lapSpeed() * (1 + boost * TUNING.boostMul) * driveThr * glideK
-          * (1 + TUNING.diveBoost * diveK) * cineK;
+          * (1 + TUNING.diveBoost * diveK) * cineK * routeMorphSpeedK;
         speedMps = vDrv;
         _dirV.copy(_t0).normalize().applyAxisAngle(_up, -driveYaw);
         // t̂ 绕 Y 转θ 的 y 分量不变，所以 dir−t̂ 天然是水平的，不会给
