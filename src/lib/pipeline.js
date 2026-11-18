@@ -6,7 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
-import { DofPass } from './dof.js?v=20261125e';
+import { DofPass } from './dof.js?v=20261134a';
 
 // Uchimura (Gran Turismo) filmic 曲线：高光滚降比 ACES 更「胶片」，
 // toe 段保留暗部层次，是这批项目共同的观感来源。

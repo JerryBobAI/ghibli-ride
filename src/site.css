@@ -784,3 +784,14 @@ body:not(.started) .hud { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* `?noblur` 单变量对照：全站 backdrop-filter 一律关掉。
+   满屏 canvas 每帧都在变，压在它上面的毛玻璃每一帧都要重新取背景重模糊一遍，
+   真机窗口合成是这一帧里唯一不受 app 自己的帧节奏管辖的一段。抖若是合成器
+   跟不上，这个开关一开就该消失；不是它，开关前后读数一模一样。 */
+body.noblur *,
+body.noblur *::before,
+body.noblur *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261134o';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261134t';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261134k';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
@@ -792,10 +792,15 @@ boot(
     sun.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 3600;
-    sun.shadow.camera.left = -1300;
-    sun.shadow.camera.right = 1300;
-    sun.shadow.camera.top = 1300;
-    sun.shadow.camera.bottom = -1300;
+    // 实测（M5 Pro / 3200×1826）：城堡上空一帧要画 10.8M 三角形，其中阴影
+    // pass 占 2.27M（同帧差分），几乎全是森林——树每帧都被完整重画进这张图。
+    // 这块直接决定帧间隔：城堡带 26% 的帧超 21ms，其余航段 0.8%。
+    // 从 ±1300 收到 ±900：森林在阴影相机里的面积降到 48%，同时 texel 从
+    // 0.63m 细到 0.44m。900m 外的树影在画面上只有几个像素，收掉看不出来。
+    sun.shadow.camera.left = -900;
+    sun.shadow.camera.right = 900;
+    sun.shadow.camera.top = 900;
+    sun.shadow.camera.bottom = -900;
     // 只改 left/right 等属性不重算投影矩阵的话，shadow camera 还是
     // DirectionalLightShadow 构造时的默认 ±5m 细缝——全城建筑都不进
     // shadow map，城堡只剩原点附近那点巧合影子
@@ -1877,8 +1882,11 @@ boot(
     bird.userData.backRim = backRim;   // 运行时 A/B 用
     scene.add(bird);
     let headPivot; // 鸟头枢轴：主镜头从正后方看，头必须侧过去才露喙
+    // 鞍垫三件（羊毛垫 / 深一档的底层 / 坐痕暗环）。第一视角里人自己的身体不画，
+    // 低头却看见一张红垫子摊在腿该在的位置，读起来像飘在鸟屁股后面；
+    // 见 syncFollowBtn——POV 下整组不画，露出的是鸟背本身（裸骑）。
+    const saddleParts = [];
     const birdLegs = []; // 落地时要把腿从「收起」扳到「撑地」
-
     const MB = {
       // 头和身体用同一套羽鳞：球面 UV 上鳞片是横的，接缝处对得上。
       body: toonC(0xf0ddba, { map: bodyFeatherTex }),
@@ -2144,7 +2152,8 @@ boot(
         np.needsUpdate = true;
         neckGeo.computeVertexNormals();
       }
-      bird.add(part(neckGeo, MB.neck, 0.05));
+      const neckMesh = part(neckGeo, MB.neck, 0.05);
+      bird.add(neckMesh);
 
       // 脖子羽片壳：脖子刻意不挂羽鳞贴图（管子的 UV 会把鳞片压成竖条纹），
       // 但整根光滑的管又太平。补一层短羽，羽尖朝身体那头倒。
@@ -2182,7 +2191,8 @@ boot(
             lift: 0.008, liftJitter: 0.010, twist: 0.9,
           });
         }
-        bird.add(buildFeatherShell(samples));
+        const neckShell = buildFeatherShell(samples);
+        bird.add(neckShell);
       }
 
       // 头整体挂在一个枢轴上，好做「转头」。
@@ -2480,6 +2490,7 @@ boot(
       const pad = part(padGeo, padMat, 0.05);
       pad.position.set(0, 0.980, -0.58);
       bird.add(pad);
+      saddleParts.push(pad);
       // 底层：同剖面、深一档的薄垫，只比羊毛垫大一圈、矮一截。
       // 试过米色——2 米宽的垫子下面压一圈米白，读成托盘和轮胎；
       // 压深之后就是「厚垫子的下缘」，不抢戏。
@@ -2488,6 +2499,7 @@ boot(
       const under = part(underGeo, toon(0x552f27), 0.035);
       under.position.set(0, 0.955, -0.58);
       bird.add(under);
+      saddleParts.push(under);
       // 试过在后沿加一道「卷起的布边」：圆柱半悬在垫子轮廓外，
       // 从侧面看就是一根躺着的香蕉。垫子自己的圆角边已经够读了，删掉。
 
@@ -2520,6 +2532,7 @@ boot(
         seatAO.rotation.x = -Math.PI / 2;
         seatAO.position.set(0, 1.108, -0.52);
         bird.add(seatAO);
+        saddleParts.push(seatAO);
       }
     }
 
@@ -4126,6 +4139,61 @@ boot(
     // 换成这个向量在空中的结果完全一样。
     const _camFocus = new THREE.Vector3();
     const _camTmp = new THREE.Vector3();      // 过场里取 rider 世界位置用
+    // ── 第一视角 ──
+    // 两个眼位，都是骑手本地坐标系（缩放 0.85 之后生效）。
+    // 步行 = 真实人眼：建模时两眼的中间点（脸部 z=−0.905 / y=2.28），
+    // 略微收进脸面一点，避免正前方贴着近裁面。
+    // 人自己那具身体在 POV 下整体不画（见 syncFollowBtn）：步行时相机就在头骨里，
+    // 不画比让近裁面把脸切成一圈破面便宜；骑乘时虽然撤开了，早先的环绕实验里
+    // 躯干 + 项链也会糊满下半屏（「眼前一堵奶油色编织墙」），一并藏掉。
+    // 骑乘 = 同一个起点再叠「抬高 / 后撤」两个偏移，都是设置页「镜头」里的
+    // 滑杆（povRise / povBack）。后撤能把鸟头缩得更小，但鞍垫在骑手 z −0.58、
+    // 就压在身下——眼睛一退到垫子后面，那张红垫子就摊在画面下沿（用户实拍
+    // 指出「不应该可以看到坐垫呀」）。所以鞍垫在 POV 下整组不画（见
+    // syncFollowBtn 的 saddleParts），后撤只剩「鸟头变小、骑具感变强」一件事。
+    const POV_EYE_LOCAL = new THREE.Vector3(0, 2.28, -0.86);
+    // 侧向固定往左挪一点：鸟颈不在正中，构图不至于像瞄准镜。
+    const POV_EYE_SIDE = -0.35;
+    // 骑乘广角本来写死 100°，现在挪到滑杆（TUNING.povFov）：50° 竖视角鸟头
+    // 占半屏，100° 横向约 125° 才像 pov-ride-world 那种「载具一块、世界铺开」；
+    // 再往上走 110° 以上边缘开始有鱼眼拉伸。滑杆上限 fovMax=88 是给跟随机位
+    // 的，第一视角这一段单独抬顶（见 fovCap），不能动全局。
+    // 步行第一视角不加：人眼就是 50° 上下，撑开反而像摇篮镜头。
+    // 骑乘去抖动（参考 pov-ride-world 的「物理骑行平衡」）：航线压坡最多 49°，
+    // 人坐在鸟背上靠身体找平衡——头只跟着歪三成，而且是慢慢歪过去；
+    // 拐弯时整幅地平线不再跟着甩。数值都是「留多少给眼睛」。
+    const POV_ROLL_KEEP = 0.35;   // 鸟坡度的 35%
+    const POV_ROLL_RATE = 4.5;    // 1/s：越大越跟手，越小越稳
+    const POV_BOB_KEEP = 0.25;    // 鸟上下 ±0.9m 的振翅起伏只留四分之一
+    // 整姿低通（pitch/yaw 一道）。骑手姿态是从**航线切线**拼出来的，而切线
+    // 是按 RING_N=512 个采样线性插值的：曲率一变，切线方向在采样边界上就有
+    // 折点。220m/s 时每帧正好跨过 0.6~0.9 个采样，折点几乎逐帧落在画面上。
+    // 跟随机位有 camAzS 的 λ=9 低通挡着，第一视角把骑手姿态原样抄给相机，
+    // 一个都不挡——同一条航线实测相机 yaw 的二阶差分 POV 0.155°、follow
+    // 0.018°，差 8.6 倍，而每帧转角中位数几乎一样（0.108 / 0.113）。
+    // 所以「抖」不是转得快，是转得不匀。补上跟随机位同一道「目标 + 低通」。
+    // 环顾偏移（viewYawOff / viewPitch）在外层乘，不受这道影响，仍然跟手。
+    // `?povrate=N` 覆盖（0 = 关掉，回到原样），用来对着看。
+    const POV_POSE_RATE = 12;     // 1/s：τ≈83ms，30Hz 的逐帧折点衰减到 ~1/16
+    const _povEye = new THREE.Vector3();
+    const _povQ = new THREE.Quaternion();
+    const _povQSm = new THREE.Quaternion();   // 整姿低通的当前值
+    const _povPoseRate = (() => {
+      const raw = new URLSearchParams(location.search).get('povrate');
+      const v = raw === null ? NaN : Number(raw);
+      return Number.isFinite(v) ? Math.max(0, v) : POV_POSE_RATE;
+    })();
+    // 进第一视角的第一帧：低通状态（povRollS / _povQSm）还留着上一次退出时
+    // 的值，若在那里慢慢飘回来，切进来会先「晃一段」（实测切入后 0.5s 内
+    // roll 二阶差分从 0.000 抬到 0.074）。进场直接对齐到当前目标。
+    let povPoseReset = false;
+    const _povQYaw = new THREE.Quaternion();
+    const _povQPitch = new THREE.Quaternion();
+    const _povYawAxis = new THREE.Vector3(0, 1, 0);   // rider 本地 Y
+    const _povPitchAxis = new THREE.Vector3(1, 0, 0); // rider 本地 X
+    // 拆压坡用。YXZ 的重建顺序是 Qy·Qx·Qz（已对 three 的 Euler 实跑核对过），
+    // 所以 z 分量就是 rider 姿态里的滚转，改它不会动到航向和俯仰。
+    const _povEuler = new THREE.Euler(0, 0, 0, 'YXZ');
     const _toCastle = new THREE.Vector3();
     const _lat = new THREE.Vector3();
     const _fwdH = new THREE.Vector3();
@@ -4145,6 +4213,9 @@ boot(
     let _noseYaw = 0;
     // 实际画出来的航线坡度（滚转角速度限幅后的值）；NaN = 还没初始化
     let _bankPathShown = NaN;
+    // 被山托着爬升时的机头抬升角。terrLiftV 是逐帧导数，尖峰能到几千 m/s，
+    // 直接映射成角度会单帧顶满 0.26rad（第一视角整幅画面抽一下）。低通后再用。
+    let climbPitch = 0;
     const _shaftDir = new THREE.Vector3();
     const CASTLE_FOCUS = world.focus;
 
@@ -4182,15 +4253,19 @@ boot(
       try { localStorage.setItem(VIEW_KEY, JSON.stringify({ yaw: viewYaw })); } catch { }
     };
 
-    // ── 两种机位 ────────────────────────────────────────────────
+    // ── 三种机位 ────────────────────────────────────────────────
     // 跟随（默认）：追尾机位挂在鸟身后，构图由航线决定。
+    // 第一视角：机位钉在骑手眼睛上，是跟随的一种（followCam 仍为 true），
+    //   只是取景从「拍鸟」换成「骑手在看」。拖拽环顾沿用 viewYawOff/viewPitch。
     // 自由：机位**停在原地**，拖拽环顾、右键拖平移、滚轮变焦。
-    //   切换只认右上角「跟随 / 自由」按钮与 I / O 键——点图面不再切（防误触）。
+    //   切换只认右上角三态按钮（跟随 → 第一视角 → 自由）与 I / O 键——
+    //   点图面不再切（防误触）。
     //
     // 键盘不飞自由机位，但驾驶键**照样驾驶鸟**：跟不跟随是「看」的选择，
     // 不是「开」的选择。自由视野里按 W 是鸟加速，机位留在原地看它飞走——
     // 想回到鸟身上按 I 或右上角那颗「跟随」按钮，不靠按驾驶键顺手触发。
     let followCam = true;
+    let povCam = false;
 
     // ── 调试盘旋 ────────────────────────────────────────────────
     // FPS 角标上的三个入口：两个小圈（主宅 / 院子）+ 一个大圈（整座庄园）。
@@ -4320,6 +4395,14 @@ boot(
         d: '捏合 / 滚轮平时能撑到多广；加速时的额外张角见下一行' },
       { k: 'fovThr', label: '加速张角', min: 0, max: 40, step: 1, unit: '°', g: '镜头',
         d: '满油门 / 点鸟加速时视野在基准上再张开多少，这是速度感的主要来源；0 = 不张开' },
+      // 第一视角三根滑杆：眼位 = 骑手真实眼位 + 抬高 + 沿鸟背后撤，视野单独一档。
+      // 只影响「第一视角」模式，跟随机位、自由视野都不读这三个数。
+      { k: 'povFov', label: '第一视角广角', min: 50, max: 120, step: 2, unit: '°', g: '镜头',
+        d: '第一视角骑乘时的视野角度，和上面「最广视角」互不干扰。越大鸟头越小、世界越铺开；110° 以上画面边缘开始有鱼眼拉伸' },
+      { k: 'povRise', label: '第一视角高度', min: 0, max: 4, step: 0.1, unit: ' m', g: '镜头',
+        d: '眼位在骑手头顶再抬高多少。抬高后鸟背和双翼更进画，鸟头往下移' },
+      { k: 'povBack', label: '第一视角后撤', min: 0, max: 6, step: 0.1, unit: ' m', g: '镜头',
+        d: '眼位沿鸟背往后撤多少。撤得越远鸟头越小、越像「骑具在下方」；鞍垫在第一视角里本来就不画，撤多远都不会露出坐垫' },
       // 光圈按摄影的 f 值给：数字越小、孔越大、虚化越强。内部统一换算成
       // 1/N 的强度系数（薄透镜的弥散圆 ∝ 1/N），默认 f/2.8 就是之前那档 1×。
       { k: 'aperture', label: '虚化光圈', min: 1, max: 22, step: 0.6, unit: '', g: '镜头',
@@ -4376,6 +4459,9 @@ boot(
       orbitRadius: 300,
       diveAngle: 15, diveDur: 1.7, diveBoost: 0.55,
       fovMin: 8, fovMax: 88, fovBase: 50, fovThr: 16, aperture: 2.8,
+      // 第一视角：骑手头顶再抬高 1.1m、沿鸟背后撤 2.2m、视野 100°。
+      // 后撤会把鸟头压到两成屏高左右；鞍垫在 POV 下不画，所以退多远都不会露坐垫。
+      povFov: 100, povRise: 1.1, povBack: 2.2,
       // 环顾回位：lookBack = 停手后等多久开始归位（0 = 关掉），
       // lookBackDur = 归位这段转场走 95% 要几秒（越长越像自然回眸）。
       lookBack: 2.0, lookBackDur: 2.0,
@@ -4959,7 +5045,8 @@ boot(
         rider.rotation.set(0, 0, 0);
         rider.scale.setScalar(RIDE_SCALE);
         setRiderPose(0);
-        if (scarfMesh) scarfMesh.visible = true;
+        // 第一视角上鸟：围巾起点就在眼位旁边，露出来就是一块糊屏的砖红布。
+        if (scarfMesh) scarfMesh.visible = !povCam;
         walker.visible = false;
         mounted = true;
         // 走路积分交回鸟：位置以鸟为准，而且**算已接住**——置回 false 的话
@@ -5698,6 +5785,8 @@ boot(
     // 只在这个 demo 的远景尺度下成立（近景会明显桶形拉伸）。
     let fovTarget = TUNING.fovBase;
     let fovNow = TUNING.fovBase;
+    // 骑乘第一视角的广角权重 0→1，进出第一视角时平滑过渡，别让画面「啪」地撑开。
+    let povWideW = 0;
     let dragging = false;
     let panning = false;
     let lastX = 0;
@@ -6471,9 +6560,10 @@ boot(
       // F = 上鸟 / 下鸟。选 F 是因为起降那排全被占了（L/T/I/O/R/M/P），
       // 而 F 在「fly」上正好记得住；单手驾驶时左手够得到。
       if (e.code === 'KeyF' && !e.repeat) { toggleMount(); return; }
-      // 视角两键：I = 跟随大鸟（收回默认取景），O = 自由视野（就地脱离）
+      // 视角两键：I = 跟随大鸟（收回默认取景，也退出第一视角），
+      // O = 自由视野（就地脱离）
       if (e.code === 'KeyI' && !e.repeat) {
-        if (!followCam) { setFollow(true); toast('跟随镜头 · 大鸟视角'); }
+        if (!followCam || povCam) { setFollow(true); toast('跟随镜头 · 大鸟视角'); }
         return;
       }
       if (e.code === 'KeyO' && !e.repeat) { enterFree(); return; }
@@ -6609,6 +6699,11 @@ boot(
     // 是「咚咚咚」而不是压坡度滑翔。现在满坡 66°/s，掉头 2.7s，短按 0.2s
     // 只偏 ~8°，是修正不是甩尾。
     let bankNow = 0;
+    // 航线的「振翅起伏」：每帧由飞行段写入（见 8235 的 sin(t·1.55)×0.9），
+    // 第一视角用它做减震——鸟在身下起伏，眼位只跟四分之一。
+    let flightBobY = 0;
+    // 第一视角自己的压坡状态：只跟鸟坡度的 35%，且慢半拍（见 POV 相机块）。
+    let povRollS = 0;
     // 满坡度与偏航角速度在 TUNING.bank / TUNING.yawRate（默认 0.72rad≈41°、1.15rad/s）
     // 边界用**世界半径**，不是「离航线的偏移」：航线本身最近 76m、最远 2170m，
     // 同样一段偏移在航线内外侧换算成世界距离差好几倍，边界会变成一条波浪线。
@@ -6797,19 +6892,40 @@ boot(
       else if (e.code === 'Digit6') cycleClimate('light');
     });
 
-    // 右上角常驻「跟随 / 自由」：这是视角切换的唯一图形入口，点图面不再切换
-    // （tap 想加速/转弯时太容易碰到空白，一下就把跟随丢了）。
+    // 右上角常驻三态按钮「跟随 → 第一视角 → 自由」：这是视角切换的唯一图形
+    // 入口，点图面不再切换（tap 想加速/转弯时太容易碰到空白，一下就把跟随丢了）。
     const followBtn = document.getElementById('follow-btn');
     const followLbl = document.getElementById('follow-lbl');
     const syncFollowBtn = () => {
       if (!followBtn) return;
-      followBtn.setAttribute('aria-pressed', String(followCam));
-      // 图标跟模式走：跟随 = 锁定准星，自由 = 四向移动
-      followBtn.classList.toggle('is-free', !followCam);
-      followBtn.setAttribute('aria-label', followCam
-        ? '视角：跟随大鸟（点按切到自由视野）'
-        : '视角：自由视野（点按回到跟随）');
-      if (followLbl) followLbl.textContent = followCam ? '跟随' : '自由';
+      const mode = followCam ? (povCam ? 'pov' : 'follow') : 'free';
+      followBtn.setAttribute('aria-pressed', String(mode !== 'free'));
+      // 图标跟模式走：跟随 = 锁定准星，第一视角 = 眼睛，自由 = 四向移动
+      followBtn.classList.toggle('is-free', mode === 'free');
+      followBtn.classList.toggle('is-pov', mode === 'pov');
+      followBtn.setAttribute('aria-label', mode === 'follow'
+        ? '视角：跟随大鸟（点按切到第一视角）'
+        : mode === 'pov'
+          ? '视角：第一视角（点按切到自由视野）'
+          : '视角：自由视野（点按回到跟随）');
+      if (followLbl) followLbl.textContent = mode === 'pov' ? '第一视角' : mode === 'follow' ? '跟随' : '自由';
+      // 第一视角的相机就在头骨里：整具身体不画（头组、手臂全挂在 rider 下）。
+      // 只裁 near 不够：前臂/掌心离眼位只有 0.7，near=0.5 会把球面切出一个
+      // 能透视地形的空心环（低头实测）；回头时躯干那根筒 + 项链会糊满下半屏，
+      // 读成「眼前一堵奶油色编织墙」。
+      // 鸟的脖子/头留着：第一视角要能看见自己的坐骑（参考图那种「脖子在前方
+      // 升起、头在顶上」），否则像在空气里飞。
+      rider.visible = mode !== 'pov';
+      // 围巾挂在 bird 上不走 rider（见 scarfMesh），整身隐藏盖不住它：
+      // 起点就在骑手颈后 = 眼位旁边，一块 4 米长的砖红飘带会糊满右半屏。
+      // 下鸟时本来也是隐藏的，所以这里统一成「在鸟背上且不是第一视角」。
+      if (scarfMesh) scarfMesh.visible = mounted && mode !== 'pov';
+      // 鞍垫同理挂在 bird 上：眼位就在骑手头顶，低头/侧看时红垫子会摊在下沿，
+      // 人自己那具身体又不画，读成「飘在鸟屁股后面」。POV 下整组收掉。
+      for (const m of saddleParts) m.visible = mode !== 'pov';
+      // 设置面板正开着「视角」页时，I / O 键或右上按钮改模式也要跟着点亮；
+      // 只靠打开面板时同步的话，键盘一切换面板就停在旧档上（实测）。
+      window.__settings?.syncView?.();
     };
     const setFollow = (on) => {
       // 跟回 = 收回默认取景。自由视野里捏合/滚轮留下的 fov 会一直带着，
@@ -6817,8 +6933,31 @@ boot(
       // 只在真正切回来的那一次复位；跟随中自己捏合变焦不受影响。
       if (on && !followCam) fovTarget = TUNING.fovBase;
       followCam = on;
+      // 跟随 / 自由都是「退出第一视角」：进入第一视角由 setPov 单独再点亮。
+      // 录制路线、I 键回大鸟、设置页选机位都走这里，不用每处记得清标志。
+      povCam = false;
       // 回到跟随 = 把相机还给鸟。调试盘旋 / 飞天挂在它前面，必须先退掉。
       if (on) { endDebugOrbit(); endSkyRide(); }
+      syncFollowBtn();
+    };
+    const setPov = (on) => {
+      if (on) {
+        // 第一视角是跟随的一种：自由视野要先收回鸟身上，再换眼睛。
+        if (!followCam) setFollow(true);
+        povCam = true;
+        // 姿态低通从当前姿态起步，别带着上次退出的旧值飘回来。
+        povPoseReset = true;
+        // 进来先看正前方：预设公转角不适用，拖拽攒的临时偏移也清掉。
+        viewYawOff = 0;
+        viewPitch = 0;
+        // 第一视角里点图面不再给加速/转弯（见 pointerup 的 povCam 门），
+        // 所以提示得把「怎么转向」一起说清楚，否则点两下没反应像是坏了。
+        toast(matchMedia('(hover: none) and (pointer: coarse)').matches
+          ? '第一视角 · 拖拽环顾 · 左手拖转向'
+          : '第一视角 · 拖拽环顾 · A/D 转向');
+      } else {
+        povCam = false;
+      }
       syncFollowBtn();
     };
     // 脱离跟随 = 机位就地冻结，之后的拖动变成环顾。右上按钮和按 O 走同一条路：
@@ -6843,11 +6982,13 @@ boot(
         : '自由视野 · 拖拽环顾 · WASD 前后左右 · QE 升降 · I 回大鸟');
     };
     followBtn?.addEventListener('click', () => {
-      if (followCam) {
-        enterFree();
-      } else {
+      if (!followCam) {
         setFollow(true);
         toast('跟随镜头 · 大鸟视角');
+      } else if (!povCam) {
+        setPov(true);
+      } else {
+        enterFree();
       }
     });
     syncFollowBtn();
@@ -6865,6 +7006,7 @@ boot(
         return;
       }
       if (d.mode === 'free') enterFree();
+      else if (d.mode === 'pov') setPov(true);
       else if (d.mode === 'follow') setFollow(true);
     });
 
@@ -7047,7 +7189,10 @@ boot(
         else reverseRest();
         return;
       }
-      if (!followCam || !tap.part) return;
+      // 第一视角不认点身体/点翼，理由同鼠标那一路（pointerup）：眼位在鸟体
+      // 内，全屏都命中躯干，点一下就是一次加速或一次拐弯。触屏的双击收翅、
+      // 双手俯冲这些「不按部位分」的手势不受影响（在 commitTap 里先判掉）。
+      if (!followCam || povCam || !tap.part) return;
       if (tap.part === 'body') boost = 1;
       else { turnDir = tap.part === 'left' ? -1 : 1; turnAge = 0; }
     };
@@ -7295,7 +7440,11 @@ boot(
       // 只认「按在鸟身上」：按空白是脱离、按翼是转弯，都不该飙车。
       // 起降过渡里也认（restPhase !== 'ground'）：长按 = 这一段快进，
       // 松手回到默认的降落 / 起飞速度，见 update 里的 restBoost。
-      boostHold = e.button === 0 && followCam && restPhase !== 'ground' && !!hitPart(e);
+      // 第一视角整段不认：眼位在鸟体内，射线从里面打到背壳的内壁，屏幕上
+      // **任何一点**都算命中躯干（探针实测 15×9 网格全 B）。不挡掉的话，
+      // 每次想拖拽环顾都先触发一次加速冲量，读作「画面晃来晃去」。
+      boostHold = e.button === 0 && followCam && !povCam
+        && restPhase !== 'ground' && !!hitPart(e);
     });
     // 转视野的灵敏度跟着当前 fov 走。视野窄的时候画面里装的是很小一段角度，
     // 同样的摆幅在屏幕上就放大成好几倍——fov 8° 的一帧只有 fov 50° 的六分之一，
@@ -7312,7 +7461,9 @@ boot(
         const now = performance.now();
         if (now - lastHover > 90) {
           lastHover = now;
-          dom.style.cursor = hitPart(e) ? 'pointer' : '';
+          // 第一视角不给手形：整屏都命中躯干，手形会一直挂着，等于告诉人
+          // 「哪里都能点」——而这正是上面刚关掉的那套（点一下加速/拐弯）。
+          dom.style.cursor = !povCam && hitPart(e) ? 'pointer' : '';
         }
         return;
       }
@@ -7457,6 +7608,11 @@ boot(
       }
       // 自由视野里点鸟也不切回跟随：同一个手势不该既改视角又给加速
       if (!followCam) return;
+      // 第一视角不认「点身体/点翼」：眼位在鸟体内，射线从里侧打到背壳，
+      // 屏幕任意一处都命中躯干（实测全屏 B、左下角 L）——想拖视线就一定先
+      // 点中「自己」，于是点一下加一次速、点左下拐一次弯，读作翼控灵敏度
+      // 失控。第一视角的转向留给 A/D 与触屏左手拖（同键盘半边）。
+      if (povCam) return;
       if (part === 'body') boost = 1;            // 点身体：加速
       else {                                     // 点翼：压坡转弯（左右各一边）
         turnDir = part === 'left' ? -1 : 1;
@@ -8011,9 +8167,15 @@ boot(
         // 飞天视角：50° 只装得下中心一小块，高空要广角才能把五环和群山
         // 一起收进来。和加速张角走同一条通道，只是目标从巡航值换成 SKY.fov。
         skyZoom += ((skyRide ? 1 : 0) - skyZoom) * (1 - Math.exp(-(skyRide ? 4 : 2.2) * dt));
-        camera.fov = THREE.MathUtils.lerp(fovNow
+        // 骑乘第一视角的广角：单独一条权重，切换视角时跟 fov 同速过渡。
+        povWideW += ((povCam && mounted ? 1 : 0) - povWideW) * (1 - Math.exp(-9 * dt));
+        // 上限跟着广角权重走：走路/跟随时还是滑杆的 fovMax（加速张角不能顶破它），
+        // 骑乘第一视角才把顶子抬到「第一视角广角」那一档（povFov 可以比 fovMax 宽）。
+        const fovCap = THREE.MathUtils.lerp(TUNING.fovMax, Math.max(TUNING.fovMax, TUNING.povFov), povWideW);
+        camera.fov = Math.min(THREE.MathUtils.lerp(fovNow
           + Math.max(boost * 5.0 * fovK, Math.min((driveThr - 1) * 7.0 * fovK, TUNING.fovThr))
-          + diveK * 4.5, SKY.fov, skyZoom);
+          + diveK * 4.5, SKY.fov, skyZoom)
+          + povWideW * (TUNING.povFov - TUNING.fovBase), fovCap);
         camera.updateProjectionMatrix();
       }
       const u = phaseU();
@@ -8158,7 +8320,8 @@ boot(
       // liftBounce 是撞上下限那一下的回弹，只动位置不动 driveLift——
       // 限位本身还是硬的，回弹只是「撞上了」的读数。
       // 掉高按 diveRoom 收：贴着谷地/城堡按空格会一头扎进地里，余量这一帧就有。
-      bird.position.y += Math.sin(t * 1.55) * 0.9 + driveLift + liftBounce
+      flightBobY = Math.sin(t * 1.55) * 0.9;
+      bird.position.y += flightBobY + driveLift + liftBounce
         - Math.min(diveDropWanted(), diveRoom) * diveK;
       // 点翼侧飞：那 34m 是贴着机身的，跟着航线系的 right 轴走。
       // （手动驾驶的位移不走这里——它存在世界坐标里，见 driveOff。）
@@ -8351,7 +8514,8 @@ boot(
           }
           return n;
         };
-        let need = needAt(px, pz);
+        const needNow = needAt(px, pz);   // 本帧脚下这一列的真实需求（兜底只用它）
+        let need = needNow;
         // 前瞻：抬升斜坡按 λ2.6 收敛，95% 要 ~1.2s；而快档换圈的地速能到
         // 600m/s——等脚底下出现屋顶再抬头，0.2s 已经飞进墙里了（实测从城堡圈
         // 点庭院圈，净空 −29m，直接从主堡穿过去）。所以按**本帧实际航向**
@@ -8376,8 +8540,17 @@ boot(
         }
         // 兜底：真低于净空了（轮廓突变、掉帧、瞬移）就直接托住。
         // 穿模一次都不允许——宁可这一帧被气流顶一下，也不许从墙里穿过去。
+        //
+        // **兜底只看当前列 needNow，不看前瞻 need**。前瞻是 4 个点抽样，
+        // 在 220m/s 下探到 67~268m 外——那一带的山脊一旦被采样命中，need
+        // 一帧能从 261 跳到 337。拿它兜底等于「远处有山就把自己瞬移到山顶」：
+        // 实测 terrLift 0.5 → 75.7m/帧、鸟身单帧升 75m，同一帧 terrLiftV
+        // 冲到数千 m/s，下面的抬头项被顶满 0.26rad——第一视角里就是整幅
+        // 画面「噌」地抖一下（用户报的「积攒一会抖一下」，15° 级）。
+        // 提前量本来就靠上面 λ2.6 的指数斜坡（95% ≈1.2s，正好是前瞻窗），
+        // 前瞻命中的那一刻不需要瞬移，只要开始往上爬。兜底只管真穿模。
         if (restPhase === 'air') {
-          const deficit = bird.position.y + terrLift - need;
+          const deficit = bird.position.y + terrLift - needNow;
           if (deficit < 0) {
             terrLift -= deficit;
             terrLiftV = Math.max(terrLiftV, 0);
@@ -8385,7 +8558,18 @@ boot(
         }
         bird.position.y += terrLift;
         // 被山托着爬升时抬一点机头。只位移不抬头，读起来是坐电梯。
-        if (terrLiftV > 0.5) bird.rotateX(Math.min(0.26, terrLiftV * 0.006));
+        // 抬头角走一次低通（时间常数 ~0.12s）：terrLiftV 是逐帧位移的导数，
+        // want 一突变就能冲到几百 m/s，直接 ×0.006 就是单帧 14.9°（0.26rad
+        // 上限）——第一视角下整幅画面抽一下。参考 pov-ride-world：那边没有
+        // 任何一处把导数直接映射成相机/载具角度，yaw/lean/FOV 全是
+        // 「目标 + Math.min(1, dt*k) 低通」，这里补上同一道。
+        const climbWant = terrLiftV > 0.5 ? Math.min(0.26, terrLiftV * 0.006) : 0;
+        if (dt > 0) {
+          climbPitch += (climbWant - climbPitch) * (1 - Math.exp(-8 * dt));
+        } else {
+          climbPitch = climbWant;   // 截图路径：状态必须仍是 t 的纯函数
+        }
+        if (climbPitch > 1e-4) bird.rotateX(climbPitch);
       }
 
       // ── 起降 ──────────────────────────────────────────────────
@@ -9309,19 +9493,75 @@ boot(
           _look.copy(_camGoal).addScaledVector(_toBird, 100);
         }
 
-        camera.position.copy(_camGoal);
-        if (skyOut > 2e-3) {
-          // 收天交接：相机从「鸟正上方 150m 垂直向下看」滑回巡航机位，
-          // 视线同步从正下转到鸟前方。不混合的话 down 走完那一帧机位
-          // 从 150m 高直接砸到鸟背后 40m，读作被甩了一把。
-          _skyFrom.copy(bird.position);
-          if (skyExitHeld) _skyFrom.add(skyExitRel);
-          else _skyFrom.y += SKY.camUp;
-          _skyLook.set(bird.position.x, bird.position.y, bird.position.z);
-          camera.position.lerp(_skyFrom, skyOut);
-          _look.lerp(_skyLook, skyOut);
+        if (povCam) {
+          // 第一视角：眼位取 rider 的世界变换（人在鸟背上时自带俯仰/压坡，
+          // 下鸟走路时只有航向）。quaternion 直接由 rider 姿态拼，
+          // 不用 lookAt——压坡时的地平线倾斜是全画幅的，lookAt 会把滚转吃掉。
+          // 上面的 _camGoal 照算不误：切回跟随时视角从当前位置接上，不跳。
+          rider.updateWorldMatrix(true, false);
+          _povEye.copy(POV_EYE_LOCAL);
+          if (mounted) {
+            // 抬高 / 后撤两根滑杆（设置页「镜头」）：跟随机位永远从真实眼位出发，
+            // 不会因为调第一视角把机位也挪了。
+            _povEye.x += POV_EYE_SIDE;
+            _povEye.y += TUNING.povRise;
+            _povEye.z += TUNING.povBack;
+          }
+          rider.localToWorld(_povEye);
+          // 振翅起伏的减震：鸟在身下 ±0.9m 地浮，眼位全收就是每 4 秒一次的
+          // 整幅画面升降（航线段才有这个 bob，落地/过场不扣）。
+          if (mounted && restPhase === 'air') {
+            _povEye.y -= flightBobY * (1 - POV_BOB_KEEP);
+          }
+          camera.position.copy(_povEye);
+          rider.getWorldQuaternion(_povQ);
+          if (mounted) {
+            // 拆 yaw/pitch/roll 重建姿态，做「骑手平衡」：roll 只留 35% 再慢拍
+            // 跟随，pitch 原样（俯冲/爬升要跟着机头）。yaw 原样——眼睛要看
+            // 飞行方向。低头/转头那些临时偏移在这之后叠，不受减震影响。
+            _povEuler.setFromQuaternion(_povQ, 'YXZ');
+            const targetRoll = _povEuler.z * POV_ROLL_KEEP;
+            if (dt > 0 && !povPoseReset) {
+              povRollS += (targetRoll - povRollS) * (1 - Math.exp(-POV_ROLL_RATE * dt));
+            } else {
+              povRollS = targetRoll;   // 截图路径 / 刚切进来：直接到位
+            }
+            _povEuler.z = povRollS;
+            _povQ.setFromEuler(_povEuler);
+          }
+          // 整姿低通：航线切线是 512 点线性插值的，采样边界上的折点逐帧落到
+          // 画面上。见 POV_POSE_RATE 的说明。dt=0 的截图路径直接到位，
+          // 状态仍然是 t 的纯函数。角度差得远（刚切进来 / 换环瞬移）就对齐，
+          // 不带着上一段姿态慢慢飘。
+          if (dt > 0 && _povPoseRate > 0 && !povPoseReset) {
+            if (_povQSm.angleTo(_povQ) > 0.8) _povQSm.copy(_povQ);
+            else _povQSm.slerp(_povQ, 1 - Math.exp(-_povPoseRate * dt));
+            _povQ.copy(_povQSm);
+          } else {
+            _povQSm.copy(_povQ);   // 截图路径 / 刚切进来：直接到位
+          }
+          povPoseReset = false;
+          // 环顾只叠临时偏移：设置页那些「跟随机位」预设是绕鸟的公转角，
+          // 在第一视角里没有意义，切进来必须是正前方。
+          // 符号与跟随模式同一套：拖右 = 往左看，拖下 = 往下看。
+          _povQYaw.setFromAxisAngle(_povYawAxis, viewYawOff);
+          _povQPitch.setFromAxisAngle(_povPitchAxis, viewPitch);
+          camera.quaternion.copy(_povQ).multiply(_povQYaw).multiply(_povQPitch);
+        } else {
+          camera.position.copy(_camGoal);
+          if (skyOut > 2e-3) {
+            // 收天交接：相机从「鸟正上方 150m 垂直向下看」滑回巡航机位，
+            // 视线同步从正下转到鸟前方。不混合的话 down 走完那一帧机位
+            // 从 150m 高直接砸到鸟背后 40m，读作被甩了一把。
+            _skyFrom.copy(bird.position);
+            if (skyExitHeld) _skyFrom.add(skyExitRel);
+            else _skyFrom.y += SKY.camUp;
+            _skyLook.set(bird.position.x, bird.position.y, bird.position.z);
+            camera.position.lerp(_skyFrom, skyOut);
+            _look.lerp(_skyLook, skyOut);
+          }
+          camera.lookAt(_look);
         }
-        camera.lookAt(_look);
       } else {
         // 自由视野：拖拽环顾，**驾驶键开镜头**——WASD 前后左右、QE 升降、Shift 加速。
         // 和开鸟是同一套手，不用再记「⌥ + 拖拽」：脱离跟随本来就是「我下来自己看」，
@@ -9405,6 +9645,12 @@ boot(
             camera.position.y - debugOrbit.lookY,
             camera.position.z - debugOrbit.lookZ,
           )));
+          if (dp) ctx.pipeline.setAperture(3.6e-6 * 0.12);
+        } else if (povCam) {
+          // 第一视角里没有「被拍的主体」：眼睛离鸟头/鸟背都是几米，
+          // 按跟随那套焦点会把整片远山虚掉。焦点推远、光圈收到几乎全清晰，
+          // 和自由视野同一档——看风景优先。
+          ctx.pipeline.setFocus(300);
           if (dp) ctx.pipeline.setAperture(3.6e-6 * 0.12);
         } else if (followCam) {
           ctx.pipeline.setFocus(Math.max(4, camera.position.distanceTo(bird.position)));
@@ -9651,7 +9897,7 @@ boot(
       rings, ringSpecs: RING_SPECS,
       state: () => ({
         boost, diveK, steer, steerV, elapsed, fov: camera.fov,
-        followCam, freeYaw, freePitch, viewYaw, viewYawOff, viewPitch,
+        followCam, povCam, freeYaw, freePitch, viewYaw, viewYawOff, viewPitch,
         restPhase, restK, restW, foldW, legW, flightT, lapSec, restLen, restDur,
         // 上/下鸟（QA 验这个状态机用）
         mounted, mounting: mountTween ? +mountTween.t.toFixed(2) : null,
@@ -9782,8 +10028,9 @@ boot(
     cap: document.getElementById('set-pane-cap'),
     cfg: document.getElementById('set-pane-cfg'),
   };
-  // 视角页的按钮：模式两档 + 机位预设。点一下走 window 事件进机位控制器
-  // （那边才有 setFollow / viewYaw），这里只负责把「现在选中哪一档」点亮。
+  // 视角页的按钮：模式三档（跟随 / 第一视角 / 自由）+ 机位预设。点一下走
+  // window 事件进机位控制器（那边才有 setFollow / setPov / viewYaw），
+  // 这里只负责把「现在选中哪一档」点亮。
   const viewModeBtns = [...document.querySelectorAll('#set-pane-view [data-view]')];
   const viewYawBtns = [...document.querySelectorAll('#set-pane-view [data-yaw]')];
   const wrapPi = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -9791,14 +10038,20 @@ boot(
     const st = window.__demo?.controller?.state?.();
     if (!st) return;
     for (const b of viewModeBtns) {
-      const on = (b.dataset.view === 'follow') === st.followCam;
+      // follow / pov 都活在 followCam=true 这一支里，靠 povCam 再分。
+      const on = b.dataset.view === 'free'
+        ? !st.followCam
+        : b.dataset.view === 'pov'
+          ? st.followCam && st.povCam
+          : st.followCam && !st.povCam;
       b.classList.toggle('is-on', on);
       b.setAttribute('aria-pressed', String(on));
     }
     for (const b of viewYawBtns) {
       // 高亮的是**预设**（落盘的那层），不是合成角：拖拽环顾只动临时偏移，
-      // 预设有没被改掉一眼就能看出来。
-      const on = st.followCam && Math.abs(wrapPi(st.viewYaw - +b.dataset.yaw)) < 0.1;
+      // 预设有没被改掉一眼就能看出来。第一视角不用公转预设，全部熄灭。
+      const on = st.followCam && !st.povCam
+        && Math.abs(wrapPi(st.viewYaw - +b.dataset.yaw)) < 0.1;
       b.classList.toggle('is-on', on);
       b.setAttribute('aria-pressed', String(on));
     }

@@ -11,7 +11,7 @@ export function createGovernor(renderer, opts = {}) {
   const {
     cap = Math.min(window.devicePixelRatio || 1, 2),
     min = 0.8,
-    targetMs = 16.7,
+    targetMs: target0 = 16.7,
     upshiftFrames = 150,
     // 只降不升档的判据：先空跑 warmupMs（首帧的着色器编译、纹理上传全在这里面，
     // 拿它当负荷会一进场景就砍分辨率），之后每个 windowMs 收一个平均帧时长。
@@ -23,6 +23,9 @@ export function createGovernor(renderer, opts = {}) {
     maxDrops = 3,
   } = opts;
 
+  // 隔帧配平时「一帧占几个刷新周期」是常态，16.7ms 的固定目标会把 25/33ms 的
+  // 正常节奏判成超时，一路砍到最低分辨率。由 boot 按当前倍数喂进真实预算。
+  let targetMs = target0;
   let dpr = cap;
   let slowStreak = 0;
   let fastStreak = 0;
@@ -52,8 +55,18 @@ export function createGovernor(renderer, opts = {}) {
     get mode() {
       return upscale ? 'up-down' : 'down-only';
     },
+    // 已经砍到最低分辨率：boot 的隔帧配平靠这个判断「降画质救不回来了，
+    // 该降帧率了」。
+    get atFloor() {
+      return dpr <= min + 1e-3;
+    },
     lock() {
       locked = true;
+    },
+    // 隔帧配平时把目标换成「倍数 × 刷新周期」，否则正常的 25/33ms 节奏会被
+    // 当成超时反复降档。
+    setTarget(ms) {
+      if (ms > 0) targetMs = ms;
     },
     unlock() {
       locked = false;

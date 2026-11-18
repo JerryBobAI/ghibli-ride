@@ -1,9 +1,9 @@
 // 统一启动器：探测 → 渲染器 → 相机/场景 → 共享管线 → 帧循环 → 自适应降档
 // 每个 demo 只需要实现 build(ctx) 返回场景与 update。
 import * as THREE from 'three';
-import { createPipeline } from './pipeline.js?v=20261125e';
+import { createPipeline } from './pipeline.js?v=20261134a';
 import { probeWebGL, showFallback } from './probe.js';
-import { createGovernor } from './quality.js';
+import { createGovernor } from './quality.js?v=20261134a';
 import { createPerfHud } from './perf.js?v=20261134o';
 import { RNG } from './rng.js';
 import { createNoise } from './noise.js';
@@ -38,6 +38,9 @@ export async function boot(options, build) {
     bloom: !params.has('nobloom'),
     grass: !params.has('nograss'),
   };
+  // `?noblur`：关掉全站的毛玻璃（见 site.css 末尾）。窗口合成那一段不归
+  // app 的帧节奏管，真机抖不抖只能靠这种单变量对照来分。
+  if (params.has('noblur')) document.body.classList.add('noblur');
 
   const renderer = new THREE.WebGLRenderer({
     antialias: false,
@@ -291,6 +294,147 @@ export async function boot(options, build) {
     }
   }
 
+  // ── 高刷屏奇偶配平（隔帧出画）────────────────────────────────────
+  // 120Hz 屏上 rAF 每 8.3ms 给一格，而这套场景一帧要 9~12ms：有的帧刚好挤进
+  // 一格（8.3ms 后呈现），有的挤不进（要等下一格 16.7ms），呈现间隔就在
+  // 8.3 / 16.7 之间来回跳——角标 FPS 读数很高（rAF 次数），画面却一顿一顿，
+  // 前飞时位移大、抖得最明显。**根因是节奏不齐，不是帧率不够**：60Hz 屏上
+  // 帧间隔恒为 16.7，所以看不出这个问题。
+  // 做法：给每帧留够 PACE_BUDGET_MS 的实际渲染预算，取能整除刷新周期的倍数
+  // 隔帧出画（120→60、144→72、165→55、240→80）。间隔恒等，运动就顺。
+  // **刷新周期必须持续盯着，不能只在启动时量一次**：用户实报「开头很稳，
+  // 十几秒后开始抖、而且更厉害」——ProMotion 是可变刷新率，画面稳定在 60fps
+  // 一段时间后，系统会把屏幕降到 60Hz 省电；这时启动时按 120 算的「隔一格」
+  // 就变成 30fps，抖得比不配平还厉害。所以每 1.5s 重估一次周期并重算倍数。
+  // 估计用 p5（最短的那批间隔）：负载高时回调会被推迟，中位数/均值都会偏大，
+  // 最短间隔一定等于屏幕周期。
+  //
+  // 另一半是**负载**：用户第二次实报「显示 120→60 但过一会还是抖，很明显」。
+  // 这是机器跑热后一帧塞不进 16.7ms。判据用**出画间距**（两次真正渲染之间的
+  // 时间），不用 rAF 间距——配平后一半回调是空跳，rAF 间距里本来就掺着它们，
+  // 拿它算会永远误报。
+  // 处理顺序是「先降画质、再降帧率」：先让 governor 按新的预算砍分辨率，
+  // 砍到底还超，才把倍数加一档（120→40fps / 25ms 预算，再不行 →30fps）。
+  // 干净的窗口连续 ~45s 才退一档，避免在临界点来回摆。
+  const PACE_BUDGET_MS = 12.5;
+  const noPace = params.has('nopace'); // 真机 A/B：隔帧 / 不隔帧
+  let paceDiv = 1;
+  let paceSkip = 0;
+  let paceHz = 0;
+  let paceLoad = 0;       // 负载加档 0..3，叠在周期算出的倍数上
+  let paceOverRun = 0;    // 连续超预算窗口
+  let paceSlackRun = 0;   // 连续「成本只占 div-1 格或更少」的窗口
+  let paceSpace = [];     // 出画间距样本（真渲染，不含空跳）
+  let paceCost = [];      // 渲染完到下一次回调的间隔（≈ 一帧成本，量化到周期）
+  let paceLast = null;    // 最近一个监视窗口的结论（QA 读）
+  let paceFrozen = false; // QA 用 force() 钉住，别让监视器又改回去
+  let rafLast = 0;
+  let rafWinT = 0;
+  let rafSamples = [];
+  let paceVote = 0;
+  let pacePeriod = 1000 / 60;
+  const paceDivFor = (period) =>
+    Math.max(1, Math.min(4, Math.ceil(PACE_BUDGET_MS / period) + paceLoad));
+  const paceApply = (div, period) => {
+    pacePeriod = period;
+    paceHz = Math.round(1000 / period);
+    paceDiv = div;
+    paceSkip = 0;
+    // 隔帧后一帧本来就该占 div 个周期：把 governor 的目标一起抬上去，否则
+    // 25/33ms 的**正常**节奏会被它当成超时，一路砍到最低分辨率。
+    governor.setTarget?.(Math.min(50, div * period));
+    perfHud?.setNote(div > 1
+      ? `隔帧 ${paceHz}→${Math.round(1000 / (div * period))}` : '');
+  };
+  // 每帧调用（丢帧那几次也要调——rAF 回调本身每次刷新都有，正好用来量周期）
+  const paceWatch = (now) => {
+    if (rafLast) {
+      const d = now - rafLast;
+      if (d >= 2 && d <= 120) rafSamples.push(d);
+      // 空跳回调前面的这段间隔 = 上一次渲染花了多少个周期（vsync 量化）
+      if (paceSkip > 0 && d >= 2 && d <= 250) paceCost.push(d);
+    }
+    rafLast = now;
+    if (!rafWinT) rafWinT = now;
+    if (now - rafWinT < 1500) return;
+    rafWinT = now;
+    const rs = rafSamples;
+    rafSamples = [];
+    const sp = paceSpace;
+    paceSpace = [];
+    const cs = paceCost;
+    paceCost = [];
+    if (rs.length < 30) return;
+    rs.sort((a, b) => a - b);
+    const est = rs[Math.floor((rs.length - 1) * 0.05)];
+    // 出画间距超没超：p75 过 1.35 倍预算就算没赶上（偶发一两帧不算）
+    sp.sort((a, b) => a - b);
+    const budget = paceDiv * pacePeriod;
+    const p75 = sp.length ? sp[Math.floor((sp.length - 1) * 0.75)] : 0;
+    const over = sp.length >= 20 && p75 > budget * 1.35;
+    // 超预算时**不采信**周期估计：回调被一帧的长渲染拖后，量出来的「周期」
+    // 其实是自己的成本（120Hz 上会误判成 60Hz），采信了就会把倍数降回去。
+    // 只有干净的窗口才允许更新周期——ProMotion 回落 60Hz 那种情况正好是干净的
+    // （隔帧的空回调不受影响，仍然准点到达）。
+    const period = over ? pacePeriod : est;
+    if (over) { paceOverRun++; } else { paceOverRun = 0; }
+    // 退档判据：一帧实际只花掉 div-1 格或更少（还有整格空余），才敢降一级。
+    // 不能用「间距低于预算」——配平后间距永远正好等于预算，看不出余量。
+    cs.sort((a, b) => a - b);
+    const costMs = cs.length ? cs[cs.length >> 1] : 0;
+    // 量到的是 vsync 量化的「几格」，不是连续值：一格成本会报成 1×周期。
+    // 所以余量判据取 div-0.5 格（半格以上的空余才算真的能降一级）。
+    const slack = cs.length >= 20 && costMs <= (paceDiv - 0.5) * pacePeriod;
+    if (slack) paceSlackRun++; else paceSlackRun = 0;
+    let forced = false;
+    // 这个项目的 governor 是锁死画质的（cap === min），atFloor 恒真——先降
+    // 画质、再降帧率的顺序对别的项目仍然成立，这里不挡。
+    paceLast = { period: +period.toFixed(2), budget: +budget.toFixed(1),
+      costMs: +costMs.toFixed(1), slack, over, nCost: cs.length,
+      slackRun: paceSlackRun, overRun: paceOverRun };
+    if (paceOverRun >= 2 && paceLoad < 3 && governor.atFloor) {
+      paceLoad++; paceOverRun = 0; forced = true;
+    } else if (paceSlackRun >= 4 && paceLoad > 0) {
+      paceLoad--; paceSlackRun = 0; forced = true;
+    }
+    const want = paceDivFor(period);
+    if (want === paceDiv) { paceVote = 0; return; }
+    // 周期变化要连续两窗确认（防显示器在两种刷新率之间来回切）；负载调整
+    // 本身已经是两个窗口以上的结论，直接生效。
+    if (forced || want === paceVote) {
+      paceVote = 0;
+      paceApply(want, period);
+    } else paceVote = want;
+  };
+  const measureRefresh = () => new Promise((resolve) => {
+    const ts = [];
+    const t0 = performance.now();
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      const d = [];
+      for (let i = 1; i < ts.length; i++) {
+        const v = ts[i] - ts[i - 1];
+        // 2ms 以下多半是同一次 vsync 里连发两帧的假间隔；250ms 以上是节流
+        if (v >= 2 && v <= 250) d.push(v);
+      }
+      d.sort((a, b) => a - b);
+      // 启动时取 p25（不是中位数）：启动那几帧浏览器有时还按 60Hz 派发，
+      // 中位数会被一半 16.7 的样本拉低档（120Hz 屏算出 60 → 不隔帧）。
+      // 样本不够（headless 不截图就不出帧）就按 60Hz 处理，行为同旧版。
+      resolve(d.length >= 6 ? d[Math.floor((d.length - 1) * 0.25)] : 16.7);
+    };
+    const tick = (t) => {
+      ts.push(t);
+      if (done) return;
+      if (t - t0 >= 260 && ts.length >= 6) { finish(); return; }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    setTimeout(finish, 400);
+  });
+
   // 撤加载屏的时机：等**首帧真正画完**。着色器编译、阴影贴图首渲、
   // 首帧的 mipmap/环境准备全发生在第一帧里；之前这里是建完场景就
   // `ready`，加载屏 0.7s 淡出的过程正好把「空白 → 首帧 → 首次阴影」
@@ -305,9 +449,16 @@ export async function boot(options, build) {
 
   function frame(now) {
     const raw = now - last;
+    // 刷新周期监视：丢帧那几次也要看（rAF 回调每次刷新都会来）
+    if (!noPace && !fcap && !paceFrozen) paceWatch(now);
     // 锁帧后按间隔丢帧。`last` 不推进，真正出帧时拿到的是完整间隔，
     // 所以 dt 与各处的帧时长统计都还是对的（角标会读成 30fps / 33ms）。
     if (fcLocked && raw < fcInterval - 1.5) return;
+    // 高刷屏隔帧出画，同理：`last` 不推进，出画那一次的 raw 是两个刷新周期。
+    if (paceSkip > 0) { paceSkip--; return; }
+    paceSkip = paceDiv - 1;
+    // 出画间距（给负载判据用）：配平后正常值 = paceDiv × 刷新周期
+    if (!noPace && !fcap && !paceFrozen && raw > 0 && raw < 200) paceSpace.push(raw);
     last = now;
     if (fcap && !fcLocked) frameCapWatch(now, raw);
     const dt = Math.min(raw / 1000, 0.05);
@@ -337,11 +488,28 @@ export async function boot(options, build) {
     setTimeout(() => {
       window.__ready = true;
     }, 500);
-  } else {
+  } else if (fcap) {
+    // 移动端已有「发热锁帧」，两套丢帧机制不叠着用
     renderer.setAnimationLoop(frame);
+  } else {
+    measureRefresh().then((period) => {
+      if (!noPace) paceApply(paceDivFor(period), period);
+      renderer.setAnimationLoop(frame);
+    });
   }
 
   window.__demo = { ctx, controller, pipeline, renderer, camera, scene, governor, perfHud };
+  // 隔帧配平的状态给 QA 读。headless 的刷新率（60Hz 或干脆不出帧）里量不出
+  // 高刷，所以丢帧逻辑本身要用 force() 验：帧间隔是否真的翻倍、dt 是否仍对。
+  // force() 会同时钉住监视器，否则 1.5s 后它又按实测周期改回去。
+  window.__pace = {
+    get hz() { return paceHz; },
+    get div() { return paceDiv; },
+    get load() { return paceLoad; },
+    get last() { return paceLast; },
+    force(n) { paceFrozen = true; paceApply(Math.max(1, n | 0), pacePeriod); return paceDiv; },
+    resume() { paceFrozen = false; },
+  };
   // 锁帧状态给 QA 脚本读。注意自然判定路径在桌面上验不出来：这台机器是 GPU
   // 受限，把 CPU 拖慢 8 倍 rAF 仍满帧，低帧只会在真机降频时出现。所以锁帧
   // 机制本身用 forceSlow() 验（帧间隔是否真的翻倍、dt 是否仍正确）。
