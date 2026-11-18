@@ -24,9 +24,24 @@
     // 吉卜力那张黎明城堡启动页在水下是错的世界。
     if (/(?:^|[?&])(shot|nosplash|sea)(?:[=&]|$)/.test(s)) {
       document.documentElement.classList.add('splash-skip');
+      return;
     }
+    // 从珊瑚海上浮回来：启动页不显示，但**必须留着 DOM**——它的 IIFE 是全页
+    // 唯一会建 AudioContext 的地方，而浏览器只允许在用户手势里起音频。
+    // 上浮转场的「轻触继续」就是那个手势，落地后调 __splash.dismiss()。
+    // 走 splash-skip 会 splash.remove() 并提前 return，__splash 根本不存在。
+    try {
+      if (sessionStorage.getItem('ghibli:sea-transition') === 'out') {
+        document.documentElement.classList.add('splash-hold');
+      }
+    } catch { /* 隐私模式没有 sessionStorage，退化成正常启动页 */ }
   })();
 </script>
+<style>
+  /* 上浮回来的那一页：启动页藏起来（但 DOM 留着给音频用），
+     整段加载过程由上层转场遮罩接管。写在 head 里是为了第一帧就不闪。 */
+  html.splash-hold .splash { display: none !important; }
+</style>
 <link rel="stylesheet" href="./src/site.css?v=20261121e">
 </head>
 <body>
@@ -1568,7 +1583,8 @@ body.is-underwater .climate-panel { display: none !important; }
       }, 2400);
     };
 
-    return { start, exit };
+    // state 只是给 QA 看的手把：'running' 说明音频真的在用户手势里解锁了
+    return { start, exit, get state() { return ctx ? ctx.state : 'none'; } };
   })();
 
   // ── 就绪 / 手势 / 过场 ──────────────────────────────────────
@@ -1640,6 +1656,7 @@ body.is-underwater .climate-panel { display: none !important; }
     get ready() { return ready; },
     get tapped() { return tapped; },
     get done() { return finished; },
+    get audio() { return sound.state; },
     dismiss() { engage(); },
   };
 })();
@@ -1649,6 +1666,6 @@ body.is-underwater .climate-panel { display: none !important; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261134c9"></script>
+<script type="module" src="./main.js?v=20261134d2"></script>
 </body>
 </html>
