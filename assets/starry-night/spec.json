@@ -1,0 +1,237 @@
+{
+  "name": "starry-night",
+  "ref": "/Users/baoxiehao/Downloads/a076abc72d7b97f8392c91ecf3360258.jpg",
+  "refNote": "梵高《星月夜》(1889, 油画 73.7x92.1cm)。不是照片——目标是「把画做成立体景」，保留笔触语言，不做写实夜景。",
+  "space": "night valley village under a swirling painted sky; open-air, ground plane to sky dome",
+  "subject": "swirling sky (primary) + flame-shaped cypress at left foreground + village with church spire at center + rolling dark hills",
+  "time": "night, moon at upper right (az +22deg, el +27deg), no sun",
+  "weather": "clear night; the 'clouds' are painted vortices, not meteorology",
+  "scale": {
+    "anchor": "church spire tip at 26 m above valley floor",
+    "houseHeight": "5.2-7.4 m to ridge, walls 3.2 m",
+    "cypress": "26 m tall, ~4.4 m base diameter (画中的柏树极细长，宽/高 ≈ 0.16)",
+    "viewRange": 420
+  },
+  "camera": {
+    "hFovDeg": 76,
+    "position": [
+      0,
+      16,
+      70
+    ],
+    "target": [
+      0,
+      11,
+      -10
+    ],
+    "aspect": 1.5,
+    "yawLimitDeg": 32,
+    "pitchRangeDeg": [
+      -8,
+      28
+    ],
+    "distRange": [
+      42,
+      140
+    ],
+    "portraitYawDeg": 9
+  },
+  "mood": "quiet ecstasy: cobalt ultramarine night, lemon-yellow light, olive-black foreground",
+  "interaction": "orbit + slow auto dolly sway; camera-input.md rules (base motion + decaying overlay offset)",
+  "sky": {
+    "plateAzDeg": [
+      -38,
+      38
+    ],
+    "plateElDeg": [
+      -26,
+      34
+    ],
+    "canvasAzDeg": [
+      -78,
+      78
+    ],
+    "canvasElDeg": [
+      -30,
+      64
+    ],
+    "vortices": [
+      {
+        "u": 0.42,
+        "v": 0.37,
+        "r": 0.15,
+        "spin": 1.0,
+        "ring": 0.62
+      },
+      {
+        "u": 0.665,
+        "v": 0.43,
+        "r": 0.1,
+        "spin": -0.85,
+        "ring": 0.52
+      },
+      {
+        "u": 0.775,
+        "v": 0.3,
+        "r": 0.055,
+        "spin": 0.75,
+        "ring": 0.45
+      },
+      {
+        "u": 0.3,
+        "v": 0.6,
+        "r": 0.08,
+        "spin": -0.55,
+        "ring": 0.38
+      }
+    ],
+    "stars": [
+      {
+        "u": 0.1,
+        "v": 0.075,
+        "size": 0.01
+      },
+      {
+        "u": 0.258,
+        "v": 0.062,
+        "size": 0.008
+      },
+      {
+        "u": 0.36,
+        "v": 0.045,
+        "size": 0.008
+      },
+      {
+        "u": 0.43,
+        "v": 0.092,
+        "size": 0.009
+      },
+      {
+        "u": 0.628,
+        "v": 0.14,
+        "size": 0.012
+      },
+      {
+        "u": 0.238,
+        "v": 0.205,
+        "size": 0.013
+      },
+      {
+        "u": 0.33,
+        "v": 0.335,
+        "size": 0.007
+      },
+      {
+        "u": 0.712,
+        "v": 0.2,
+        "size": 0.009
+      },
+      {
+        "u": 0.12,
+        "v": 0.47,
+        "size": 0.01
+      },
+      {
+        "u": 0.338,
+        "v": 0.52,
+        "size": 0.017
+      },
+      {
+        "u": 0.045,
+        "v": 0.44,
+        "size": 0.009
+      }
+    ],
+    "moon": {
+      "u": 0.872,
+      "v": 0.17,
+      "size": 0.066
+    }
+  },
+  "layout": {
+    "cypress": {
+      "x": -11.5,
+      "z": 26,
+      "height": 26,
+      "baseRadius": 2.6
+    },
+    "church": {
+      "x": 9,
+      "z": -14,
+      "spireHeight": 26
+    },
+    "village": {
+      "x": [
+        -42,
+        54
+      ],
+      "z": [
+        -46,
+        2
+      ],
+      "rows": 34
+    },
+    "hills": [
+      {
+        "z": -95,
+        "x": [
+          -700,
+          900
+        ],
+        "height": 30,
+        "tone": 0.24
+      },
+      {
+        "z": -150,
+        "x": [
+          -900,
+          900
+        ],
+        "height": 44,
+        "tone": 0.4
+      },
+      {
+        "z": -240,
+        "x": [
+          -1100,
+          1100
+        ],
+        "height": 58,
+        "tone": 0.54
+      }
+    ],
+    "groundZRange": [
+      -90,
+      120
+    ]
+  },
+  "light": {
+    "moonDir": [
+      0.38,
+      0.46,
+      -0.8
+    ],
+    "moonColor": [
+      0.95,
+      0.9,
+      0.7
+    ],
+    "moonIntensity": 1.8,
+    "skyFill": [
+      0.22,
+      0.3,
+      0.6
+    ],
+    "groundFill": [
+      0.05,
+      0.07,
+      0.12
+    ],
+    "fillIntensity": 1.6,
+    "windowColor": [
+      1.0,
+      0.72,
+      0.3
+    ]
+  }
+}

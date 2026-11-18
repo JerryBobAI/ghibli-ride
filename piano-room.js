@@ -51,7 +51,7 @@ export function createPianoRoom({ scene, camera, estate, mode = 'frame' }) {
   });
   const frameEl = document.createElement('iframe');
   // 墙上这幅是可交互的：点钢琴 → 就地自动演奏；点空白纸面 → 页面 postMessage 上来切全屏
-  frameEl.src = './assets/piano/piano.html?embed=1&noshadow=1&v=20261118c';
+  frameEl.src = './assets/piano/piano.html?embed=1&noshadow=1&v=20261118f';
   frameEl.setAttribute('allow', 'autoplay');
   Object.assign(frameEl.style, {
     width: '100%', height: '100%', border: '0',
@@ -193,7 +193,13 @@ export function createPianoRoom({ scene, camera, estate, mode = 'frame' }) {
       opacity: '0', transition: 'opacity .34s ease',
     });
     const fr = document.createElement('iframe');
-    fr.src = './assets/piano/piano.html?play=1&noshadow=1&v=20261118a';
+    // 墙上正在弹哪一首，全屏页就接着弹哪一首（曲子换场景不换）
+    let tune = '';
+    try {
+      const pw = frameEl.contentWindow.__pianoWall;
+      tune = pw?.tuneName || pw?.pickName?.() || '';   // 画里没弹过就随机挑一首
+    } catch { /* 还没加载完 */ }
+    fr.src = `./assets/piano/piano.html?noshadow=1&v=20261118f&${tune ? `tune=${encodeURIComponent(tune)}` : 'play=1'}`;
     fr.setAttribute('allow', 'autoplay');
     Object.assign(fr.style, {
       width: '100%', height: '100%', border: '0', display: 'block', background: 'transparent',

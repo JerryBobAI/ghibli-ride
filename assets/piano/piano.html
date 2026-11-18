@@ -5248,6 +5248,9 @@ ui = mountFigure({
     if (q.get('play') === '1') autoStart(() => playTune(TUNES[0]));
     if (q.has('tune')){ const t = TUNES.findIndex(x => x.zh === q.get('tune') || x.name.toLowerCase() === q.get('tune').toLowerCase());
       if (t >= 0) autoStart(() => playTune(TUNES[t])); }
+    /* 从游戏里点进来的自动开演（?play / ?tune）默认打乱连播：一曲终了接下一首，
+       不静下来。页面自带的连播开关仍然是关/循环/随机三档，这里只是给它换个默认值。 */
+    if ((q.get('play') === '1' || q.has('tune')) && !st.chain) st.chain = 2;
     if (q.has('xr')) st.xr = st.xrT = +q.get('xr') ? 1 : 0;
   },
   scene: scene,
@@ -5277,6 +5280,23 @@ xrMount(() => ui, () => '');
       stl.remove();
       return !!(el && el.closest && el.closest('#art'));
     };
+    /* 挂画模式默认「打乱连播」：点一下开演，一曲终了自动接下一首（不重复当前），
+       玩家在屋里待着琴声不断；每次点开的曲目随机，免得每次进屋都是同一首。 */
+    if (!ui.st.chain) ui.st.chain = 2;
+    let lastPick = -1;
+    const pickTune = () => {
+      const n = TUNES.length;
+      lastPick = (lastPick + 1 + Math.floor(Math.random() * (n - 1))) % n;
+      playTune(TUNES[lastPick]);
+    };
+    /* 宿主（piano-room.js）要知道画里此刻是哪一首：切全屏时按同一个曲名开演，
+       换场景不用换曲子。 */
+    window.__pianoWall = {
+      get tuneName(){ return curTune ? curTune.name : ''; },
+      get playing(){ return !!curTune && ui.st.pausedAt == null; },
+      get chain(){ return ui.st.chain; },
+      pickName(){ return TUNES[Math.floor(Math.random() * TUNES.length)].name; },
+    };
     document.addEventListener('pointerdown', (e) => {
       if (e.button) return;
       e.preventDefault();
@@ -5284,7 +5304,7 @@ xrMount(() => ui, () => '');
       if (hitArt(e.clientX, e.clientY)){
         if (ui.st.pausedAt != null) resumePlay();
         else if (curTune) pausePlay();
-        else playTune(TUNES[0]);
+        else pickTune();
       } else if (window.parent !== window){
         window.parent.postMessage({ type: 'piano:fullscreen' }, '*');
       }
