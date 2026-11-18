@@ -20,14 +20,40 @@
      写在 head 里是为了让 .splash 在第一帧之前就 display:none，别截进图里。 */
   (function () {
     var s = location.search;
-    if (/(?:^|[?&])(shot|nosplash)(?:[=&]|$)/.test(s)) {
+    // ?sea 也跳过：水下有自己的垂直深潜转场兼加载页（underwater/transition.js），
+    // 吉卜力那张黎明城堡启动页在水下是错的世界。
+    if (/(?:^|[?&])(shot|nosplash|sea)(?:[=&]|$)/.test(s)) {
       document.documentElement.classList.add('splash-skip');
+      return;
     }
+    // 从珊瑚海上浮回来：启动页不显示，但**必须留着 DOM**——它的 IIFE 是全页
+    // 唯一会建 AudioContext 的地方，而浏览器只允许在用户手势里起音频。
+    // 上浮转场的「轻触继续」就是那个手势，落地后调 __splash.dismiss()。
+    // 走 splash-skip 会 splash.remove() 并提前 return，__splash 根本不存在。
+    try {
+      if (sessionStorage.getItem('ghibli:sea-transition') === 'out') {
+        document.documentElement.classList.add('splash-hold');
+      }
+    } catch { /* 隐私模式没有 sessionStorage，退化成正常启动页 */ }
   })();
 </script>
-<link rel="stylesheet" href="./src/site.css?v=20261121f">
+<style>
+  /* 上浮回来的那一页：启动页藏起来（但 DOM 留着给音频用），
+     整段加载过程由上层转场遮罩接管。写在 head 里是为了第一帧就不闪。 */
+  html.splash-hold .splash { display: none !important; }
+  /* main.js 执行前（模块还在下载）页面只有 body 的深色底，从上一页满屏的
+     深海渐变切过来会闪一下黑。先用同一个渐变把底铺上，遮罩上来后同色无缝。 */
+  html.splash-hold body {
+    background: linear-gradient(0deg,
+      #ffe9c2 0%, #f7dcae 9%, #cfe2d6 20%, #7dc6d0 36%,
+      #2f93b4 56%, #12556f 77%, #061e2c 100%) fixed;
+  }
+</style>
+<link rel="stylesheet" href="./src/site.css?v=20261121g">
 </head>
 <body>
+<!-- 琴房里的 2D 钢琴：CSS3D 渲染层，由 piano-room.js 挂进去（见下方样式） -->
+<div id="css3d" aria-hidden="true"></div>
 <!-- 启动页：全屏吉卜力式黎明插画（纯 CSS/SVG，无图片请求）。
      自动播放策略只允许用户手势后出声，所以它同时是「轻触起飞」的入口：
      点一下 → 起风 + 五声音阶钟琴 + 和声垫，场景就绪后带过场淡出。
@@ -138,16 +164,16 @@
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.41 3.45L13.59 3.45L13.55 6.2L15 6.8L16.93 4.83L19.17 7.07L17.2 9L17.8 10.45L20.55 10.41L20.55 13.59L17.8 13.55L17.2 15L19.17 16.93L16.93 19.17L15 17.2L13.55 17.8L13.59 20.55L10.41 20.55L10.45 17.8L9 17.2L7.07 19.17L4.83 16.93L6.8 15L6.2 13.55L3.45 13.59L3.45 10.41L6.2 10.45L6.8 9L4.83 7.07L7.07 4.83L9 6.8L10.45 6.2Z"/><circle cx="12" cy="12" r="3.05"/></svg></span><span class="lbl">设置</span>
   </button>
 </div>
-<audio id="bgm" loop preload="auto">
+<audio id="bgm" loop preload="none">
   <source src="./assets/audio/11-sky-ride.m4a" type="audio/mp4">
   <source src="./assets/audio/11-sky-ride.ogg" type="audio/ogg">
 </audio>
 <!-- 起降各一段短 cue：巡航 BGM 不中断，只压低让位 -->
-<audio id="cue-land" preload="auto">
+<audio id="cue-land" preload="none">
   <source src="./assets/audio/11-landing-cue.m4a" type="audio/mp4">
   <source src="./assets/audio/11-landing-cue.ogg" type="audio/ogg">
 </audio>
-<audio id="cue-takeoff" preload="auto">
+<audio id="cue-takeoff" preload="none">
   <source src="./assets/audio/11-takeoff-cue.m4a" type="audio/mp4">
   <source src="./assets/audio/11-takeoff-cue.ogg" type="audio/ogg">
 </audio>
@@ -171,9 +197,44 @@
     <span class="ico ico-takeoff" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20V9"/><path d="M7.5 13.5 12 9l4.5 4.5"/><path d="M5 4h14"/></svg></span>
     <span class="lbl">降落</span>
   </button>
+  <!-- 潜水：整页切到 ?sea。两个世界各有一条 tonemap 曲线，合不到一个场景里；
+       跳转期间由垂直深潜转场盖住重建（约 2.6s），返回时再释放。 -->
+  <button class="hud-btn hud-dive" id="dive-btn" type="button" aria-label="潜入海底珊瑚礁" title="潜入海底">
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 8.2c1.7 0 1.7-1.5 3.4-1.5s1.7 1.5 3.4 1.5 1.7-1.5 3.4-1.5 1.7 1.5 3.4 1.5 1.7-1.5 3.4-1.5"/><path d="M12 10.6v7.6"/><path d="M8.4 14.8 12 18.4l3.6-3.6"/></svg></span>
+    <span class="lbl">潜水</span>
+  </button>
+  <!-- 翻书：走到琴房书桌前才出现（main.js 按距离显隐）。翻开的是 popup-books
+       书房（iframe 叠加层，本页世界原地挂起，不是 ?sea 那种整页跳转）。 -->
+  <button class="hud-btn hud-book" id="book-btn" type="button" aria-label="翻开书桌上的立体书" hidden>
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 6.4c-1.6-1.5-3.9-2-6.2-2v13c2.3 0 4.6.5 6.2 2 1.6-1.5 3.9-2 6.2-2v-13c-2.3 0-4.6.5-6.2 2z"/><path d="M12 6.4v13"/></svg></span>
+    <span class="lbl">翻开书</span>
+  </button>
   <button class="hud-btn hud-help" id="help-btn" type="button" aria-expanded="false" aria-controls="help-panel" aria-label="操作说明">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.4" r="0.95" fill="currentColor" stroke="none"/></svg></span>
     <span class="lbl">操作</span>
+  </button>
+</div>
+<!-- 书房覆盖层：popup-books 书房目录册整页装进 iframe。打开时主世界渲染
+     循环挂起（boot.js suspendLoop，WebGL 上下文保留），关闭即恢复——所以
+     没有 ?sea 那种转场/重建，进出都是一层 CSS 淡入淡出。src 首次打开才赋值，
+     之后保留：翻到一半合上书，再翻开还在那一页。 -->
+<div class="book-overlay" id="book-overlay" hidden>
+  <iframe class="book-frame" id="book-frame" title="popup-books 书房"></iframe>
+</div>
+<!-- 水下世界 HUD：进 ?sea 后 body 带 .is-underwater，飞行那套 HUD 全部隐藏，
+     只留这一条。手势说明必须常驻——水下没有可见提示的话，没人知道 ⌘/⌥+双指
+     是平移、QE 是升降，只能瞎试。 -->
+<div class="hud sea-hud" id="sea-hud" hidden>
+  <div class="sea-hint" role="note">
+    <span><b>拖动</b>环绕</span>
+    <span><b>⌘ / ⌥ + 双指</b>平移</span>
+    <span><b>滚轮</b>推拉</span>
+    <span><b>W A S D</b>移动</span>
+    <span><b>Q / E</b>升降</span>
+  </div>
+  <button class="hud-btn sea-surface-btn" id="sea-surface-btn" type="button" aria-label="浮出水面，回到天空">
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 15.6c1.7 0 1.7 1.5 3.4 1.5s1.7-1.5 3.4-1.5 1.7 1.5 3.4 1.5 1.7-1.5 3.4-1.5 1.7 1.5 3.4 1.5"/><path d="M12 12.4V4.2"/><path d="M8.4 7.8 12 4.2l3.6 3.6"/></svg></span>
+    <span class="lbl">浮出水面</span>
   </button>
 </div>
 <!-- 降落点选择：点「降落」时从按钮上方展开。只在空中出现——
@@ -635,6 +696,35 @@ input, textarea, [contenteditable] {
 .hud-mount.is-away .ico-on { display: inline-flex; }
 /* 人已经在地上：这颗按钮变绿边，提示「还能回去」 */
 .hud-mount.is-away { border-color: rgba(150,205,175,0.6); }
+/* 翻书：只在地面上、且站在琴房书桌前出现（main.js 按距离显隐）。
+   边色用书脊那套暗红，和起降/上下鸟区分。 */
+.hud-book { border-color: rgba(216,140,120,0.5); }
+.hud-book[hidden] { display: none; }
+/* 书房覆盖层：全屏 iframe。淡入带 2% 的缩放——纯 opacity 的出现读起来
+   像「闪一下」，带一点推进感才像「凑近书桌翻开书」。收起时反向。
+   iframe 自身背景不透明：加载完成的瞬间不会透出主世界。 */
+.book-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: #1a1512;
+  opacity: 0;
+  transform: scale(0.98);
+  transition: opacity 0.42s ease, transform 0.42s cubic-bezier(0.22, 0.8, 0.3, 1);
+  pointer-events: none;
+}
+.book-overlay.is-open {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.book-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: #1a1512;
+}
 /* 右下角常驻条：起降 + 说明，两颗一排。底部对齐，说明在右——手指/鼠标
    最后落的位置就是这两个高频道具。 */
 .hud-helpbar {
@@ -1329,6 +1419,88 @@ body.is-cine #scene { pointer-events: none; }
   }
   .hud-mode { bottom: 58px; }
 }
+
+/* ── 水下世界 HUD ────────────────────────────────────────────────
+   进 ?sea 后 body 带 .is-underwater：飞行那套 HUD 全隐藏，只留 #sea-hud。
+   用隐藏而不是删 DOM——返回天空时同一份标记还要接着用。 */
+body.is-underwater .hud-title,
+body.is-underwater .hud-actions,
+body.is-underwater .hud-helpbar,
+body.is-underwater .hud-climatebar,
+body.is-underwater .hud-mode,
+body.is-underwater .land-panel,
+body.is-underwater .help-panel,
+body.is-underwater .sound-panel,
+body.is-underwater .climate-panel { display: none !important; }
+
+.sea-hud {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + var(--sab));
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 13px;
+  pointer-events: none;
+  max-width: 94vw;
+}
+.sea-hud[hidden] { display: none; }
+/* 手势说明常驻：水下没有任何可见的操作提示，不写就只剩瞎试 */
+.sea-hint {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px 15px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(4, 26, 38, 0.44);
+  border: 1px solid rgba(190, 232, 244, 0.17);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: rgba(232, 246, 250, 0.8);
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.sea-hint b {
+  font-weight: 600;
+  color: #f2fbff;
+  margin-right: 5px;
+}
+.sea-surface-btn {
+  pointer-events: auto;
+  padding: 9px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(190, 232, 244, 0.34);
+  background: rgba(6, 34, 48, 0.56);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #eaf7fb;
+  font: inherit;
+  font-size: 12.5px;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sea-surface-btn:hover { background: rgba(10, 52, 70, 0.72); }
+.sea-surface-btn .ico svg { width: 15px; height: 15px; }
+@media (max-width: 720px) {
+  .sea-hint { font-size: 10.5px; gap: 4px 10px; padding: 7px 12px; }
+  .sea-hint span:nth-child(n + 4) { display: none; }
+}
+/* 琴房里的 2D 钢琴（piano-room.js）：CSS3D 层压在画布上、HUD 下。
+   不参与深度测试，所以只在相机站进琴房时由 JS 显示。 */
+#css3d {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  overflow: hidden;
+}
 </style>
 <script>
 /* 启动页：动画 + 声音 + 就绪等待。
@@ -1478,7 +1650,8 @@ body.is-cine #scene { pointer-events: none; }
       }, 2400);
     };
 
-    return { start, exit };
+    // state 只是给 QA 看的手把：'running' 说明音频真的在用户手势里解锁了
+    return { start, exit, get state() { return ctx ? ctx.state : 'none'; } };
   })();
 
   // ── 就绪 / 手势 / 过场 ──────────────────────────────────────
@@ -1550,6 +1723,7 @@ body.is-cine #scene { pointer-events: none; }
     get ready() { return ready; },
     get tapped() { return tapped; },
     get done() { return finished; },
+    get audio() { return sound.state; },
     dismiss() { engage(); },
   };
 })();
@@ -1559,6 +1733,23 @@ body.is-cine #scene { pointer-events: none; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261134b24"></script>
+<script type="module" src="./main.js?v=20261136c"></script>
+<script type="module">
+// 实验用：带 ?pose=music（或 estate-cam.js 里的其它机位）打开就直接站到那儿。
+// 世界是异步搭出来的，所以要等 __world.estate 就位再把机位脚本拉进来。
+(() => {
+  const pose = new URLSearchParams(location.search).get('pose');
+  if (!pose) return;
+  const t0 = performance.now();
+  const tick = async () => {
+    if (window.__world?.estate && window.__demo) {
+      await import('./tools/estate-cam.js');
+    } else if (performance.now() - t0 < 90000) {
+      setTimeout(tick, 250);
+    }
+  };
+  tick();
+})();
+</script>
 </body>
 </html>

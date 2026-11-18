@@ -444,6 +444,12 @@ export async function boot(options, build) {
     painted = true;
     requestAnimationFrame(() => requestAnimationFrame(() => {
       document.body.classList.add('ready');
+      // 首帧之后才去拉音频：BGM + 起降 cue 合计 2.2MB，标了 preload="none"
+      // 让浏览器别在首屏和世界资源抢带宽（弱网实测这一项占首屏的一大块）。
+      // 这时候拉，到用户点「轻触起飞」时通常已经缓冲好了。
+      for (const a of document.querySelectorAll('audio[preload="none"]')) {
+        try { a.load(); } catch {}
+      }
     }));
   };
 
@@ -466,6 +472,9 @@ export async function boot(options, build) {
     controller.update?.(elapsed, dt, ctx);
     syncSky();
     pipeline.render(dt);
+    // 出帧之后的钩子：CSS3D 这类「DOM 层跟随同一个相机」的渲染器要在
+    // WebGL 画完之后再画一遍，否则相机矩阵晚一帧、走动时会抖。
+    window.__afterFrame?.();
     reveal();
     governor.tick(raw);
     perfHud?.tick(raw, renderer, governor);
@@ -484,6 +493,7 @@ export async function boot(options, build) {
       controller.update?.(elapsed, 0, ctx);
       syncSky();
       pipeline.render(0);
+      window.__afterFrame?.();
     });
     setTimeout(() => {
       window.__ready = true;
@@ -498,7 +508,25 @@ export async function boot(options, build) {
     });
   }
 
-  window.__demo = { ctx, controller, pipeline, renderer, camera, scene, governor, perfHud };
+  // 书房（popup-books iframe 叠加层）打开期间挂起主循环：三处省——GPU 不再
+  // 出帧、controller 不积分、pipeline 不压 post。WebGL 上下文保留，恢复时
+  // 直接接回；dt 在 frame 里被 clamp 到 0.05，挂多久回来都不会跳变。
+  let suspended = false;
+  const suspendLoop = () => {
+    if (suspended || isCapture) return;
+    suspended = true;
+    renderer.setAnimationLoop(null);
+  };
+  const resumeLoop = () => {
+    if (!suspended) return;
+    suspended = false;
+    renderer.setAnimationLoop(frame);
+  };
+
+  window.__demo = {
+    ctx, controller, pipeline, renderer, camera, scene, governor, perfHud,
+    suspendLoop, resumeLoop,
+  };
   // 隔帧配平的状态给 QA 读。headless 的刷新率（60Hz 或干脆不出帧）里量不出
   // 高刷，所以丢帧逻辑本身要用 force() 验：帧间隔是否真的翻倍、dt 是否仍对。
   // force() 会同时钉住监视器，否则 1.5s 后它又按实测周期改回去。

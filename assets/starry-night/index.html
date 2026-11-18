@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>星月夜 · The Starry Night — three.js</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #101a3a; height: 100%; }
+  body {
+    -webkit-touch-callout: none; user-select: none; -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+    font-family: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+  }
+  canvas { display: block; touch-action: none; }
+
+  #loader {
+    position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 18px;
+    background: radial-gradient(ellipse at 50% 38%, #1d3268 0%, #0d1733 70%);
+    color: #e8eef8; transition: opacity 1.2s ease; letter-spacing: 0.18em;
+  }
+  #loader.hide { opacity: 0; pointer-events: none; }
+  #loader h1 { margin: 0; font-size: clamp(20px, 3.4vw, 34px); font-weight: 500; letter-spacing: 0.34em; }
+  #loader .sub { font-size: 12px; color: #93a7cf; letter-spacing: 0.30em; }
+  #barWrap { width: min(320px, 62vw); height: 3px; background: rgba(190,210,245,.16); overflow: hidden; }
+  #bar { height: 100%; width: 0%; background: linear-gradient(90deg, #6e94d2, #f1e7b6); transition: width .18s linear; }
+  #loadMsg { font-size: 12px; color: #7d93bd; letter-spacing: 0.12em; min-height: 1em; }
+
+  #title {
+    position: fixed; left: 50%; bottom: 8%; transform: translateX(-50%);
+    color: rgba(238,243,252,.82); text-align: center; pointer-events: none;
+    transition: opacity 2.4s ease; z-index: 5;
+    text-shadow: 0 1px 24px rgba(10,18,44,.9);
+  }
+  #title.hide { opacity: 0; }
+  #title .t { font-size: clamp(18px, 2.4vw, 28px); letter-spacing: 0.42em; }
+  #title .s { font-size: 11px; letter-spacing: 0.30em; color: rgba(190,208,240,.62); margin-top: 6px; }
+
+  #hint {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    color: rgba(206,222,248,.48); font: 12px/1.5 -apple-system, "PingFang SC", sans-serif;
+    letter-spacing: .06em; pointer-events: none; transition: opacity 1.2s; white-space: nowrap;
+  }
+  #hint.hide { opacity: 0; }
+  #hint .narrow { display: none; }
+  #hint .keys { display: block; margin-top: 3px; color: rgba(206,222,248,.32); font-size: 11px; }
+  /* 窄屏：换成短句 + 允许折行，否则会被裁掉右半或把最后一个字挤到第二行 */
+  @media (max-width: 560px) {
+    #hint {
+      white-space: normal; width: 90vw; text-align: center;
+      font-size: 11px; letter-spacing: .03em; line-height: 1.6;
+    }
+    #hint .wide { display: none; }
+    #hint .keys { display: none; }
+    #hint .narrow { display: inline; }
+    #title { bottom: 11%; }
+    #title .s { letter-spacing: .16em; font-size: 10px; }
+  }
+  #err {
+    position: fixed; top: 0; left: 0; color: #f88; font: 12px monospace;
+    white-space: pre-wrap; z-index: 99; pointer-events: none;
+  }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="loader">
+  <h1>星月夜</h1>
+  <div class="sub">THE STARRY NIGHT</div>
+  <div id="barWrap"><div id="bar"></div></div>
+  <div id="loadMsg">准备画布</div>
+</div>
+<div id="title"><div class="t">星月夜</div><div class="s">after Vincent van Gogh · 1889</div></div>
+<div id="hint"><span class="wide">拖拽 / 双指滑动转视角 · 滚轮单格推拉 · 捏合缩放 · ⌘⌥ + 双指平移 · 停手 1.2 秒自动归位</span><span class="keys">W A S D / ↑ ↓ ← → 推拉平移 · Q E 升降 · 空格 定住转台 · R 复位 · F 自由漫游 / Esc 返回</span><span class="narrow">单指拖转视角 · 双指捏合缩放 · 停手 1.2 秒自动归位</span></div>
+<div id="err"></div>
+<script>
+  window.onerror = (m, s, l) => { document.getElementById('err').textContent += m + ' @' + (s || '').split('/').pop() + ':' + l + '\n'; };
+  window.addEventListener('unhandledrejection', (e) => { document.getElementById('err').textContent += 'rejection: ' + e.reason + '\n'; });
+  const _ce = console.error.bind(console);
+  console.error = (...a) => { _ce(...a); document.getElementById('err').textContent += '[console.error] ' + a.map(x => String(x)).join(' ').slice(0, 300) + '\n'; };
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
