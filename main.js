@@ -4,9 +4,9 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261134p';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261134k';
-import { createPianoRoom } from './piano-room.js?v=pianoroom19';
-import { createStarryRoom } from './starry-room.js?v=pianoroom19';
-import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom19';
+import { createPianoRoom } from './piano-room.js?v=pianoroom20';
+import { createStarryRoom } from './starry-room.js?v=pianoroom20';
+import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 // 浅海珊瑚礁世界（从 threejs-underwater 搬入）：?sea 直达；两个世界靠整页跳转
@@ -1003,7 +1003,9 @@ boot(
     // 琴房西墙前的一块画，和场景共用同一个相机。走进屋里才会显示。
     const pianoArg = new URLSearchParams(location.search).get('piano');
     const pianoMode = ['stand', 'floor'].includes(pianoArg) ? pianoArg : 'frame';
-    const pianoRoom = createPianoRoom({ scene, camera, estate: world.estate, mode: pianoMode });
+    const pianoRoom = createPianoRoom({
+      scene, camera, estate: world.estate, mode: pianoMode, roomLamp,
+    });
     // 右墙那幅《星月夜》：静帧挂画，点进去是全屏实景
     const starryRoom = createStarryRoom({ scene, camera, estate: world.estate, renderer });
     // DOM 层（CSS3D 挂画）之后要跑的更新：后面还有人叠层渲染，先备好钩子
@@ -9353,7 +9355,9 @@ boot(
           roomLamp.position.set(_camFocus.x,
             Math.min(room.ceil - 1.0, room.floor + 2.2), _camFocus.z);
         }
-        roomLamp.intensity = 12 * roomW;
+        // 12 时灯离头顶只有半米，白衣服会直接爆成一片白（实测后背 255,250,216）；
+        // 7 是在主宅和琴房各拍过对照的档位，屋里照样暖亮、衣服留得住细节。
+        roomLamp.intensity = 7 * roomW;
         if (room && roomW > 1e-3) {
           const p0 = est.worldToSite(_camFocus.x, _camFocus.z);
           const p1 = est.worldToSite(_camGoal.x, _camGoal.z);
