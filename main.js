@@ -4,6 +4,7 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261134p';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
 import { buildWorld } from './world.js?v=20261134k';
+import { createPianoRoom } from './piano-room.js?v=pianoroom14';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 // 浅海珊瑚礁世界（从 threejs-underwater 搬入）：?sea 直达；两个世界靠整页跳转
@@ -994,6 +995,14 @@ boot(
     }
     const windmills = world.windmills;
     const flags = world.flags;
+
+    // ── 琴房里的 2D 钢琴（实验）──────────────────────────────
+    // colorfigures 的钢琴是一张 SVG 线稿，进不了 3D；用 CSS3D 把它当成立在
+    // 琴房西墙前的一块画，和场景共用同一个相机。走进屋里才会显示。
+    const pianoArg = new URLSearchParams(location.search).get('piano');
+    const pianoMode = ['stand', 'floor'].includes(pianoArg) ? pianoArg : 'frame';
+    const pianoRoom = createPianoRoom({ scene, camera, estate: world.estate, mode: pianoMode });
+    if (pianoRoom) window.__afterFrame = pianoRoom.update;
 
     // 近山的高度上界（m，可低于 0 = 不在山体里）。世界的地形函数 heightAt
     // 里**没有**这两层山——它们是独立的合并网格，所以「贴着地面飞」那套
