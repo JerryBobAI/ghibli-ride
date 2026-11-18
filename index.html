@@ -20,7 +20,9 @@
      写在 head 里是为了让 .splash 在第一帧之前就 display:none，别截进图里。 */
   (function () {
     var s = location.search;
-    if (/(?:^|[?&])(shot|nosplash)(?:[=&]|$)/.test(s)) {
+    // ?sea 也跳过：水下有自己的垂直深潜转场兼加载页（underwater/transition.js），
+    // 吉卜力那张黎明城堡启动页在水下是错的世界。
+    if (/(?:^|[?&])(shot|nosplash|sea)(?:[=&]|$)/.test(s)) {
       document.documentElement.classList.add('splash-skip');
     }
   })();
@@ -171,9 +173,31 @@
     <span class="ico ico-takeoff" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20V9"/><path d="M7.5 13.5 12 9l4.5 4.5"/><path d="M5 4h14"/></svg></span>
     <span class="lbl">降落</span>
   </button>
+  <!-- 潜水：整页切到 ?sea。两个世界各有一条 tonemap 曲线，合不到一个场景里；
+       跳转期间由垂直深潜转场盖住重建（约 2.6s），返回时再释放。 -->
+  <button class="hud-btn hud-dive" id="dive-btn" type="button" aria-label="潜入海底珊瑚礁" title="潜入海底">
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 8.2c1.7 0 1.7-1.5 3.4-1.5s1.7 1.5 3.4 1.5 1.7-1.5 3.4-1.5 1.7 1.5 3.4 1.5 1.7-1.5 3.4-1.5"/><path d="M12 10.6v7.6"/><path d="M8.4 14.8 12 18.4l3.6-3.6"/></svg></span>
+    <span class="lbl">潜水</span>
+  </button>
   <button class="hud-btn hud-help" id="help-btn" type="button" aria-expanded="false" aria-controls="help-panel" aria-label="操作说明">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.4" r="0.95" fill="currentColor" stroke="none"/></svg></span>
     <span class="lbl">操作</span>
+  </button>
+</div>
+<!-- 水下世界 HUD：进 ?sea 后 body 带 .is-underwater，飞行那套 HUD 全部隐藏，
+     只留这一条。手势说明必须常驻——水下没有可见提示的话，没人知道 ⌘/⌥+双指
+     是平移、QE 是升降，只能瞎试。 -->
+<div class="hud sea-hud" id="sea-hud" hidden>
+  <div class="sea-hint" role="note">
+    <span><b>拖动</b>环绕</span>
+    <span><b>⌘ / ⌥ + 双指</b>平移</span>
+    <span><b>滚轮</b>推拉</span>
+    <span><b>W A S D</b>移动</span>
+    <span><b>Q / E</b>升降</span>
+  </div>
+  <button class="hud-btn sea-surface-btn" id="sea-surface-btn" type="button" aria-label="浮出水面，回到天空">
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 15.6c1.7 0 1.7 1.5 3.4 1.5s1.7-1.5 3.4-1.5 1.7 1.5 3.4 1.5 1.7-1.5 3.4-1.5 1.7 1.5 3.4 1.5"/><path d="M12 12.4V4.2"/><path d="M8.4 7.8 12 4.2l3.6 3.6"/></svg></span>
+    <span class="lbl">浮出水面</span>
   </button>
 </div>
 <!-- 降落点选择：点「降落」时从按钮上方展开。只在空中出现——
@@ -1322,6 +1346,79 @@ body.is-cine #scene { pointer-events: none; }
   }
   .hud-mode { bottom: 58px; }
 }
+
+/* ── 水下世界 HUD ────────────────────────────────────────────────
+   进 ?sea 后 body 带 .is-underwater：飞行那套 HUD 全隐藏，只留 #sea-hud。
+   用隐藏而不是删 DOM——返回天空时同一份标记还要接着用。 */
+body.is-underwater .hud-title,
+body.is-underwater .hud-actions,
+body.is-underwater .hud-helpbar,
+body.is-underwater .hud-climatebar,
+body.is-underwater .hud-mode,
+body.is-underwater .land-panel,
+body.is-underwater .help-panel,
+body.is-underwater .sound-panel,
+body.is-underwater .climate-panel { display: none !important; }
+
+.sea-hud {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + var(--sab));
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 13px;
+  pointer-events: none;
+  max-width: 94vw;
+}
+.sea-hud[hidden] { display: none; }
+/* 手势说明常驻：水下没有任何可见的操作提示，不写就只剩瞎试 */
+.sea-hint {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px 15px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(4, 26, 38, 0.44);
+  border: 1px solid rgba(190, 232, 244, 0.17);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: rgba(232, 246, 250, 0.8);
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.sea-hint b {
+  font-weight: 600;
+  color: #f2fbff;
+  margin-right: 5px;
+}
+.sea-surface-btn {
+  pointer-events: auto;
+  padding: 9px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(190, 232, 244, 0.34);
+  background: rgba(6, 34, 48, 0.56);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #eaf7fb;
+  font: inherit;
+  font-size: 12.5px;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sea-surface-btn:hover { background: rgba(10, 52, 70, 0.72); }
+.sea-surface-btn .ico svg { width: 15px; height: 15px; }
+@media (max-width: 720px) {
+  .sea-hint { font-size: 10.5px; gap: 4px 10px; padding: 7px 12px; }
+  .sea-hint span:nth-child(n + 4) { display: none; }
+}
 </style>
 <script>
 /* 启动页：动画 + 声音 + 就绪等待。
@@ -1552,6 +1649,6 @@ body.is-cine #scene { pointer-events: none; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261134c6"></script>
+<script type="module" src="./main.js?v=20261134c9"></script>
 </body>
 </html>

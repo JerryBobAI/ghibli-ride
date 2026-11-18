@@ -6,8 +6,10 @@ import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261134o';
 import { buildWorld } from './world.js?v=20261134k';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
-// 浅海珊瑚礁世界（从 threejs-underwater 搬入）：?sea 直达，M1 骨架验收
+// 浅海珊瑚礁世界（从 threejs-underwater 搬入）：?sea 直达；两个世界靠整页跳转
+// 切换，过场是垂直深潜（underwater/transition.js），它同时充当水下的加载页。
 import { createSeaWorld } from './underwater/index.js?v=20261118g';
+import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261118a';
 import {
   CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt, viewFor,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
@@ -144,19 +146,83 @@ boot(
     // 两套 tonemap 曲线不同（Uchimura vs ACES），不能共用一条管线，
     // 否则 69 个提交标定出来的水下颜色会整体漂移。
     if (new URLSearchParams(location.search).has('sea')) {
-      const sea = createSeaWorld({ renderer });
+      // 遮罩必须在水下构建之前铺上：整段构建约 2.6s，没遮罩就是白屏。
+      // 从天空点「潜水」过来的话，上一页已经把遮罩推到满屏了，这边 instant
+      // 直接接住，不重播一遍入场动作。
+      // ?notrans 跳过转场（headless 对照构建耗用：遮罩的 blur 动画会和
+      // 分段构建抢 rAF，这不是真机现象，但做单变量对照时得能关掉）
+      const NOTRANS = new URLSearchParams(location.search).has('notrans');
+      const arrived = consumeTransition() === 'in';
+      const tr = NOTRANS
+        ? { show() { return this; }, setStage() { return this; }, exit() { return Promise.resolve(); }, dispose() {} }
+        : createDiveTransition('in', { instant: arrived });
+      tr.show();
+      document.body.classList.add('is-underwater');
+
+      const sea = createSeaWorld({
+        renderer,
+        // 映射到 0.02–0.96：开头留一点启动感，末尾留给「已就绪」
+        onStage: (label, frac) => tr.setStage(label, 0.02 + frac * 0.94),
+      });
       await sea.build();
       sea.expose();
+
       // boot 的 resize / 像素比变化都走 pipeline.setSize，包一层把水下带上
       const _setSize = ctx.pipeline.setSize.bind(ctx.pipeline);
       ctx.pipeline.setSize = (w, h) => { _setSize(w, h); sea.resize(w, h); };
       let lastT = 0;
       ctx.pipeline.render = () => sea.render(lastT);
+
+      // 水下 HUD：手势说明 + 《浮出水面》
+      const seaHud = document.getElementById('sea-hud');
+      if (seaHud) seaHud.hidden = false;
+      document.getElementById('sea-surface-btn')?.addEventListener('click', () => {
+        const up = createDiveTransition('out');
+        up.show();
+        up.setStage('正在上浮', 0.18);
+        markTransition('out');
+        // 先让上浮动作跑起来再跳，跨页时视觉是连续的
+        setTimeout(() => { location.href = new URL('./', location.href).href; }, 680);
+      });
+
+      tr.setStage('珊瑚海已就绪', 1);
+      // 手动画一帧再推走遮罩：boot 的帧循环在这之后才转起来，
+      // 少这一帧就会露出黑底
+      sea.render(0);
+      tr.exit();
+
       return {
         update: (t, dt) => { lastT = t; sea.update(t, dt); },
         resize: (w, h) => sea.resize(w, h),
         dispose: () => sea.dispose(),
       };
+    }
+
+    // ── 潜水入口 & 从水下上浮回来 ───────────────────────────────
+    // 两个世界走整页跳转（各自一条 tonemap 曲线、各自的世界构建），跳转这段
+    // 空窗由同一个垂直深潜遮罩接管：点下去先压下来再跳，落地页 instant 接住。
+    document.getElementById('dive-btn')?.addEventListener('click', () => {
+      const tr = createDiveTransition('in');
+      tr.show();
+      tr.setStage('正在下潜', 0.14);
+      markTransition('in');
+      setTimeout(() => { location.href = new URL('?sea', location.href).href; }, 700);
+    });
+    const arrivedFromSea = consumeTransition() === 'out';
+    if (arrivedFromSea) {
+      const up = createDiveTransition('out', { instant: true });
+      up.show();
+      up.setStage('正在浮出水面', 0.32);
+      // boot 首帧后才会加 body.ready：那时才说明天空真的画出来了。
+      // 20s 兜底：设备跑不动 / 抛异常时别让遮罩永久盖住画面。
+      const tUp = performance.now();
+      const waitReady = () => {
+        const done = document.body.classList.contains('ready');
+        if (!done && performance.now() - tUp < 20000) { requestAnimationFrame(waitReady); return; }
+        up.setStage('天空已就绪', 1);
+        setTimeout(() => up.exit(), 280);
+      };
+      requestAnimationFrame(waitReady);
     }
 
     // ── 阴影图降频 ───────────────────────────────────────────────
