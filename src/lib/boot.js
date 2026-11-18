@@ -300,6 +300,12 @@ export async function boot(options, build) {
     painted = true;
     requestAnimationFrame(() => requestAnimationFrame(() => {
       document.body.classList.add('ready');
+      // 首帧之后才去拉音频：BGM + 起降 cue 合计 2.2MB，标了 preload="none"
+      // 让浏览器别在首屏和世界资源抢带宽（弱网实测这一项占首屏的一大块）。
+      // 这时候拉，到用户点「轻触起飞」时通常已经缓冲好了。
+      for (const a of document.querySelectorAll('audio[preload="none"]')) {
+        try { a.load(); } catch {}
+      }
     }));
   };
 
