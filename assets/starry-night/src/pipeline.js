@@ -80,15 +80,24 @@ export function createPipeline(renderer, scene, camera) {
       uBloomAmt: { value: 0.5 },
       uTime: { value: 0 },
       uSat: { value: 1.06 },
+      // 显示空间对比：参考的分带跨度（天空 31→214、山 16→184、村 10→141）
+      // 比我们宽，缺的就是被 shoulder + 加色压平的中段
+      uContrast: { value: 1.14 },
       uVignette: { value: 0.26 },
       uCanvas: { value: 0.5 },
+      // 局部对比：实测参考画的相邻像素梯度是 11.8，我们只有 4.6——
+      // 笔触边界太软，整幅画读成一块平滑渐变而不是一刷一刷的油画。
+      // 1.5 px 半径的反锐化只拉开笔触边缘，不会像大半径那样出光晕
+      uLocal: { value: 0.62 },
+      uRes: { value: new THREE.Vector2(1, 1) },
     },
     vertexShader: FS_VERT,
     fragmentShader: /* glsl */`
       precision highp float;
       uniform sampler2D tScene;
       uniform sampler2D tBloom;
-      uniform float uExposure, uBloomAmt, uTime, uSat, uVignette, uCanvas;
+      uniform float uExposure, uBloomAmt, uTime, uSat, uVignette, uCanvas, uContrast, uLocal;
+      uniform vec2 uRes;
       varying vec2 vUv;
 
       // 保色软肩：knee 以下恒等（保留颜料本色），以上指数压到 ceil
@@ -116,6 +125,16 @@ export function createPipeline(renderer, scene, camera) {
         vec3 c = texture2D(tScene, vUv).rgb * uExposure;
         c += texture2D(tBloom, vUv).rgb * uBloomAmt;
 
+        // 反锐化用的邻域均值（1.5 px 半径，线性域）。只在显示空间做减法，
+        // 免得在 HDR 高光段被 shoulder 吃掉
+        vec2 tx = 1.5 / uRes;
+        vec3 nb = (
+          texture2D(tScene, vUv + vec2(tx.x, 0.0)).rgb
+          + texture2D(tScene, vUv - vec2(tx.x, 0.0)).rgb
+          + texture2D(tScene, vUv + vec2(0.0, tx.y)).rgb
+          + texture2D(tScene, vUv - vec2(0.0, tx.y)).rgb
+        ) * 0.25 * uExposure;
+
         // 暗角（线性域，tonemap 前）
         vec2 vc = vUv - 0.5;
         c *= 1.0 - dot(vc, vc) * uVignette;
@@ -128,6 +147,12 @@ export function createPipeline(renderer, scene, camera) {
 
         // sRGB 输出
         c = pow(max(c, 0.0), vec3(1.0 / 2.2));
+        vec3 nbD = pow(max(nb, 0.0), vec3(1.0 / 2.2));
+        c = clamp(c + (c - nbD) * uLocal, 0.0, 2.0);
+
+        // 显示空间对比：枢轴 0.44 略低于中灰——画里暗部要更沉、高光要更亮，
+        // 但中灰附近的云带不能被推亮
+        c = clamp((c - 0.44) * uContrast + 0.44, 0.0, 1.0);
 
         // 画布肌理 + 颗粒
         float tooth = canvasTooth(vUv) - 0.5;
@@ -144,6 +169,7 @@ export function createPipeline(renderer, scene, camera) {
   function setSize(w, h, pr) {
     const W = Math.max(2, Math.floor(w * pr)), H = Math.max(2, Math.floor(h * pr));
     rtScene.setSize(W, H);
+    compositeMat.uniforms.uRes.value.set(W, H);
     const hw = Math.max(2, W >> 1), hh = Math.max(2, H >> 1);
     for (const rt of bloomA) rt.setSize(hw, hh);
     scratch.setSize(hw, hh);

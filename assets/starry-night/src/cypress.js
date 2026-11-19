@@ -18,11 +18,20 @@ function cypressTexture(seed) {
       // 高光必须**按笔**随机：前几轮用平滑正弦脊线做受光，
       // 绕树一周只有 6 个 2.7m 宽的光带，整棵树读成抛光的石头。
       // 参考画是一根根亮蓝灰短笔，所以这里让约 1/4 的笔随机变亮。
-      const isHi = r.f() < 0.28 + (n - 0.5) * 0.24;
-      const coolHi = [84, 106, 128];                 // 天光冷蓝灰
-      const warmHi = [92, 60, 38];                   // 少量暖褐
+      const isHi = r.f() < 0.30 + (n - 0.5) * 0.22;
+      // 提亮不能用天光蓝：整株树会变成结霜的白斑。参考树的亮部是**深橄榄绿**，
+      // 冷蓝灰只留给极少数边缘受光
+      const coolHi = [72, 90, 84];
+      const warmHi = [92, 64, 38];                   // 少量暖褐
       const hi = r.f() < 0.15 ? warmHi : coolHi;
-      const core = [6 + 18 * fine, 12 + 30 * fine, 14 + 26 * fine];
+      // 底色抬一档：原来是 6..24 的近黑，整棵树读成一块抛光黑曜石。
+      // 参考树体 p50 #1c221d 是**带绿的深色**，不是纯黑
+      // 底色再抬一档：实测树体下部 p50 (19,26,31)，参考 (55,70,73)，整棵树读成
+      // 一块没有笔触的黑片。顶点色平均还要再乘 ~0.75，所以贴图端要更高
+      // 绿偏要收：核心原来是 G 比 B 高 4 级、比 R 高 12 级，整株树在满屏钴蓝里
+      // 读成一块橄榄绿苔藓。参考柏树实测 p50 (23,28,24) 是三通道几乎相等、
+      // 压在 village 暗部以下的近黑；我们的 (28,44,40) 高了 1.6 倍
+      const core = [18 + 32 * fine, 24 + 40 * fine, 22 + 38 * fine];
       const base = isHi
         ? core.map((c, i) => lerp(c, hi[i], 0.55 + 0.45 * fine))
         : core;
@@ -31,7 +40,9 @@ function cypressTexture(seed) {
     },
     // 长竖笔：笔触跨度要占贴图高度 10-25%，短笔在 1024 高的贴图上会糊成斑块
     dirAt: (u, v, r) => [Math.sin(v * 6 + u * 8) * 0.30 + (r.f() - 0.5) * 0.18, 1],
-    count: 5200, lenRange: [70, 190], widthRange: [2, 6], alpha: 0.9,
+    // 短一点、粗一点、密一点：原来的长细笔在树身上排成一列竖向亮条，
+    // 看上去像高光反射；参考画是一根根短促的火焰笔
+    count: 7400, lenRange: [38, 118], widthRange: [3, 9], alpha: 0.88,
   });
   return { canvas, normal: heightToNormal(height, 2.0) };
 }
@@ -43,7 +54,7 @@ function columnGeometry({ rings = 60, seg = 48, height = 26, radius = 3.4, seed 
   for (let i = 0; i < rings; i++) {
     const t = i / (rings - 1);
     // 火焰形：底宽 → 中上迅速收窄 → 顶收成尖。参考画的树身极细长（宽/高 ≈ 0.16）
-    const prof = (0.66 + 0.34 * Math.pow(1 - t, 0.55)) * Math.pow(1 - t, 0.45);
+    const prof = (0.66 + 0.34 * Math.pow(1 - t, 0.55)) * Math.pow(1 - t, 0.55);
     const lump = 0.78 + 0.36 * fbm(t * 4.2 + ph, 0.5, 3, seed);
     // 轮廓不能是光滑曲线：加两层高频让边缘碎成火苗的锯齿
     const rad = radius * prof * lump
@@ -54,7 +65,7 @@ function columnGeometry({ rings = 60, seg = 48, height = 26, radius = 3.4, seed 
     for (let j = 0; j < seg; j++) {
       const th = (j / seg) * Math.PI * 2 + t * 2.1;   // 轻微扭转
       const ridge = 1 + 0.44 * Math.sin(th * 5.0 + t * 5.5 + 2.2 * Math.sin(th * 2.0 + ph))
-        + 0.12 * Math.sin(th * 11.0 - t * 3.0);
+        + 0.13 * Math.sin(th * 11.0 - t * 3.0);
       const r = rad * ridge;
       verts.push(Math.cos(th) * r + swayX, y, Math.sin(th) * r + swayZ);
       uvs.push(j / seg, t);
@@ -78,9 +89,13 @@ function columnGeometry({ rings = 60, seg = 48, height = 26, radius = 3.4, seed 
   const moon = new THREE.Vector3(0.38, 0.46, -0.8).normalize();
   const nrm = g.attributes.normal;
   const cols = new Float32Array(nrm.count * 3);
+  const pos = g.attributes.position;
   for (let i = 0; i < nrm.count; i++) {
     const d = nrm.getX(i) * moon.x + nrm.getY(i) * moon.y + nrm.getZ(i) * moon.z;
-    const k = 0.40 + 0.80 * Math.max(0, d);
+    // 受光是一整片平滑渐变时，树身读成一把抛光的刀——表面必须有成片的明暗团块。
+    // 用顶点位置上的低频噪声把受光带打碎成一块块（这就是「一簇簇叶子」的体积感）
+    const patch = fbm(pos.getX(i) * 0.42 + 3.7, (pos.getY(i) + pos.getZ(i)) * 0.30, 3, 0x27);
+    const k = (0.60 + 0.55 * Math.max(0, d)) * (0.80 + 0.45 * patch);
     cols[i * 3] = k; cols[i * 3 + 1] = k; cols[i * 3 + 2] = k;
   }
   g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
@@ -121,6 +136,23 @@ export function buildCypress(scene, spec) {
     { h: cfg.height * 0.26, r: cfg.baseRadius * 0.70, dx: 0.70, dz: 1.20, lean: 0.70, seed: 17 },
     { h: cfg.height * 0.22, r: cfg.baseRadius * 0.76, dx: -1.35, dz: 0.85, lean: -1.00, seed: 37 },
   ];
+  // 外缘再插 12 根短火舌：单根旋转体的轮廓永远是光滑的，加粗噪声只会让它
+  // 肿成一串土豆。参考画的树缘是一簇簇小尖——靠一圈彼此重叠的短锥体才破得开
+  {
+    const rngT = RNG(0x7A11);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + rngT.f() * 0.45;
+      const dist = cfg.baseRadius * (0.25 + rngT.f() * 0.60);
+      tongues.push({
+        h: cfg.height * (0.18 + rngT.f() ** 1.1 * 0.66),
+        r: cfg.baseRadius * (0.30 + rngT.f() * 0.36),
+        dx: Math.cos(a) * dist,
+        dz: Math.sin(a) * dist,
+        lean: (rngT.f() - 0.5) * 1.8,
+        seed: 101 + i * 7,
+      });
+    }
+  }
   for (const t of tongues) {
     const m = new THREE.Mesh(columnGeometry({
       rings: 40, seg: 34, height: t.h, radius: t.r, seed: t.seed, lean: t.lean,

@@ -10,7 +10,7 @@
     "anchor": "church spire tip at 26 m above valley floor",
     "houseHeight": "5.2-7.4 m to ridge, walls 3.2 m",
     "cypress": "26 m tall, ~4.4 m base diameter (画中的柏树极细长，宽/高 ≈ 0.16)",
-    "viewRange": 420
+    "viewRange": 900
   },
   "camera": {
     "hFovDeg": 76,
@@ -25,14 +25,14 @@
       -10
     ],
     "aspect": 1.5,
-    "yawLimitDeg": 32,
+    "yawLimitDeg": 120,
     "pitchRangeDeg": [
-      -8,
-      28
+      -12,
+      46
     ],
     "distRange": [
-      42,
-      140
+      38,
+      320
     ],
     "portraitYawDeg": 9
   },
@@ -152,8 +152,8 @@
     "cypress": {
       "x": -11.5,
       "z": 26,
-      "height": 26,
-      "baseRadius": 2.6
+      "height": 40,
+      "baseRadius": 3.6
     },
     "church": {
       "x": 9,
@@ -169,14 +169,14 @@
         -46,
         2
       ],
-      "rows": 34
+      "rows": 38
     },
     "hills": [
       {
         "z": -95,
         "x": [
-          -700,
-          900
+          -1000,
+          1000
         ],
         "height": 30,
         "tone": 0.24
@@ -184,8 +184,8 @@
       {
         "z": -150,
         "x": [
-          -900,
-          900
+          -1200,
+          1200
         ],
         "height": 44,
         "tone": 0.4
@@ -193,16 +193,159 @@
       {
         "z": -240,
         "x": [
-          -1100,
-          1100
+          -1400,
+          1400
         ],
         "height": 58,
         "tone": 0.54
+      },
+      {
+        "z": 720,
+        "x": [
+          -1400,
+          1400
+        ],
+        "height": 46,
+        "tone": 0.42
+      },
+      {
+        "ring": true,
+        "az": 0.0,
+        "radius": 1300,
+        "x": [
+          -1500,
+          1500
+        ],
+        "height": 74,
+        "tone": 0.4,
+        "z": 0
+      },
+      {
+        "ring": true,
+        "az": 0.785398,
+        "radius": 1300,
+        "x": [
+          -1500,
+          1500
+        ],
+        "height": 74,
+        "tone": 0.4,
+        "z": 0
+      },
+      {
+        "ring": true,
+        "az": 1.570796,
+        "radius": 1300,
+        "x": [
+          -1500,
+          1500
+        ],
+        "height": 74,
+        "tone": 0.4,
+        "z": 0
+      },
+      {
+        "ring": true,
+        "az": 2.356194,
+        "radius": 1300,
+        "x": [
+          -1500,
+          1500
+        ],
+        "height": 74,
+        "tone": 0.4,
+        "z": 0
+      },
+      {
+        "ring": true,
+        "az": 3.141593,
+        "radius": 1300,
+        "x": [
+          -1500,
+          1500
+        ],
+        "height": 74,
+        "tone": 0.4,
+        "z": 0
+      },
+      {
+        "ring": true,
+        "az": 3.926991,
+        "radius": 1300,
+        "x": [
+          -1500,
+          1500
+        ],
+        "height": 74,
+        "tone": 0.4,
+        "z": 0
+      },
+      {
+        "ring": true,
+        "az": 4.712389,
+        "radius": 1300,
+        "x": [
+          -1500,
+          1500
+        ],
+        "height": 74,
+        "tone": 0.4,
+        "z": 0
+      },
+      {
+        "ring": true,
+        "az": 5.497787,
+        "radius": 1300,
+        "x": [
+          -1500,
+          1500
+        ],
+        "height": 74,
+        "tone": 0.4,
+        "z": 0
       }
     ],
     "groundZRange": [
       -90,
       120
+    ],
+    "hamlets": [
+      {
+        "x": -430,
+        "z": 175,
+        "rows": 8,
+        "radius": 30
+      },
+      {
+        "x": 470,
+        "z": 300,
+        "rows": 9,
+        "radius": 33
+      },
+      {
+        "x": -195,
+        "z": 402,
+        "rows": 6,
+        "radius": 22
+      },
+      {
+        "x": 640,
+        "z": -35,
+        "rows": 5,
+        "radius": 22
+      },
+      {
+        "x": 238,
+        "z": 548,
+        "rows": 7,
+        "radius": 26
+      },
+      {
+        "x": -352,
+        "z": 512,
+        "rows": 6,
+        "radius": 22
+      }
     ]
   },
   "light": {

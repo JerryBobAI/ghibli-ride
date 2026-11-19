@@ -54,6 +54,8 @@ export const PAL = {
   cream: hex(0xdfe3d8),     // 月晕内侧的奶白
   yellow: hex(0xe6cf4e),    // 星光/月盘
   white: hex(0xf2e793),
+  // 云带里的土黄/橄榄笔触：参考画那条「奶白气流」其实一半是奶油、一半是卡其
+  khaki: hex(0xa89a66),
   olive: hex(0x3d4424),
   oliveDark: hex(0x151b16), // 前景灌木实测 #151b16
   cypress: hex(0x191f1b),   // 柏树暗部实测
@@ -123,8 +125,10 @@ export function skyColor(u, v, vortices) {
     c = mix3(c, PAL.pale, Math.exp(-((r / (vo.r * 0.30)) ** 2)) * 0.55);
   }
 
-  // 地平线压暗（村庄之后压得更深）
-  c = mix3(c, PAL.deep, smoothstep(0.62, 0.95, v) * 0.55);
+  // 地平线压暗：原来的 0.62-0.95 起点在地平线**以下**（v=0.66 才是 el=0），
+  // 于是地平线以上那 10° 几乎没被压过——画面上就是一条横贯的奶白薄雾带。
+  // 参考画的地平线一带是深钴蓝，云带在它上方十几度
+  c = mix3(c, PAL.deep, smoothstep(0.48, 0.68, v) * 0.62);
 
   // 提饱和：实测参考的天空更「钴」（同明度下蓝端更高），灰度感是笔触叠色造成的
   const lum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
