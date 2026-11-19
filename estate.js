@@ -867,7 +867,10 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     for (const q of PLAQUES) {
       const bw = 0.62 * q.text.length + 0.5;
       H.setClass(CLS.wood);
-      boxL(bw, 0.6, 0.09, q.x, ESTATE_Y + q.y, q.z, 0x54402e);
+      // 牌板必须跟字面一起转 ry：boxL 把 ry 写死成 0，板厚永远落在 Z 轴上。
+      // 南向的三块（ry=π）看不出问题，但朝东/朝西的琴房与游戏厅就成了
+      // 一片 0.09m 的垂直薄刃插在字面正中——正对看是一根挡住字的黑柱。
+      H.box(B, bw, 0.6, 0.09, q.x, ESTATE_Y + q.y, q.z, q.ry, 0x54402e);
       const scale = 110;                          // px / m
       const cv = document.createElement('canvas');
       cv.width = Math.round(bw * scale);
