@@ -7,7 +7,7 @@ import {
   FRUIT_TREES, WATER_TOWER, estateBlocked,
   estateTopAtSite, estateContains, estateRoomAt, estateFloorAt, slideAlongWalls,
   WALL_T, BUILDING_OPENINGS,
-} from './estate-data.js?v=20261135b';
+} from './estate-data.js?v=20261135c';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 7, 5);
@@ -680,7 +680,9 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       // 院子侧外廊：x=78..80，y=52..64。柱子随层高加长到 4.6m。
       H.setClass(CLS.wood);
       boxL(2.0, 0.3, 12, 79, base + 0.35, cy, P.bark);
-      for (const y of [53, 58, 63]) {
+      // 柱子让开门轴：原来中间那根就立在 y=58 的门洞正前方，既挡着门匾的
+      // 「戏」字，也把上台阶的动线堵了一半。改成门两侧各半跨，门框居中。
+      for (const y of [53, 55.8, 60.2, 63]) {
         boxL(0.24, 4.6, 0.24, 78.2, base + 0.35 + 2.3, y, P.barkDark);
       }
       boxL(0.18, 0.16, 12, 78.2, base + 4.98, cy, P.barkDark);
@@ -960,14 +962,16 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
   // 牌板进顶点色批次；字面是独立 plane（批次几何吃不到贴图），canvas
   // 写楷体字。字体走系统楷体栈，缺楷体的平台回退 serif——匾额不值得
   // 为它挂 webfont。坐标全是 site 坐标 + ESTATE_Y 上的标高，与批次一致。
-  // 挂点按 BUILDING_OPENINGS 的门洞算：洞顶 +0.5，墙外表面外浮 0.06。
+  // 挂点按 BUILDING_OPENINGS 的门洞算：**洞顶 + 檐口带/门楣之上**。
+  // 洞顶 = 墙底 + op.h：主宅 0.8+4.0=4.8、琴房/游戏厅 0.6+3.2=3.8、
+  // 工坊 0.6+3.4=4.0。匾板高 0.6，中心取「洞顶 +0.7」刚好整块浮在洞口上，
+  // 主宅再让过 0.4 高的门楣带（5.0~5.4）。改门洞高度时这里必须跟着动，
+  // 否则匾下沿会横在门洞空腔里（7ac07da 抬高门洞后就是这么埋进去 0.5m 的）。
   const PLAQUES = [
-    { text: '主宅', x: 55, z: 5.94, y: 4.6, ry: Math.PI },          // 前门朝南
-    { text: '琴房', x: 26.06, z: 59, y: 3.9, ry: Math.PI / 2 },     // 东门朝东
-    { text: '游戏厅', x: 79.94, z: 58, y: 3.9, ry: -Math.PI / 2 },  // 西门朝西
-    // 工坊是单坡顶、前檐垂得低（南缘下缘 ≈3.94），洞顶 3.6 到檐下只有
-    // 0.34m——匾下移嵌进门楣带，顶部 0.08 藏进檐板后面，字区刚好露出
-    { text: '工坊', x: 28, z: 103.94, y: 3.77, ry: Math.PI },       // 南门朝南
+    { text: '主宅', x: 55, z: 5.94, y: 5.75, ry: Math.PI },         // 前门朝南
+    { text: '琴房', x: 26.06, z: 59, y: 4.5, ry: Math.PI / 2 },     // 东门朝东
+    { text: '游戏厅', x: 79.94, z: 58, y: 4.5, ry: -Math.PI / 2 },  // 西门朝西
+    { text: '工坊', x: 28, z: 103.94, y: 4.5, ry: Math.PI },        // 南门朝南
     { text: '洗车间', x: 53, z: 105.94, y: 2.2, ry: Math.PI },      // 棚前脸无门洞
   ];
   function buildPlaques() {

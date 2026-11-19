@@ -135,12 +135,31 @@ const building = (id, name, x, y, w, d, wallH, roofH, roof, top, floor, ceil,
 // 2026-11-19：庭院建筑按城堡的石造语言重做——楼层层高整体抬高，
 // 主宅 1F 净高 7.6 / 2F 4.8（原 6.1 / 3.7），其余各栋也各抬 1.2~1.6m。
 // top / ceil 跟着几何一起改，别只改 estate.js（走路限高与飞行净空都读这里）。
+// wallH = 檐口/墙顶标高（相对台基），roofH = 屋面从檐口再升多少（脊 = wallH+roofH）；
+// 这两个字段运行时没人读，只有测试拿它验「数据对得上几何」，也必须跟着几何走。
 export const BUILDINGS = Object.freeze([
-  building('main', '主宅', 29, 6, 52, 28, 13.75, 5.8, 'slate', ESTATE_Y + 22.7, 0.8, 8.4),
-  building('music', '琴房', 12, 52, 14, 14, 5.8, 6.2, 'tile', ESTATE_Y + 15.0, 0.6, 6.2),
-  building('game', '游戏厅', 80, 52, 26, 12, 5.2, 2.6, 'blue', ESTATE_Y + 9.8, 0.6, 5.6),
-  building('workshop', '工坊', 18, 104, 20, 10, 4.4, 1.8, 'shed', ESTATE_Y + 9.2, 0.6, 4.8),
-  building('carwash', '洗车间', 46, 106, 14, 9, 5.4, 0, 'canopy', ESTATE_Y + 5.7, 0.14, 5.2, true),
+  // 檐 0.8+7.6+0.35+4.8+0.45 = 14.0，屋面 RISE 6.6（脊 20.6），顶取烟囱帽 22.7
+  building('main', '主宅', 29, 6, 52, 28, 14.0, 6.6, 'slate', ESTATE_Y + 22.7, 0.8, 8.4),
+  // 墙 0.6~6.4，锥顶高 7.4（尖 + 宝顶到 15.0）
+  building('music', '琴房', 12, 52, 14, 14, 6.4, 7.4, 'tile', ESTATE_Y + 15.0, 0.6, 6.2),
+  // 墙 0.6~5.8，双坡 rise 2.8（脊 8.6），顶取烟囱帽 9.8
+  building('game', '游戏厅', 80, 52, 26, 12, 5.8, 2.8, 'blue', ESTATE_Y + 9.8, 0.6, 5.6),
+  // 墙 0.6~5.0；单坡顶，从檐口再抬约 1.2（脊 ≈6.2），顶取烟囱帽 9.2
+  building('workshop', '工坊', 18, 104, 20, 10, 5.0, 1.2, 'shed', ESTATE_Y + 9.2, 0.6, 4.8),
+  // 开敞雨棚：柱 5.2，棚顶 5.35；无屋面
+  building('carwash', '洗车间', 46, 106, 14, 9, 5.35, 0, 'canopy', ESTATE_Y + 5.7, 0.14, 5.2, true),
+]);
+
+// 室外抬高的可走面（site 矩形 + 相对台基的高度）。几何在 estate.js 里，
+// 走路高度读这里：主宅后露台 0.7+0.15、前门廊台 0.18+0.175、前后各两级踏步。
+// 漏了这张表，出后门就是一脚踩进 0.85m 深的石台（人陷进去只露上半身）。
+export const PLATFORMS = Object.freeze([
+  { id: 'main-rear-terrace', x0: 49, x1: 61, y0: 34, y1: 38, top: 0.85 },
+  { id: 'main-rear-step-1', x0: 53, x1: 57, y0: 38.1, y1: 38.7, top: 0.55 },
+  { id: 'main-rear-step-2', x0: 53, x1: 57, y0: 38.6, y1: 39.2, top: 0.35 },
+  { id: 'main-porch', x0: 47, x1: 63, y0: 3.6, y1: 6.2, top: 0.355 },
+  { id: 'main-porch-step-1', x0: 51, x1: 59, y0: 2.95, y1: 3.65, top: 0.2 },
+  { id: 'main-porch-step-2', x0: 51, x1: 59, y0: 3.5, y1: 4.2, top: 0.4 },
 ]);
 
 // 外墙厚：几何做成四片墙（原先是一整块实心盒子），碰撞也按这个厚度算墙带。
@@ -314,7 +333,15 @@ export function estateFloorAt(x, z) {
   for (const b of BUILDINGS) {
     if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.d) return b.floor;
   }
-  return null;
+  // 建筑外：室外平台（露台/门廊/踏步）。多块重叠时取最高那块——踏步压在
+  // 台面上也不会把人拽回低处。
+  let top = null;
+  for (const q of PLATFORMS) {
+    if (p.x >= q.x0 && p.x <= q.x1 && p.y >= q.y0 && p.y <= q.y1) {
+      top = top == null ? q.top : Math.max(top, q.top);
+    }
+  }
+  return top == null ? null : ESTATE_Y + top;
 }
 
 export function estateBlocked(x, z) {

@@ -37,7 +37,7 @@ const OUT = path.resolve(ROOT, argOf('--out') ?? 'dist');
 const FORCE = argv.includes('--force');
 
 // 开发用的东西不发布。顶层目录按名字排除，散落的文件按后缀/文件名排除。
-const SKIP_TOP = new Set(['.git', '.claude', 'certs', 'node_modules', 'docs', 'tools', 'dist', 'popup-books']);
+const SKIP_TOP = new Set(['.git', '.claude', '.gstack', 'certs', 'node_modules', 'docs', 'tools', 'dist', 'popup-books']);
 const skipFile = (name) =>
   name === '.DS_Store' || name.endsWith('.md') || name === 'package.json' || name === 'package-lock.json';
 
@@ -71,6 +71,16 @@ if (existsSync(OUT)) {
 await mkdir(OUT, { recursive: true });
 
 // ── 2. 本项目运行时文件 ──────────────────────────────────────────
+// 先卡一道 three：``vendor/three/build/`` 被全局 `.gitignore` 的 `build/`
+// 规则排除，**仓库里没有它**。新机器 / worktree / CI 上直接跑本脚本，
+// 产物会缺 three.module.js、importmap 404、整站全黑——而且不报错。
+const THREE_ENTRY = path.join(ROOT, 'vendor/three/build/three.module.js');
+if (!existsSync(THREE_ENTRY)) {
+  console.error('✗ 找不到 vendor/three/build/three.module.js。');
+  console.error('  该目录在本机被全局 .gitignore 的 build/ 规则排除，不在仓库里：');
+  console.error('    npm i three   # 或从发布包解出，放到 vendor/three/build/');
+  process.exit(1);
+}
 // 逐个顶层条目拷，不整体拷 ROOT：dist 就在 ROOT 里面，fs.cp 拒绝把目录拷进
 // 自己的子目录。逐条拷顺带把顶层排除写在一处。
 const entries = await readdir(ROOT, { withFileTypes: true });
@@ -78,7 +88,7 @@ for (const e of entries) {
   if (SKIP_TOP.has(e.name) || skipFile(e.name)) continue;
   await cp(path.join(ROOT, e.name), path.join(OUT, e.name), {
     recursive: true,
-    dereference: true,        // vendor/three/build 是链接，跟进去
+    dereference: true,        // popup-books 这类被 .gitignore 排除的链接要跟进去
     filter: (src) => !skipFile(path.basename(src)),
   });
 }
