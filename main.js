@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261136e';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261136f';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261136d';
+import { buildWorld } from './world.js?v=20261136e';
 import { createPianoRoom } from './piano-room.js?v=pianoroom20';
 import { createStarryRoom } from './starry-room.js?v=pianoroom21';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -15,7 +15,7 @@ import { createSeaWorld } from './underwater/index.js?v=20261118g';
 import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261118d';
 // 琴房书桌（popup-books 书房的入口）：只要 site 坐标和交互半径，纯数据
 // 模块直接 import，不经过 world.estate（那要到构建完才有）。
-import { BOOK_DESK } from './estate-data.js?v=20261135c';
+import { BOOK_DESK } from './estate-data.js?v=20261135d';
 import {
   CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt, viewFor,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
@@ -147,6 +147,24 @@ boot(
   async (ctx) => {
     const { scene, camera, renderer, rng } = ctx;
 
+    // ── 潜水 / 浮出：整页跳转 ─────────────────────────────────────
+    // 只动 `sea` 这一位，其余查询串原样带过去。早先直接 `new URL('?sea', …)`
+    // 是把整个 search 换掉：?quality / ?seed / ?season 落一次水就丢了，
+    // 回来还得照原样再敲一遍。sea 用 `=1` 而不是裸 ?sea —— URLSearchParams
+    // 没有「只有键」的写法，而消费方一律用 has('sea')，两者等价。
+    let jumping = false;
+    const jumpTo = (sea) => {
+      if (jumping) return;                       // 连点两下别叠两条转场
+      jumping = true;
+      const u = new URL(location.href);
+      if (sea) u.searchParams.set('sea', '1');
+      else u.searchParams.delete('sea');
+      u.hash = '';
+      location.href = u.href;
+      // 跳转真被拦下（少见）时别把按钮永久锁死
+      setTimeout(() => { jumping = false; }, 2500);
+    };
+
     // ── 水下世界直达（M1）────────────────────────────────────────
     // ?sea 只建珊瑚礁，飞行世界整段跳过。渲染路径换成水下自己的后处理：
     // 两套 tonemap 曲线不同（Uchimura vs ACES），不能共用一条管线，
@@ -192,7 +210,7 @@ boot(
         // instant 满屏接上，看到的就是「上滑到白条刚露头就卡住」。
         // 到位后跳过去，两边都是满屏静帧，接力是无缝的。
         const lead = matchMedia('(prefers-reduced-motion: reduce)').matches ? 520 : 1160;
-        setTimeout(() => { location.href = new URL('./', location.href).href; }, lead);
+        setTimeout(() => { jumpTo(false); }, lead);
       });
 
       tr.setStage('珊瑚海已就绪', 1);
@@ -219,7 +237,7 @@ boot(
       // 同「浮出水面」：等遮罩滑到位（1.05s + 起跑的双 rAF）再跳，别把动画
       // 从中间切断。水下的构建比天空短，落地页这一段由它自己的遮罩接着。
       const lead = matchMedia('(prefers-reduced-motion: reduce)').matches ? 520 : 1160;
-      setTimeout(() => { location.href = new URL('?sea', location.href).href; }, lead);
+      setTimeout(() => { jumpTo(true); }, lead);
     });
     const arrivedFromSea = consumeTransition() === 'out';
     if (arrivedFromSea) {

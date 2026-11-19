@@ -45,7 +45,10 @@ const GZIP_EXT = new Set([
   '.html', '.js', '.mjs', '.css', '.json', '.webmanifest', '.svg', '.gltf',
 ]);
 // 每请求现压 main.js（620KB）要几十毫秒，按 mtime 缓存压缩结果。
-const gzCache = new Map();   // full -> { mtimeMs, gz }
+// 键里带 size：只认 mtime 的话，`cp -p` / `rsync -p` / git checkout 把文件
+// 换掉但保留了旧时间戳时，会一直发上一次的压缩包——改了的 JS 不生效，
+// 而且两边都是 200，看不出来。
+const gzCache = new Map();   // full -> { mtimeMs, size, gz }
 
 createServer(async (req, res) => {
   try {
@@ -71,10 +74,10 @@ createServer(async (req, res) => {
     if (wantsGzip) {
       const hit = gzCache.get(full);
       let gz;
-      if (hit && hit.mtimeMs === st.mtimeMs) gz = hit.gz;
+      if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) gz = hit.gz;
       else {
         gz = gzipSync(payload, { level: 6 });
-        gzCache.set(full, { mtimeMs: st.mtimeMs, gz });
+        gzCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, gz });
       }
       payload = gz;
       headers['Content-Encoding'] = 'gzip';

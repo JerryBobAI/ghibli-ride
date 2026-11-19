@@ -11,7 +11,7 @@ import { buildYardGrass } from './yardGrass.js?v=20261130e';
 import {
   estateGroundAt, estateAt, estateSkirtAt, SKIRT,
   estateContains, terraceHeightAt,
-} from './estate-data.js?v=20261135c';
+} from './estate-data.js?v=20261135d';
 import { buildEstate } from './estate.js?v=20261135e';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给

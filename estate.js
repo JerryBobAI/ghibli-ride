@@ -7,7 +7,7 @@ import {
   FRUIT_TREES, WATER_TOWER, estateBlocked,
   estateTopAtSite, estateContains, estateRoomAt, estateFloorAt, slideAlongWalls,
   WALL_T, BUILDING_OPENINGS,
-} from './estate-data.js?v=20261135c';
+} from './estate-data.js?v=20261135d';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 7, 5);
