@@ -41,6 +41,9 @@ const P = {
   // 树
   bark: 0x7a5b41, barkDark: 0x5d4532,
   leafA: 0x5f9c4a, leafB: 0x477f3e, leafC: 0x7cb45c, leafD: 0x63994d, leafE: 0x8cbf63,
+  // 秋（西侧秋谷的林子）：同一套模板换叶色板——金橙/橙红/杏黄/深红/杏铜。
+  // 饱和度压在 filmic 中间调（与绿板同幅度），太艳会被高光压平成一片橙。
+  leafF: 0xd88f35, leafG: 0xc2603a, leafH: 0xe3b34f, leafI: 0xa84a30, leafJ: 0xd9a04e,
   water: 0x8fc0d6, waterEdge: 0xc9e3ea,
   road: 0xc9b28c, roadEdge: 0xb09a78,
   mist: 0xf2f8fc, flag: 0xd8563f,
@@ -77,6 +80,13 @@ const LAKE = { x: -1500, z: 1000 };
 // 飞行边界的谷地圆（main.js BEYOND）以 VALLEY 为圆心，半径必须 ≤ 山墙内缘。
 const VALLEY = { x: 5450, z: -650 };
 const VLAKE = { x: 5620, z: -410 };   // 谷心东南的小湖
+// 西侧秋谷：垭口对面（主圆西侧对称方位）的第二个圈外世界——丘顶白城堡 +
+// 满坡秋林（新天鹅堡秋景的吉卜力化）。与 VALLEY 同构：高度场只管谷底与
+// 过渡带，围山墙是独立 peak() 网格，飞行边界的西侧圆（main.js BEYOND_W）
+// 以 WEST 为圆心，半径必须 ≤ 山墙内缘。
+const WEST = { x: -5410, z: 650 };
+const WHILL = { x: -5210, z: 590 };   // 城堡丘：圆心偏垭口一侧，进门正面见堡
+const WGAP_A = Math.atan2(WEST.z, WEST.x);   // 垭口方位（原点→西心）
 // 垭口方位（以谷心为原点、朝主世界方向）：atan2(650, -5450) ≈ 3.02
 const VGAP_A = 3.02;
 const RIVER = [
@@ -142,6 +152,22 @@ export function heightAt(x, z) {
     vh = vh * (1 - vlb) + -34 * vlb;
     const vw = 1 - smoothstep(vd, 1300, 1750);
     h = h * (1 - vw) + vh * vw;
+  }
+  // 西侧秋谷：开阔草甸 + 城堡石丘。丘不在圆心——偏垭口一侧 200m，翻过西侧
+  // 垭口的人第一眼看到的就是丘顶城堡的正面。丘坡用平滑噪声扭曲半径（崖线
+  // 有凹凸，否则是一口完美的钟形罩）；顶 110m 内压平放城堡建筑群。
+  const wd = Math.hypot(x - WEST.x, z - WEST.z);
+  if (wd < 1650) {
+    let wh = 26
+      + (fbm(x * 0.0015 + 7.2, z * 0.0015 - 2.4, 4) - 0.5) * 40
+      + (fbm(x * 0.0058 + 4.4, z * 0.0058 + 9.1, 3) - 0.5) * 16;
+    const hd = Math.hypot(x - WHILL.x, z - WHILL.z)
+      * (0.90 + 0.20 * fbm(x * 0.0034 - 6.6, z * 0.0034 + 2.8, 3));
+    const hillTop = 152 + (fbm(x * 0.02, z * 0.02, 2) - 0.5) * 4;
+    const hw = 1 - smoothstep(hd, 110, 330);
+    wh = wh * (1 - hw) + hillTop * hw;
+    const ww = 1 - smoothstep(wd, 1250, 1650);
+    h = h * (1 - ww) + wh * ww;
   }
   // 庄园外围填方裙边：墙外一圈垫到 SKIRT.top（院面下方 1.2m），再向外 60m
   // 回落。只填不挖——自然地形本来就整圈低于院面，但万一将来噪声改了高出
@@ -1098,9 +1124,13 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
           _c2.lerp(farmCol, fw * 0.94);
         }
       }
-      // 陡坡露岩
+      // 陡坡露岩。抽取必须**无条件**（每个顶点一次，陡坡才用值）：一旦放进
+      // `if (steep > 0)` 里，地形一变（圈外世界的 heightAt 分支抬高西境），
+      // steep 顶点数跟着变，抽取数就变——主序列从地形起整体移位，森林/云/
+      // 风车的布局全部挪位。这是圈外世界回归炸弹的根源之一。
       const steep = smoothstep(1 - ny, 0.22, 0.62);
-      if (steep > 0) _c2.lerp(vrng.chance(0.5) ? cRock : cRockD, steep * 0.85);
+      const rockPick = vrng.chance(0.5);
+      if (steep > 0) _c2.lerp(rockPick ? cRock : cRockD, steep * 0.85);
       // 水边沙带：只留一圈 0~2.6m 的浅滩。原来的 `y < 4` 把整个湖盆缓坡
       // 都染成米黄，从机位看就是一大片沙漠；沙带越窄，岸线才越像岸线。
       if (y < 2.6) _c2.lerp(cSand, smoothstep(2.6, 0.3, y) * 0.55);
@@ -1347,9 +1377,11 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
         nb.setAttribute('color', new THREE.BufferAttribute(arr, 3));
         const wx = at ? at.x : Math.cos(a) * rad;
         const wz = at ? at.z : Math.sin(a) * rad;
+        // 姿态抖动的三次抽取必须在 hidden 门**外**：hidden 峰少抽会让后续
+        // stage 的随机布局整体移位（注释里「随机数照常抽完」的承诺靠这里兑现）。
+        const jitRx = rng.range(-0.06, 0.06), jitRy = rng.range(0, TAU), jitRz = rng.range(-0.05, 0.05);
         if (!hidden) {
-          addGeo(B, nb, xf(wx, h / 2 - 40, wz,
-            rng.range(-0.06, 0.06), rng.range(0, TAU), rng.range(-0.05, 0.05)), null);
+          addGeo(B, nb, xf(wx, h / 2 - 40, wz, jitRx, jitRy, jitRz), null);
           // 解析剖面：底半径按噪声最大外扩（kk 上限≈1.3）往里收，峰顶按噪声
           // 上浮留余量。只求「比真实山体高一点」，净空宁可多抬几十米。
           if (sink) {
@@ -1393,10 +1425,15 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     // 近山 haze 从 0.14 提到 0.26：原来那档的岩体是暖褐色，和前景的黄绿田
     // 撞成一片暖色；提上来之后近山带蓝，和远山、天空连成一个色系。
     ridge(30, 3000, 3700, 320, 700, 300, 760, 0.26, 0, nearPeaks);   // 近山不戴雪帽：雪帽+雾=棉花糖
-    // 远山：更高更淡，只负责把地平线垒出层次。谷地方向的让位给围谷山墙
-    // （2800 内不出峰，峰体再外扩 baseR×1.3 也够不着谷地）
+    // 角度差归一到 (-π, π]。谷地/西侧两片围山墙的垭口让空判定共用。
+    const wrapPi = (a) => { let t = (a + Math.PI) % TAU; if (t < 0) t += TAU; return t - Math.PI; };
+
+    // 远山：更高更淡，只负责把地平线垒出层次。谷地与西侧秋谷方向的让位给
+    // 各自的围山墙（2800 内不出峰，峰体再外扩 baseR×1.3 也够不着谷地）。
+    // hidden 门保随机序：让位圈新增不改变抽取序列，主世界布局不动。
     ridge(24, 4200, 5600, 480, 1050, 460, 1080, 0.55, 0.62, null,
-      (x, z) => Math.hypot(x - VALLEY.x, z - VALLEY.z) < 2800);
+      (x, z) => Math.hypot(x - VALLEY.x, z - VALLEY.z) < 2800
+             || Math.hypot(x - WEST.x, z - WEST.z) < 2800);
 
     // 谷地的围谷山墙：与近山同一套 peak() 管线（mountain 材质、cellBatch、
     // 解析净空）。只朝主世界留一个垭口（VGAP_A，角宽 ±0.42rad）——「翻过山
@@ -1413,7 +1450,6 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
           false, vrngV);
       };
       const daV = TAU / 13;
-      const wrapPi = (a) => { let t = (a + Math.PI) % TAU; if (t < 0) t += TAU; return t - Math.PI; };
       // 门柱峰：垭口两侧各一座最高的
       vPeak(VGAP_A - 0.55, 1750, vrngV.range(380, 460), vrngV.range(900, 980), 0.52);
       vPeak(VGAP_A + 0.55, 1750, vrngV.range(380, 460), vrngV.range(900, 980), 0.52);
@@ -1422,6 +1458,27 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
         if (Math.abs(wrapPi(pa - VGAP_A)) < 0.42) continue;   // 垭口让空
         vPeak(pa, vrngV.range(1600, 2000), vrngV.range(340, 620), vrngV.range(460, 880),
           vrngV.chance(0.3) ? 0.60 : 0);
+      }
+    }
+
+    // 西侧秋谷的围山墙：与谷围山同一套管线、同一个垭口配方（门柱峰 ±0.55、
+    // 绕山垭口 ±0.42 让空），走独立 fork(5104) 子流。两片圈外世界互不引用
+    // 随机数，删掉任何一侧另一方也不动。
+    {
+      const vrngW = vrng.fork(5104);
+      const wPeak = (pa, rad, baseR, h, snowAt) => {
+        peak(pa, 0, baseR, h, 0.40, snowAt, nearPeaks,
+          { x: WEST.x + Math.cos(pa) * rad, z: WEST.z + Math.sin(pa) * rad },
+          false, vrngW);
+      };
+      const daW = TAU / 12;
+      wPeak(WGAP_A - 0.55, 1750, vrngW.range(380, 460), vrngW.range(880, 960), 0.52);
+      wPeak(WGAP_A + 0.55, 1750, vrngW.range(380, 460), vrngW.range(880, 960), 0.52);
+      for (let i = 0; i < 12; i++) {
+        const pa = i * daW + vrngW.range(-0.32, 0.32) * daW;
+        if (Math.abs(wrapPi(pa - WGAP_A)) < 0.42) continue;   // 垭口让空
+        wPeak(pa, vrngW.range(1600, 2000), vrngW.range(340, 620), vrngW.range(440, 860),
+          vrngW.chance(0.3) ? 0.60 : 0);
       }
     }
     const m = finishCells(B, MAT.mountain, 0, null);
@@ -2018,6 +2075,105 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     group.add(finish(B, MAT.v, 0, null));
   }
 
+  await stage("9.6 西侧秋谷城堡");
+  // ══ 9.6 西侧秋谷城堡 ═════════════════════════════════════════
+  // 丘顶白城堡：新天鹅堡秋景的吉卜力化——白墙塔楼群立在秋色石丘上，
+  // 蓝灰锥顶，正面朝西侧垭口（翻过山的人第一眼看到的就是它）。几何走
+  // 与民居同一套批处理（box 斜板坡顶 + cyl/cone 塔楼），只是体量大一档。
+  // 随机只有 jit 明度抖动（无布局抽取），不占任何随机序列。
+  {
+    const B = newBatch();
+    const groundW = heightAt(WHILL.x, WHILL.z);
+    // 正面朝垭口：从丘心指向原点（垭口就在那个方向的山脊上）
+    const ry = Math.atan2(-WHILL.z, -WHILL.x);
+    const fx = Math.cos(ry), fz = Math.sin(ry);
+    const rx = -fz, rz = fx;
+    const at = (f, r) => ({
+      x: WHILL.x + fx * f + rx * r,
+      z: WHILL.z + fz * f + rz * r,
+    });
+    // 白墙用固定色：jit 会抽主随机序列（一次抽取就把森林/云的布局整体
+    // 移位一格），白墙本来也不需要明暗抖——新天鹅堡的读法是「一块白」。
+    const wallC = P.trim;
+    const roofC = P.roofBlue;
+    // 坡顶：与 addHouse 同款——两块斜放长方体 + 脊瓦。w 沿屋脊方向。
+    // 板厚/脊瓦随 w 走（城堡体量是民居的几倍，固定厚度的坡板会读成纸片）。
+    const gable = (x, y, z, w, d, rh, rc) => {
+      const rh0 = rh;
+      const half = w * 0.55;
+      const slabL = Math.hypot(half, rh0);
+      const tilt = Math.atan2(rh0, half);
+      const th = Math.max(1.8, w * 0.045);
+      setClass(CLS.roof);
+      for (const s of [-1, 1]) {
+        addGeo(B, UNIT_BOX, xf(
+          x + fx * (half * 0.5) * s, y + rh0 * 0.5, z + fz * (half * 0.5) * s,
+          0, ry, -s * tilt, slabL, th, d * 1.12,
+        ), rc);
+      }
+      box(B, w * 0.06, w * 0.05, d * 1.16, x, y + rh0 + w * 0.025, z, ry,
+        new THREE.Color(rc).multiplyScalar(0.84).getHex());
+    };
+    // 圆塔：白柱 + 石檐环 + 蓝灰锥顶 + 塔尖杆
+    const tower = (x, y, z, r, h, coneH) => {
+      setClass(CLS.stone);
+      addGeo(B, cylGeo(r, r * 1.08, h, 12), xf(x, y + h / 2, z), wallC);
+      box(B, r * 2.6, r * 0.35, r * 2.6, x, y + h + r * 0.175, z, ry, P.stoneCool);
+      setClass(CLS.roof);
+      addGeo(B, coneGeo(r * 1.28, coneH, 12), xf(x, y + h + r * 0.35 + coneH / 2, z),
+        new THREE.Color(roofC).multiplyScalar(0.94).getHex());
+      box(B, r * 0.08, h * 0.11, r * 0.08, x, y + h + r * 0.35 + coneH + h * 0.055, z, ry, P.barkDark);
+    };
+    // 台基：两层石座，把建筑群从丘顶草色里托出来
+    setClass(CLS.stone);
+    {
+      const p = at(7, 0);
+      box(B, 142, 8, 88, p.x, groundW + 4, p.z, ry, P.stone);
+      box(B, 119, 7, 71, p.x, groundW + 11.5, p.z, ry, P.stoneCool);
+    }
+    const y0 = groundW + 15;   // 一层台面标高
+    // 主楼（后排中央）+ 双坡顶
+    {
+      const p = at(-20, 0);
+      setClass(CLS.stone);
+      box(B, 68, 37, 34, p.x, y0 + 18.5, p.z, ry, wallC);
+      gable(p.x, y0 + 37, p.z, 68, 34, 12.7, roofC);
+    }
+    // 高塔（主楼左侧角上，全城堡的最高点）
+    {
+      const p = at(-27, -39);
+      tower(p.x, y0 - 3, p.z, 10.5, 68, 25);
+    }
+    // 副塔（主楼右侧角上，矮一截）
+    {
+      const p = at(-14, 37);
+      tower(p.x, y0 - 2, p.z, 7.8, 46, 18.5);
+    }
+    // 中翼（向前伸出，顶层走廊）
+    {
+      const p = at(24, 7);
+      setClass(CLS.stone);
+      box(B, 44, 24, 24, p.x, y0 + 12, p.z, ry, wallC);
+      gable(p.x, y0 + 24, p.z, 44, 24, 9.3, roofC);
+    }
+    // 前楼（最靠垭口的一排）+ 门楼塔
+    {
+      const p = at(54, -3);
+      setClass(CLS.stone);
+      box(B, 37, 19, 20, p.x, y0 - 5 + 9.5, p.z, ry, wallC);
+      gable(p.x, y0 - 5 + 19, p.z, 37, 20, 8.5, roofC);
+      const q = at(54, -20);
+      tower(q.x, y0 - 7, q.z, 6.1, 31, 15);
+    }
+    group.add(finish(B, MAT.v, 0, null));
+    // 净空占位：一个保守圆柱罩住全部建筑（顶取高塔尖 + 杆）。castleTopAt
+    // 是「脚下最高实体面」的唯一口径，飞行净空/俯冲限位/落点判定都读它。
+    castleVolumes.push({
+      x: WHILL.x, z: WHILL.z, r: 95,
+      top: y0 + 68 + 10.5 * 0.35 + 25 + 68 * 0.11 + 2,
+    });
+  }
+
   await stage("10. 田埂与树篱");
   // ══ 10. 田埂与树篱 ══════════════════════════════════════════════
   // 田块的颜色已经写进地形顶点色（见 fieldAt），这里只补「有厚度」的那一层：
@@ -2517,6 +2673,121 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
       treeGeosNear.push(template(parts));
     }
 
+    // 模板烘焙封装成函数：随机抽取全部走传入 rng，色板参数化。给西侧秋林
+    // 烘第二套模板用（fork 子流 + 秋色板）——主世界的模板仍走上面的内联
+    // 抽取（与序列定义锁定），互不引用对方的随机数。
+    const bakeTrees = (rng, leafHexes) => {
+      const far = [];
+      for (let v = 0; v < 4; v++) {
+        const parts = [];
+        // 树干压到 4~6：杆子留太长，一排树就是一堆「插着绿帽子的棍子」
+        const trunkH = rng.range(4.2, 6.4);
+        const c = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(rng.range(-1.2, 1.2), trunkH * 0.55, rng.range(-1.2, 1.2)),
+          new THREE.Vector3(rng.range(-2.4, 2.4), trunkH, rng.range(-2.4, 2.4)),
+        ]);
+        parts.push({ geo: taperTube(c, rng.range(1.6, 2.4), 0.8, 6, 6, P.bark), cls: CLS.wood });
+        const crownY = trunkH * 0.86;
+        const leaf = leafHexes;
+        // 冠分层：底宽、中收、顶小。列 = [环半径, 层高, 瓣数, 压扁]。
+        // 只叠一层的话，剪影永远是一坨；三层才读得出「有冠、有顶」。
+        const TIERS = [
+          [[10.4, 0, 5, 0.70], [7.2, 6.4, 3, 0.82], [4.2, 11.4, 1, 0.90]],                     // 圆墩大冠
+          [[8.2, 0, 4, 0.66], [6.8, 5.2, 3, 0.78], [5.0, 10.4, 2, 0.86], [3.0, 15.4, 1, 0.92]], // 高瘦
+          [[11.4, 0, 5, 0.74], [6.2, 4.8, 2, 0.86]],                                            // 低扁宽冠
+          [[9.2, 0, 4, 0.68], [6.6, 5.6, 3, 0.80], [3.8, 10.2, 1, 0.88]],                       // 中冠
+        ][v];
+        const crownParts = [];
+        for (const [rad, dy, n, flat] of TIERS) {
+          const a0 = rng.range(0, TAU);
+          for (let b = 0; b < n; b++) {
+            // 每层第一瓣压在正中，其余绕环；环半径也抖，免得摆成一圈等距的球
+            const a = a0 + (b / n) * TAU + rng.range(-0.4, 0.4);
+            const rr = b === 0 ? rad * rng.range(0, 0.3) : rad * rng.range(0.6, 1.12);
+            // 树冠做大：吉卜力的树是要「压过房子」的，冠幅小于屋顶就读成灌木。
+            const s = rad * rng.range(0.64, 0.88);
+            crownParts.push({
+              geo: crownGeo(s, leaf[Math.floor(rng.range(0, 5))], rng),
+              cls: CLS.foliage,
+              m: xf(
+                Math.cos(a) * rr,
+                crownY + dy + rng.range(-1.0, 1.0) - rr * 0.10,
+                Math.sin(a) * rr,
+                rng.range(0, TAU), rng.range(0, TAU), rng.range(0, TAU),
+                1, flat, 1,
+              ),
+            });
+          }
+        }
+        parts.push({ geo: shadeCrown(template(crownParts)), cls: CLS.foliage });
+        far.push(template(parts));
+      }
+
+      // ── 近景树：与主世界近景同一档（带枝干），只换叶色板 ─────────
+      const near = [];
+      for (let v = 0; v < 3; v++) {
+        const parts = [];
+        const trunkH = rng.range(6.0, 8.4);
+        const trunk = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(rng.range(-0.9, 0.9), trunkH * 0.5, rng.range(-0.9, 0.9)),
+          new THREE.Vector3(rng.range(-1.8, 1.8), trunkH, rng.range(-1.8, 1.8)),
+        ]);
+        parts.push({ geo: taperTube(trunk, rng.range(1.9, 2.5), 0.9, 7, 7, P.bark), cls: CLS.wood });
+        // 支干从主干中上段长出去：起点必须在**主干曲线上取点**，
+        // 否则枝干根部会悬在树干旁边，近看就是一根断枝。
+        const nBr = rng.int(3, 4);
+        for (let b = 0; b < nBr; b++) {
+          const p0 = trunk.getPointAt(rng.range(0.40, 0.66));
+          const a = (b / nBr) * TAU + rng.range(-0.5, 0.5);
+          const out = rng.range(3.2, 5.6);
+          const up = rng.range(3.0, 5.0);
+          const c = new THREE.CatmullRomCurve3([
+            p0.clone(),
+            new THREE.Vector3(p0.x + Math.cos(a) * out * 0.5, p0.y + up * 0.55, p0.z + Math.sin(a) * out * 0.5),
+            new THREE.Vector3(p0.x + Math.cos(a) * out, p0.y + up, p0.z + Math.sin(a) * out),
+          ]);
+          parts.push({ geo: taperTube(c, rng.range(0.80, 1.15), 0.24, 5, 5, P.bark), cls: CLS.wood });
+        }
+        const crownY = trunkH * 0.90;
+        const leaf = leafHexes;
+        const crownParts = [];
+        const TIERS = [
+          [[8.6, 0, 4, 0.68], [5.4, 7.2, 3, 0.84], [2.8, 13.0, 1, 0.94]],
+          [[10.2, 0, 4, 0.74], [6.0, 6.0, 2, 0.86]],
+          [[7.4, 0, 3, 0.66], [5.6, 6.4, 3, 0.82], [3.4, 12.2, 1, 0.92]],
+        ][v];
+        for (const [rad, dy, n, flat] of TIERS) {
+          const a0 = rng.range(0, TAU);
+          for (let b = 0; b < n; b++) {
+            const a = a0 + (b / n) * TAU + rng.range(-0.4, 0.4);
+            const rr = b === 0 ? rad * rng.range(0, 0.3) : rad * rng.range(0.6, 1.12);
+            const s = rad * rng.range(0.64, 0.88);
+            crownParts.push({
+              geo: crownGeo(s, leaf[Math.floor(rng.range(0, 5))], rng, 2),
+              cls: CLS.foliage,
+              m: xf(
+                Math.cos(a) * rr,
+                crownY + dy + rng.range(-1.0, 1.0) - rr * 0.10,
+                Math.sin(a) * rr,
+                rng.range(0, TAU), rng.range(0, TAU), rng.range(0, TAU),
+                1, flat, 1,
+              ),
+            });
+          }
+        }
+        parts.push({ geo: shadeCrown(template(crownParts)), cls: CLS.foliage });
+        near.push(template(parts));
+      }
+      return { far, near };
+    };
+    // 西侧秋林的模板：fork 子流 + 秋色板。烘在 stage 11 一起（同一批几何
+    // 缓存），西侧树簇段用。
+    const vrngAF = vrng.fork(5105);
+    const { far: treeGeosAF, near: treeGeosAFNear } = bakeTrees(vrngAF,
+      [P.leafF, P.leafG, P.leafH, P.leafI, P.leafJ]);
+
     const B = cellBatch(500);
     // 树冠单独一批（描边粗一点，剪影更清楚）
     const L = newBatch();
@@ -2525,16 +2796,20 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     const TINT_WARM = new THREE.Color(0.86, 0.99, 0.90);
     const TINT_COOL = new THREE.Color(0.78, 0.96, 1.04);
     let count = 0;
-    const putTree = (x, z, sMul = 1, rng = vrng) => {
+    // pools/tints：另一套模板池（西侧秋林）。传了 pools，「近景」判据的中心
+    // 也跟着 pools.cx/cz 走——r<340 贴脸看的那档模板对西谷同样必要。
+    // 主世界调用不传（默认 null），判定中心=原点、绿板池，行为与原先逐位一致。
+    const putTree = (x, z, sMul = 1, rng = vrng, pools = null, tints = null) => {
       const y = heightAt(x, z);
       if (y < 10) return;
       // 近处的树换用带枝干的近景模板；远处的仍用便宜的那一档
-      const near = x * x + z * z < 340 * 340;
-      const pool = near ? treeGeosNear : treeGeos;
+      const pcx = pools ? pools.cx : 0, pcz = pools ? pools.cz : 0;
+      const near = (x - pcx) * (x - pcx) + (z - pcz) * (z - pcz) < 340 * 340;
+      const pool = near ? (pools ? pools.near : treeGeosNear) : (pools ? pools.far : treeGeos);
       const g = pool[rng.int(0, pool.length - 1)];
       const s = rng.range(0.8, 1.5) * sMul * (near ? 1.05 : 1);
       const m = xf(x, y - 0.8, z, 0, rng.range(0, TAU), 0, s, s * rng.range(0.86, 1.16), s);
-      treeTint.copy(TINT_COOL).lerp(TINT_WARM, rng.range(0, 1));
+      treeTint.copy(tints ? tints[0] : TINT_COOL).lerp(tints ? tints[1] : TINT_WARM, rng.range(0, 1));
       const mul = rng.range(0.84, 1.12);
       if (estateAt(x, z) > 0) return;
       addGeoVC(B, g, m, mul, treeTint);
@@ -2610,6 +2885,32 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
           const gz = cz + vrngV.range(-130, 130) + vrngV.range(-60, 60);
           putTree(gx, gz, vrngV.range(0.75, 1.2), vrngV);
         }
+      }
+    }
+    // 西侧秋林：满坡的橙红金。8 簇绕西谷散开（丘上不撒——城堡要立在秋色
+    // 之上而非树冠之中），每簇 30~46 棵。走 fork(5106) 子流 + 秋模板池。
+    {
+      const vrngW = vrng.fork(5106);
+      const AUTUMN_POOLS = { far: treeGeosAF, near: treeGeosAFNear, cx: WEST.x, cz: WEST.z };
+      // 秋林的冷暖域：冷端往红里偏、暖端往金里偏——同一片林子里
+      // 「这棵偏红、那棵偏金」的层次，与主世界绿林的冷暖对位相同。
+      const AUTUMN_TINTS = [
+        new THREE.Color(0.90, 0.82, 1.02),
+        new THREE.Color(1.04, 0.96, 0.86),
+      ];
+      let placedC = 0, guard = 0;
+      while (placedC < 12 && guard++ < 60) {
+        const ca = (placedC / 12) * TAU + 0.3 + vrngW.range(-0.25, 0.25);
+        const crd = vrngW.range(420, 1250);
+        const cx = WEST.x + Math.cos(ca) * crd, cz = WEST.z + Math.sin(ca) * crd;
+        if (Math.hypot(cx - WHILL.x, cz - WHILL.z) < 150) continue;   // 城堡平台不撒，丘坡可以有树
+        const nT = vrngW.int(46, 72);
+        for (let k = 0; k < nT; k++) {
+          const gx = cx + vrngW.range(-150, 150) + vrngW.range(-80, 80);
+          const gz = cz + vrngW.range(-150, 150) + vrngW.range(-80, 80);
+          putTree(gx, gz, vrngW.range(0.95, 1.45), vrngW, AUTUMN_POOLS, AUTUMN_TINTS);
+        }
+        placedC++;
       }
     }
     // 树同理：描边壳会整体偏离，交给雾与色块分层
