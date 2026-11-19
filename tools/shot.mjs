@@ -82,7 +82,9 @@ const chrome = spawn(
   [
     '--headless=new',
     `--remote-debugging-port=${DEBUG_PORT}`,
-    '--remote-allow-origins=*',
+    // 不给 --remote-allow-origins=*：Node 的 WebSocket 不发 Origin，用不上；
+    // 开了反而让任意网页都能驱动本机调试端口。
+    '--remote-debugging-address=127.0.0.1',
     `--window-size=${W},${H}`,
     '--hide-scrollbars',
     '--force-device-scale-factor=1',

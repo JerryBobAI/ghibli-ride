@@ -8,3 +8,5 @@ certs/
 popup-books
 # 发布产物（tools/build-dist.mjs 生成，供品牌站 sync-projects.sh 取用）
 dist/
+# 视觉回归的本次产物（基线在 tools/visual-baseline/，入库）
+tools/visual-out/
