@@ -13,7 +13,7 @@ import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
 import { createJournalUI } from './src/lib/journal-ui.js?v=20261119d';
 import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119b';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261141a';
+import { buildWorld } from './world.js?v=20261142a';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -4949,6 +4949,10 @@ boot(
     // 圆心与 world.js 的 WEST 同一个点；半径 1450 同样压着西围山墙的净空
     // 锥内缘。
     const BEYOND_W = { x: -5410, z: 650, r: 1450 };
+    // 北侧湖庄的飞行区圆：第三个圈外区域（湖心湖面 + 南岸庄园别墅群）。
+    // 圆心与 world.js 的 COMO 同一个点；半径 1450 同样压着北围山墙的净空
+    // 锥内缘。
+    const BEYOND_C = { x: 550, z: -5560, r: 1450 };
     // 垭口门厅：主圆与谷圆之间唯一的官方通道。谷心距原点 5489、谷圆半径
     // 1500，两圆只在垭口方位有 ~11m 的切线交叠——窄到玩家根本找不到入口。
     // 门厅圆把垭口走廊撑开：内缘伸进主圆 120m，外缘接进谷圆 930m，
@@ -4964,6 +4968,10 @@ boot(
       const a = Math.atan2(BEYOND_W.z, BEYOND_W.x);   // 原点→西心方位
       return { x: Math.cos(a) * 4400, z: Math.sin(a) * 4400, r: 520 };
     })();
+    const GATE_C = (() => {
+      const a = Math.atan2(BEYOND_C.z, BEYOND_C.x);   // 原点→北心方位
+      return { x: Math.cos(a) * 4400, z: Math.sin(a) * 4400, r: 520 };
+    })();
     // 边界并集判定：返回「距最近一条圆边」的超出量 over（圆内为负）与该圆
     // 的外指法线。在任一圆内都不越界；出了所有圆按 over 最小的那条边拦——
     // 玩家永远被推回**离自己最近**的边界，而不是绕远的主圆。
@@ -4975,6 +4983,8 @@ boot(
       { x: BEYOND.x, z: BEYOND.z, r: BEYOND.r, valley: true },
       { x: GATE_W.x, z: GATE_W.z, r: GATE_W.r },
       { x: BEYOND_W.x, z: BEYOND_W.z, r: BEYOND_W.r, valley: true, west: true },
+      { x: GATE_C.x, z: GATE_C.z, r: GATE_C.r },
+      { x: BEYOND_C.x, z: BEYOND_C.z, r: BEYOND_C.r, valley: true, north: true },
     ];
     const edgeInfo = (x, z) => {
       let best = null;
@@ -4989,6 +4999,7 @@ boot(
             nz: rc > 1e-6 ? dz / rc : 0,
             valley: !!circ.valley,
             west: !!circ.west,
+            north: !!circ.north,
           };
         }
       }
@@ -7432,6 +7443,7 @@ boot(
     let edgeSoftShown = false; // 「前面是群山 · 开始减速」同理，两段提示各弹一次
     let valleyShown = false;  // 首次进谷的提示，一次就够——谷本身就是奖励
     let westShown = false;    // 首次进西侧秋谷的提示，同上
+    let northShown = false;   // 首次进北侧湖庄的提示，同上
     let edgeContact = 0;      // 贴着硬边的时间（秒）：导流按它渐入，别一碰就抢杆
     const edgeTrace = { enter: 0, turn: 0, skipYaw: 0, shown: 0, r: 0, kYaw: 0, dt: 0 };
     const _edgeT = new THREE.Vector3();
@@ -9327,7 +9339,9 @@ boot(
           }
           if (!edgeShown) {
             edgeShown = true; edgeTrace.shown++;
-            toast(e.valley ? (e.west ? '到头了 · 秋谷外是更高的山' : '到头了 · 谷外是更高的山')
+            toast(e.valley ? (e.west ? '到头了 · 秋谷外是更高的山'
+                            : e.north ? '到头了 · 湖庄外是更高的山'
+                            : '到头了 · 谷外是更高的山')
                            : '到头了 · 前面是群山');
           }
         } else {
@@ -9345,6 +9359,11 @@ boot(
         if (!westShown && Math.hypot(bird.position.x - BEYOND_W.x, bird.position.z - BEYOND_W.z) < 1300) {
           westShown = true;
           toast('翻过山脊 · 秋色谷中的白城堡');
+        }
+        // 北侧湖庄：越过北墙、隔湖望见庄园别墅时报一次。
+        if (!northShown && Math.hypot(bird.position.x - BEYOND_C.x, bird.position.z - BEYOND_C.z) < 1300) {
+          northShown = true;
+          toast('翻过山脊 · 湖畔的庄园别墅');
         }
       }
 
