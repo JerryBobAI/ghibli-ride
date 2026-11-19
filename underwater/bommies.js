@@ -9,9 +9,9 @@
 // 法线交给 computeVertexNormals 做面积加权平均：凹陷会自然带进法线，
 // 不需要再算解析梯度（省掉逐顶点 4 次 Worley）。
 import * as THREE from 'three';
-import { mulberry32, clamp, smoothstep } from './rng.js';
-import { bommieLayout } from './reefLayout.js';
-import { makeMaterial } from './water.js';
+import { mulberry32, clamp, smoothstep } from './rng.js?v=20261118f';
+import { bommieLayout } from './reefLayout.js?v=20261118f';
+import { makeMaterial } from './water.js?v=20261118e';
 
 const SEED = 60517;
 

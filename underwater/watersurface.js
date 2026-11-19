@@ -1,7 +1,7 @@
 // 从水下看水面：斯涅尔窗 + 全内反射 + 波纹阳光闪烁。
 // 法线来自解析多层波梯度（不建 RT，开销只在本材质内）。
 import * as THREE from 'three';
-import { shared, MEDIA, WATER_GLSL, SURFACE_Y } from './water.js';
+import { shared, MEDIA, WATER_GLSL, SURFACE_Y } from './water.js?v=20261118e';
 
 export function buildWaterSurface(scene) {
   const geo = new THREE.PlaneGeometry(140, 140, 64, 64);

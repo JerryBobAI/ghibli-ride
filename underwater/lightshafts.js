@@ -1,8 +1,8 @@
 // 丁达尔光柱 + 悬浮微粒。
 // 光柱：加法混合的竖直薄片，长轴沿太阳方向；屏幕半宽超阈值整根淡出（防近处「浅色板」）。
 import * as THREE from 'three';
-import { mulberry32 } from './rng.js';
-import { shared, SURFACE_Y } from './water.js';
+import { mulberry32 } from './rng.js?v=20261118f';
+import { shared, SURFACE_Y } from './water.js?v=20261118e';
 
 const SEED = 44117;
 

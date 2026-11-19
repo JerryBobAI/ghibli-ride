@@ -8,9 +8,9 @@
 //   4. 半埋 —— 下沉 20-45%，全躺在沙面上是「塑料玩具感」的最大来源
 //   5. 朝向导 —— 贝壳凹面朝上平躺、海星贴地、海胆直立、卵石翻滚角任意
 import * as THREE from 'three';
-import { mulberry32, fbm, smoothstep, clamp } from './rng.js';
-import { heightAt } from './seabed.js';
-import { makeMaterial } from './water.js';
+import { mulberry32, fbm, smoothstep, clamp } from './rng.js?v=20261118f';
+import { heightAt } from './seabed.js?v=20261118f';
+import { makeMaterial } from './water.js?v=20261118e';
 
 const SEED = 91277;
 

@@ -3,10 +3,10 @@
 //   枝径 1.5-2.5cm 的细枝 / 每丛数百枝梢 / 梢部浅色生长点 / 丛与丛互相搭接
 // 形态：staghorn 鹿角、bushy 圆冠灌木、finger 指状，另有 dome 脑珊瑚与 table 桌形。
 import * as THREE from 'three';
-import { mulberry32, smoothstep, clamp } from './rng.js';
-import { colonyLayout } from './reefLayout.js';
-import { heightAt } from './seabed.js';
-import { makeMaterial } from './water.js';
+import { mulberry32, smoothstep, clamp } from './rng.js?v=20261118f';
+import { colonyLayout } from './reefLayout.js?v=20261118f';
+import { heightAt } from './seabed.js?v=20261118f';
+import { makeMaterial } from './water.js?v=20261118e';
 
 const SEED = 55021;
 

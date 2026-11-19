@@ -8,6 +8,7 @@
 // 深度测试，人一走到画前面就会「嵌进画里」（实测）。静帧没有交互需求，
 // 用贴图平面就能让走路的角色正常挡在画前面。
 import * as THREE from 'three';
+import { onKeydown, LAYER } from './src/lib/keybus.js?v=20261119b';
 
 const ROOM_ID = 'music';
 const PICTURE = { w: 3.2, h: 1.8 };             // 16:9
@@ -97,13 +98,18 @@ export function createStarryRoom({ scene, camera, estate, renderer }) {
   };
 
   let full = null;
+  let offKey = null;          // 键盘链上的注销函数（关掉全屏就解绑）
   let zoom = null;
   let busy = false;
   let swallowUp = false;
 
   const onKey = (e) => {
-    if (e.code === 'Escape') { e.stopPropagation(); closeFull(); }
-    else e.stopImmediatePropagation();        // 别让 WASD 在背后把飞机开走
+    // 全屏画压在最上层：组合键放行，其余键一律吃掉——WASD 不能在背后把
+    // 飞机开走。吃掉 = 键盘链上后面的处理者都不再跑（见 src/lib/keybus.js）。
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.code === 'Escape') closeFull();
   };
 
   window.addEventListener('pointerdown', (e) => {
@@ -163,7 +169,7 @@ export function createStarryRoom({ scene, camera, estate, renderer }) {
   function openFull() {
     if (full || busy) return;
     busy = true;
-    window.addEventListener('keydown', onKey, true);
+    offKey = onKeydown(LAYER.overlay, onKey);
     const rect = screenRect();
     const cover = Math.max(
       window.innerWidth / Math.max(rect.w, 1),
@@ -199,7 +205,8 @@ export function createStarryRoom({ scene, camera, estate, renderer }) {
     busy = true;
     const box = full;
     full = null;
-    window.removeEventListener('keydown', onKey, true);
+    offKey?.();
+    offKey = null;
     veiled = false;
     paintVis();
     mesh.scale.setScalar(1.5);

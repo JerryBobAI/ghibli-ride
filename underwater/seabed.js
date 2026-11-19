@@ -1,8 +1,8 @@
 // 海床：沙地高度场 + 焦散网 + 中景礁岩。
 // heightAt(x,z) 是贴地物体的唯一接口（珊瑚/礁岩/鱼群深度都用它）。
 import * as THREE from 'three';
-import { mulberry32, fbm, smoothstep } from './rng.js';
-import { makeMaterial } from './water.js';
+import { mulberry32, fbm, smoothstep } from './rng.js?v=20261118f';
+import { makeMaterial } from './water.js?v=20261118e';
 
 const SEED = 31811;
 

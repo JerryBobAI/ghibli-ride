@@ -1,7 +1,7 @@
 // 珊瑚丛布点的单一事实源：reef.js 建几何、seabed.js 烘地面接触阴影都读这里。
 // 只产布点（位置/尺度/朝向/色板/形态），几何细节用各自的 rng，互不干扰。
-import { mulberry32, fbm } from './rng.js';
-import { heightAt } from './seabed.js';
+import { mulberry32, fbm } from './rng.js?v=20261118f';
+import { heightAt } from './seabed.js?v=20261118f';
 
 const SEED = 7741;
 export const PAL_KEYS = ['purple', 'pink', 'orange', 'amber', 'cream', 'violet', 'rose', 'olive', 'tan', 'teal'];

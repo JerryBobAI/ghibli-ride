@@ -4,8 +4,8 @@
 // 斑纹在片元里按体坐标生成（竖纹 / 黑带 / 背深腹浅 / 蝶鱼双横纹），
 // 一套几何就能出七八种鱼，而不是一群同色的克隆。
 import * as THREE from 'three';
-import { mulberry32 } from './rng.js';
-import { shared, MEDIA } from './water.js';
+import { mulberry32 } from './rng.js?v=20261118f';
+import { shared, MEDIA } from './water.js?v=20261118e';
 
 const SEED = 90211;
 

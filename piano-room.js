@@ -10,6 +10,7 @@
 // 代价是它不参与深度测试 —— 所以只在相机真的站进琴房里时才显示，
 // 走出门立刻隐藏，避免隔墙透出来。
 import * as THREE from 'three';
+import { onKeydown, LAYER } from './src/lib/keybus.js?v=20261119b';
 import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
 
 const ROOM_ID = 'music';                        // estate-data.js 的 building('music', '琴房', …)
@@ -179,13 +180,18 @@ export function createPianoRoom({ scene, camera, estate, mode = 'frame', roomLam
   // 页面 iframe 在第 1 段里就开始加载，所以换页时通常已经画好了。
   const PAPER = '#f2efe7';     // 与钢琴页 --paper 同色，遮罩和页面之间看不出接缝
 
-  let full = null;             // { root, iframe }
+  let full = null;
+  let offKey = null;          // 键盘链上的注销函数（关掉全屏就解绑）             // { root, iframe }
   let zoom = null;             // { t0, dur, from, to, ease, blur, done }
   let busy = false;
 
   const onKey = (e) => {
-    if (e.code === 'Escape') { e.stopPropagation(); closeFull(); }
-    else e.stopImmediatePropagation();        // 别让 WASD 在背后把飞机开走
+    // 全屏画压在最上层：组合键放行，其余键一律吃掉——WASD 不能在背后把
+    // 飞机开走。吃掉 = 键盘链上后面的处理者都不再跑（见 src/lib/keybus.js）。
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.code === 'Escape') closeFull();
   };
 
   function buildOverlay() {
@@ -234,7 +240,7 @@ export function createPianoRoom({ scene, camera, estate, mode = 'frame', roomLam
   function openFull() {
     if (full || busy) return;
     busy = true;
-    window.addEventListener('keydown', onKey, true);
+    offKey = onKeydown(LAYER.overlay, onKey);
     say('piano:pause');                        // 画停在半句上，别和全屏页叠音
     // 放大多少才铺满：按画此刻在屏幕上的投影尺寸算，再留 35% 余量
     const rect = holder.getBoundingClientRect();
@@ -272,7 +278,8 @@ export function createPianoRoom({ scene, camera, estate, mode = 'frame', roomLam
     busy = true;
     const box = full;
     full = null;
-    window.removeEventListener('keydown', onKey, true);
+    offKey?.();
+    offKey = null;
     // 画先回来，微放大着落回原位；遮罩同时退走 —— 像从画里退出来
     veiled = false;
     paintVis();
