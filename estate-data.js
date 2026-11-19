@@ -132,12 +132,15 @@ const building = (id, name, x, y, w, d, wallH, roofH, roof, top, floor, ceil,
   floor: ESTATE_Y + floor, ceil: ESTATE_Y + ceil, open,
 });
 
+// 2026-11-19：庭院建筑按城堡的石造语言重做——楼层层高整体抬高，
+// 主宅 1F 净高 7.6 / 2F 4.8（原 6.1 / 3.7），其余各栋也各抬 1.2~1.6m。
+// top / ceil 跟着几何一起改，别只改 estate.js（走路限高与飞行净空都读这里）。
 export const BUILDINGS = Object.freeze([
-  building('main', '主宅', 29, 6, 52, 28, 11.3, 5.2, 'slate', ESTATE_Y + 19.2, 0.8, 6.9),
-  building('music', '琴房', 12, 52, 14, 14, 4.2, 5.2, 'tile', ESTATE_Y + 10.1, 0.6, 4.65),
-  building('game', '游戏厅', 80, 52, 26, 12, 4.0, 2.2, 'blue', ESTATE_Y + 7.1, 0.6, 4.45),
-  building('workshop', '工坊', 18, 104, 20, 10, 3.8, 1.8, 'shed', ESTATE_Y + 6.0, 0.6, 4.26),
-  building('carwash', '洗车间', 46, 106, 14, 9, 4.2, 0, 'canopy', ESTATE_Y + 4.7, 0.14, 4.2, true),
+  building('main', '主宅', 29, 6, 52, 28, 13.75, 5.8, 'slate', ESTATE_Y + 22.7, 0.8, 8.4),
+  building('music', '琴房', 12, 52, 14, 14, 5.8, 6.2, 'tile', ESTATE_Y + 15.0, 0.6, 6.2),
+  building('game', '游戏厅', 80, 52, 26, 12, 5.2, 2.6, 'blue', ESTATE_Y + 9.8, 0.6, 5.6),
+  building('workshop', '工坊', 18, 104, 20, 10, 4.4, 1.8, 'shed', ESTATE_Y + 9.2, 0.6, 4.8),
+  building('carwash', '洗车间', 46, 106, 14, 9, 5.4, 0, 'canopy', ESTATE_Y + 5.7, 0.14, 5.2, true),
 ]);
 
 // 外墙厚：几何做成四片墙（原先是一整块实心盒子），碰撞也按这个厚度算墙带。
@@ -147,12 +150,12 @@ export const WALL_T = 0.6;
 // w/h = 洞口净宽净高。尺寸与几何里那几块门板的宽度对齐（门开在人能进的大小）。
 export const BUILDING_OPENINGS = Object.freeze({
   main: Object.freeze([
-    Object.freeze({ side: 'y0', at: 26, w: 2.6, h: 3.3 }),
-    Object.freeze({ side: 'y1', at: 26, w: 3.2, h: 3.2 }),
+    Object.freeze({ side: 'y0', at: 26, w: 2.8, h: 4.0 }),
+    Object.freeze({ side: 'y1', at: 26, w: 3.4, h: 4.0 }),
   ]),
-  music: Object.freeze([Object.freeze({ side: 'x1', at: 7, w: 1.8, h: 2.8 })]),
-  game: Object.freeze([Object.freeze({ side: 'x0', at: 6, w: 2.2, h: 2.8 })]),
-  workshop: Object.freeze([Object.freeze({ side: 'y0', at: 10, w: 4.4, h: 3.0 })]),
+  music: Object.freeze([Object.freeze({ side: 'x1', at: 7, w: 2.0, h: 3.2 })]),
+  game: Object.freeze([Object.freeze({ side: 'x0', at: 6, w: 2.4, h: 3.2 })]),
+  workshop: Object.freeze([Object.freeze({ side: 'y0', at: 10, w: 4.4, h: 3.4 })]),
   carwash: Object.freeze([]),
 });
 
