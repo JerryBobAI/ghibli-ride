@@ -220,6 +220,12 @@
      之后保留：翻到一半合上书，再翻开还在那一页。 -->
 <div class="book-overlay" id="book-overlay" hidden>
   <iframe class="book-frame" id="book-frame" title="popup-books 书房"></iframe>
+  <!-- 占位：popup-books 是 1.3MB 自带全部素材的单页，本地实测要 2.3s 才画出
+       第一帧。原来这段等待露的是覆盖层的近黑底，点「翻开书」就是整屏黑一下——
+       读起来像崩了。换成书桌木色 + 一行提示，iframe load 后撤掉（main.js 管）。 -->
+  <div class="book-loading" id="book-loading">
+    <span class="book-loading-txt">正在翻开书…</span>
+  </div>
 </div>
 <!-- 水下世界 HUD：进 ?sea 后 body 带 .is-underwater，飞行那套 HUD 全部隐藏，
      只留这一条。手势说明必须常驻——水下没有可见提示的话，没人知道 ⌘/⌥+双指
@@ -723,7 +729,43 @@ input, textarea, [contenteditable] {
   height: 100%;
   border: 0;
   display: block;
-  background: #1a1512;
+  background: #5c3d29;
+}
+/* 加载占位：画的是一张凑近了的书桌——暖木色底 + 柔光，和 popup-books 首帧
+   的木纹桌面同一个色系，接上去不跳。提示文字用最轻的一档，别抢戏。 */
+.book-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(120% 90% at 50% 34%, rgba(255, 226, 184, 0.20), rgba(255, 226, 184, 0) 62%),
+    linear-gradient(180deg, #4e3323 0%, #6d4a33 42%, #7b563c 100%);
+  color: rgba(246, 232, 210, 0.82);
+  font: 500 clamp(14px, 1.6vw, 18px)/1.6 var(--font-ui, system-ui, sans-serif);
+  letter-spacing: 0.08em;
+  transition: opacity 0.3s ease;
+}
+.book-loading[hidden] { display: none; }
+.book-loading::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 2.2em);
+  width: 46px;
+  height: 2px;
+  margin-left: -23px;
+  border-radius: 2px;
+  background: rgba(246, 232, 210, 0.28);
+  animation: book-wait 1.15s ease-in-out infinite;
+}
+@keyframes book-wait {
+  0%, 100% { transform: scaleX(0.35); opacity: 0.35; }
+  50% { transform: scaleX(1); opacity: 0.8; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .book-loading::after { animation: none; opacity: 0.5; }
 }
 /* 右下角常驻条：起降 + 说明，两颗一排。底部对齐，说明在右——手指/鼠标
    最后落的位置就是这两个高频道具。 */
@@ -1733,7 +1775,7 @@ body.is-underwater .climate-panel { display: none !important; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261136c"></script>
+<script type="module" src="./main.js?v=20261136f"></script>
 <script type="module">
 // 实验用：带 ?pose=music（或 estate-cam.js 里的其它机位）打开就直接站到那儿。
 // 世界是异步搭出来的，所以要等 __world.estate 就位再把机位脚本拉进来。

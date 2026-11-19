@@ -3,7 +3,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261136d';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261136a';
+import { buildWorld } from './world.js?v=20261136b';
 import { createPianoRoom } from './piano-room.js?v=pianoroom20';
 import { createStarryRoom } from './starry-room.js?v=pianoroom20';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -4321,6 +4321,10 @@ boot(
     const POV_ROLL_KEEP = 0.35;   // 鸟坡度的 35%
     const POV_ROLL_RATE = 4.5;    // 1/s：越大越跟手，越小越稳
     const POV_BOB_KEEP = 0.25;    // 鸟上下 ±0.9m 的振翅起伏只留四分之一
+    // 步行第一视角的眼位竖直低通（1/s）：只压地面贴采样点那一路的抖动，
+    // 水平一点不动。τ≈200ms，走动起步/上台阶读成「人自己带节奏」，不拖影。
+    const POV_WALK_Y_RATE = 5;
+    let povEyeYS = 0;             // 低通后的眼位高度
     // 整姿低通（pitch/yaw 一道）。骑手姿态是从**航线切线**拼出来的，而切线
     // 是按 RING_N=512 个采样线性插值的：曲率一变，切线方向在采样边界上就有
     // 折点。220m/s 时每帧正好跨过 0.6~0.9 个采样，折点几乎逐帧落在画面上。
@@ -5651,15 +5655,39 @@ boot(
       if (dir.lengthSq() < 1) dir.copy(T);
       dir.normalize();
       const h = Math.max(60, E.y - from.y);
-      const push = (d, up) => _routePts.push(new THREE.Vector3(
-        from.x + dir.x * d, from.y + h * up, from.z + dir.z * d));
       _routePts.push(from.clone());
-      // 水平 1.5 / 4 / 11 / 30m 挂在 28 / 60 / 86 / 97% 的高度上：倾角 80° 上下，
-      // 越往后越往水平掰——「蹿起来」那一下由这条曲线负责。
-      push(1.5, 0.28);
-      push(4, 0.60);
-      push(11, 0.86);
-      push(30, 0.97);
+
+      // 台面在城堡内院（r≈105）：主堡占 |x|,|z|≲70、塔尖 322，而并线点在城堡
+      // 正对面 675m 外。任何「朝并线方向直着爬」的 45° 都会从塔身里穿过去
+      // ——旧版就是这么干的，只能先垂直拔到 330 再从塔尖上 5m 掠过。
+      // 改成鸟的爬法：贴着内院半径**切向**爬升。等半径圆周上 45° 就是
+      // 「转 1 弧度爬 R 米」，爬到院墙之上（SAFE_Y）再切出去并线——
+      // 机头从离台面第一秒起就是 45°，不再有机头朝天那一段。
+      const r0 = Math.hypot(from.x, from.z);
+      const yTop = Math.min(E.y, Math.max(from.y + h * 0.5, SAFE_Y));
+      if (r0 < 150 && from.y < yTop - 40) {
+        const a0 = Math.atan2(from.z, from.x);
+        // 逆时针切向 (−sin, cos) 与「台面→并线」同向才转这边，否则反过来
+        const sgn = (-Math.sin(a0) * dir.x + Math.cos(a0) * dir.z) >= 0 ? 1 : -1;
+        const R = Math.max(70, r0);
+        const dA = Math.max(0, (yTop - from.y) / R);   // 45°：Δy = R·Δθ
+        const N = Math.max(3, Math.ceil(dA / (Math.PI / 12)));
+        for (let i = 1; i <= N; i++) {
+          const s = i / N;
+          const a = a0 + sgn * dA * s;
+          _routePts.push(new THREE.Vector3(
+            Math.cos(a) * R, from.y + (yTop - from.y) * s, Math.sin(a) * R));
+        }
+      } else {
+        // 已经在墙外 / 半空（取消降落拉起）：直接按 45° 朝并线爬
+        const dNeed = Math.max(0, Math.min(h, E.y - 1.0 - from.y));
+        const steps = Math.max(1, Math.ceil(dNeed / 60));
+        for (let i = 1; i <= steps; i++) {
+          const d = (dNeed / steps) * i;
+          _routePts.push(new THREE.Vector3(
+            from.x + dir.x * d, from.y + d, from.z + dir.z * d));
+        }
+      }
       _routePts.push(new THREE.Vector3(E.x - T.x * 50, E.y - 1.0, E.z - T.z * 50));
       _routePts.push(E.clone());
       _route.points = _routePts;
@@ -5673,12 +5701,15 @@ boot(
       restK = 0;
       restDur = dur;
       restBoost = 0;
+      // 任何一次阶段切换都从平机身起步：升降抬头是「按住时才有」的姿态，
+      // 别让上一次爬升的 40° 带进起飞/降落航线（那两段的姿态由航线切线管）。
+      liftPitchEase = 0;
       // 驾驶位移在落地时归零：进场航线的起点就是「鸟此刻的位置」（含这段
       // 偏移），所以清零本身不产生位移；不归零的话它会一直挂着，起飞时
       // 再叠回去——飞机已经落过地了，那段侧偏不该还在。
       if (phase === 'descend') {
         driveOff.set(0, 0, 0); driveLift = 0; liftV = 0; liftRate = 0; liftPrevFrame = 0;
-        liftBounce = 0; liftBounceV = 0; liftAtLim = false;
+        liftBounce = 0; liftBounceV = 0; liftAtLim = false; liftPitchEase = 0;
         // 落地就展翅：收翅档位不该带进下一段飞行。
         glideGear = 0; glideK = 1;
       }
@@ -5739,8 +5770,8 @@ boot(
       // 玩家点名要落院子时不走「就地落脚」：那是「懒得飞回去」的捷径，
       // 和「我要去那座院子」是两件事。
       groundFree = target === 'castle' && performance.now() - floorT < 1500;
-      // 落地过程必须跟着鸟看，否则等于把它丢了
-      setFollow(true);
+      // 落地过程必须跟着鸟看，否则等于把它丢了；第一视角则一路保持
+      refocusFollow();
       // 庄园：落点是固定的庭院空地，重走一遍就地落地那套地面逻辑
       // （圆域行走 / walkBlocked 认院墙与井），但锚点不按脚下草坡现算。
       if (target === 'estate' && ESTATE_PAD) {
@@ -5865,7 +5896,7 @@ boot(
     const cancelTakeoff = () => {
       if (restPhase !== 'ascend' || ascendOrigin !== 'ground') return;
       if (orbit) endOrbit();
-      setFollow(true);
+      refocusFollow();
       // 落点、朝向、地面机位全部按台面来，和进场航线的收尾一致。
       // groundFree 必须清掉：它表示「落在草地上」，会切到草地那套行走/机位，
       // 台面上按草地走会直接穿进台座。
@@ -5925,6 +5956,41 @@ boot(
       const p = est.siteToWorld(BOOK_DESK.stand[0], BOOK_DESK.stand[1]);
       return { x: p.x, z: p.z, reachSq: BOOK_DESK.reach * BOOK_DESK.reach };
     })();
+    const bookLoading = document.getElementById('book-loading');
+    const bookLoadingTxt = bookLoading?.querySelector('.book-loading-txt') ?? null;
+    let bookFrameReady = false;
+    let bookSlowTimer = 0;
+    let bookPollTimer = 0;
+    let bookCapTimer = 0;
+    // 撤占位不能只等 iframe 的 load：load 要等书房页里**所有**资源到齐
+    // （那张页还会拉 CDN 字体），网络一慢就是十几秒——占位板反而成了挡在
+    // 画面正中的一堵墙，用户读作「一直卡在请稍候」。三条信号谁先到算谁：
+    //   ① 文档树出了 loading 态（书房已经在画了）
+    //   ② load
+    //   ③ 2.5s 硬上限：到点无论如何把画面交出来，宁可看它一帧帧长出来
+    const markBookReady = () => {
+      if (bookFrameReady) return;
+      bookFrameReady = true;
+      clearTimeout(bookSlowTimer);
+      clearTimeout(bookPollTimer);
+      clearTimeout(bookCapTimer);
+      bookPollTimer = 0;
+      bookCapTimer = 0;
+      if (bookLoading) bookLoading.hidden = true;
+    };
+    const pollBookFrame = () => {
+      bookPollTimer = 0;
+      if (bookFrameReady) return;
+      try {
+        const d = bookFrame?.contentDocument;
+        if (d && d.readyState !== 'loading' && d.body) { markBookReady(); return; }
+      } catch { /* 跨域只能等 load */ }
+      bookPollTimer = setTimeout(pollBookFrame, 120);
+    };
+    bookFrame?.addEventListener('load', () => {
+      if (!bookFrame.getAttribute('src')) return;
+      markBookReady();
+    });
     let bookOpen = false;
     let bookBgmWasPlaying = false;
     let bookHideTimer = 0;
@@ -5947,6 +6013,21 @@ boot(
       if (!bookFrame.getAttribute('src')) {
         bookFrame.src = 'popup-books/index.html';
       }
+      // 首次打开要等一会儿才有第一帧：占位顶上去，别让用户对着黑屏。
+      if (bookLoading) {
+        bookLoading.hidden = bookFrameReady;
+        clearTimeout(bookSlowTimer);
+        if (!bookFrameReady) {
+          if (bookLoadingTxt) bookLoadingTxt.textContent = '正在翻开书…';
+          bookSlowTimer = setTimeout(() => {
+            if (!bookFrameReady && bookLoadingTxt) bookLoadingTxt.textContent = '书房加载较慢，请稍候…';
+          }, 9000);
+          clearTimeout(bookPollTimer);
+          bookPollTimer = setTimeout(pollBookFrame, 120);
+          clearTimeout(bookCapTimer);
+          bookCapTimer = setTimeout(markBookReady, 2500);
+        }
+      }
       bookOverlay.hidden = false;
       requestAnimationFrame(() => bookOverlay.classList.add('is-open'));
     };
@@ -5955,6 +6036,9 @@ boot(
       bookOpen = false;
       bookOverlay.classList.remove('is-open');
       clearTimeout(bookHideTimer);
+      clearTimeout(bookSlowTimer);
+      clearTimeout(bookPollTimer);
+      clearTimeout(bookCapTimer);
       bookHideTimer = setTimeout(() => { bookOverlay.hidden = true; }, 450);
       window.__demo?.resumeLoop();
       if (bookBgmWasPlaying) {
@@ -6400,7 +6484,7 @@ boot(
       routeLegEnd = flightT / lapSec + 1e6;
       driveOff.set(0, 0, 0);
       driveYaw = 0; driveLift = 0; liftV = 0; liftRate = 0; liftPrevFrame = 0;
-      liftBounce = 0; liftBounceV = 0; liftAtLim = false;
+      liftBounce = 0; liftBounceV = 0; liftAtLim = false; liftPitchEase = 0;
       bankNow = 0; boost = 0; boostHold = false;
       steer = 0; steerV = 0; turnAge = 9; turnDir = 0;
       wheelSteer = 0; touchSteer = 0; touchLift = 0;
@@ -6631,7 +6715,7 @@ boot(
       flightT = flightTForU(Number.isFinite(cine.u0) ? cine.u0 : route.u);
       routeLegEnd = flightT / lapSec + 1e6;
       driveOff.set(0, 0, 0);
-      driveYaw = 0; driveLift = 0; bankNow = 0; boost = 0;
+      driveYaw = 0; driveLift = 0; bankNow = 0; boost = 0; liftPitchEase = 0;
       cine.phase = 'recording';
       hideCineOverlay();
       const base = `${TAG}-${stamp()}-${route.id}`;
@@ -6913,6 +6997,10 @@ boot(
     let liftBounce = 0;       // 撞上限位时的回弹位移（m，纯视觉，不写进 driveLift）
     let liftBounceV = 0;
     let liftAtLim = false;    // 已经在限位上（回弹只在「刚撞上」那一下触发）
+    // Q/E 升降时的机头俯仰（rad，+ = 抬头）：由实测升降速率算出来再平滑。
+    // 没有这一道，按住 E 就是一架**水平机身**整体上浮——读作「电梯」而不是
+    // 「鸟在爬升」。注意它只改姿态，不改位移：升降的横移仍然接近 0。
+    let liftPitchEase = 0;
     // 山体净空（m，只会把鸟往上抬）。它和 driveLift 是**两本账**：
     // driveLift 是玩家按出来的高度，这个是被山逼出来的高度。飞离山体后
     // 自己慢慢掉下来——所以它不能写进 driveLift，否则一离开山就整个人挂着。
@@ -7204,6 +7292,15 @@ boot(
         povCam = false;
       }
       syncFollowBtn();
+    };
+    // 起降时把镜头收回鸟身上的那个分支：**不能顺手把第一视角踢掉**。
+    // 视角是用户自己选的，落地 / 起飞全程都该保持（用户点名要求），
+    // 而 setFollow(true) 的标志位语义就是「退出第一视角」。
+    // 这里只借它的「收回机位 + 退掉调试盘旋 / 飞天」，povCam 原样恢复。
+    const refocusFollow = () => {
+      const keepPov = povCam;
+      setFollow(true);
+      if (keepPov) { povCam = true; syncFollowBtn(); }
     };
     // 脱离跟随 = 机位就地冻结，之后的拖动变成环顾。右上按钮和按 O 走同一条路：
     // 不把相机钉到一个固定锚点上转——鸟飞走之后那锚点就是一块天，
@@ -7685,11 +7782,15 @@ boot(
       // 只认「按在鸟身上」：按空白是脱离、按翼是转弯，都不该飙车。
       // 起降过渡里也认（restPhase !== 'ground'）：长按 = 这一段快进，
       // 松手回到默认的降落 / 起飞速度，见 update 里的 restBoost。
-      // 第一视角整段不认：眼位在鸟体内，射线从里面打到背壳的内壁，屏幕上
+      // 第一视角巡航段不认：眼位在鸟体内，射线从里面打到背壳的内壁，屏幕上
       // **任何一点**都算命中躯干（探针实测 15×9 网格全 B）。不挡掉的话，
       // 每次想拖拽环顾都先触发一次加速冲量，读作「画面晃来晃去」。
-      boostHold = e.button === 0 && followCam && !povCam
-        && restPhase !== 'ground' && !!hitPart(e);
+      // 但起降过渡（descend / ascend）例外：那一段「按住 = 快进」是玩家要的
+      // 手感，画面本来就在动，没有「环顾被加速带歪」这回事——第一视角玩家
+      // 降落时按住没反应，读起来就是「加速按钮坏了」。
+      const restMove = restPhase === 'descend' || restPhase === 'ascend';
+      boostHold = e.button === 0 && followCam && restPhase !== 'ground'
+        && ((restMove && povCam) || (!povCam && !!hitPart(e)));
     });
     // 转视野的灵敏度跟着当前 fov 走。视野窄的时候画面里装的是很小一段角度，
     // 同样的摆幅在屏幕上就放大成好几倍——fov 8° 的一帧只有 fov 50° 的六分之一，
@@ -8557,7 +8658,20 @@ boot(
       // 满油门再压 5°：提速时鸟自己会低头收成一条流线，这是「快了」的剪影读数。
       const thrK = THREE.MathUtils.clamp((driveThr - 1) / 1.2, 0, 1);
       const divePitch = THREE.MathUtils.degToRad(TUNING.diveAngle);
-      bird.rotateX(Math.sin(t * 1.6) * 0.05 - divePitch * diveK - 0.09 * thrK);
+      // 升降抬头 / 压头：Q/E（含触控板增量）改的是高度，姿态得跟着走——
+      // 否则按住 E 是一架**水平机身**整体上浮，读作电梯而不是「鸟在爬」。
+      // 物理上就是速度方向抬了多少：atan2(升降速率, 前进速度)。前进速度给
+      // 60m/s 下限，低速时读数不炸；上限 +40° / −34°，再陡就该收翅了。
+      // 用实测速率 liftRate 而不是 liftV：触控板那条路没有速度这个量。
+      // 不按真实航迹倾角算到顶（满速爬升 320m/s 对 140m/s 前进速度有 65°）：
+      // 那是航模不是鸟。40° 的机头配陡航迹，才是「扑腾着往上拔」的剪影。
+      {
+        const vF = Math.max(60, Math.abs(speedMps));
+        const wantPitch = THREE.MathUtils.clamp(Math.atan2(liftRate, vF), -0.60, 0.70);
+        if (dt > 0) liftPitchEase += (wantPitch - liftPitchEase) * (1 - Math.exp(-8 * dt));
+        else liftPitchEase = wantPitch;   // 截图路径：状态 = t 的纯函数
+      }
+      bird.rotateX(Math.sin(t * 1.6) * 0.05 - divePitch * diveK - 0.09 * thrK + liftPitchEase);
 
       bird.position.copy(_p);
       // 俯冲同时往下扎：光低头不掉高，读起来是「贴着航线磕了个头」。
@@ -8973,7 +9087,16 @@ boot(
             if (moving) {
               groundPos.addScaledVector(_walkDir, spd * dt);
               if (groundFree) doorSnap(dt);
-              const wantYaw = Math.atan2(-_walkDir.x, -_walkDir.z);
+              let wantYaw = Math.atan2(-_walkDir.x, -_walkDir.z);
+              // 第一视角里按 S 是**后退**，不是转身。身体朝向本来是「跟着
+              // 运动方向转」的，后退时目标朝向直接翻 180°，而镜头就长在这颗
+              // 脑袋上——整幅画面连同身体一起甩过去，读作人头被拧掉。
+              // 朝向和运动方向夹角超过 120° 就当倒着走：朝向不动，脚下照走。
+              if (povCam) {
+                let dyB = wantYaw - groundWalkYaw;
+                dyB = Math.atan2(Math.sin(dyB), Math.cos(dyB));
+                if (Math.abs(dyB) > 2.1) wantYaw = groundWalkYaw;
+              }
               let dyaw = wantYaw - groundWalkYaw;
               dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
               groundWalkYaw += dyaw * (1 - Math.exp(-7 * dt));
@@ -9760,6 +9883,18 @@ boot(
           // 整幅画面升降（航线段才有这个 bob，落地/过场不扣）。
           if (mounted && restPhase === 'air') {
             _povEye.y -= flightBobY * (1 - POV_BOB_KEEP);
+          }
+          // 地面上（走路 / 站着）：眼位竖直补一道低通。脚下地面是逐帧贴采样点
+          // 的（高差 0.3m 以内直接贴），再叠步幅起伏，相机原样抄下去就是整幅
+          // 画面上下抖——实测相机竖直二阶差分 p50 37.8、跟随机位 3.1，12 倍。
+          // **只滤竖直**：水平位移是玩家真在走，滤了就是拖影。
+          if (!mounted || restPhase === 'ground') {
+            if (dt > 0 && !povPoseReset) {
+              povEyeYS += (_povEye.y - povEyeYS) * (1 - Math.exp(-POV_WALK_Y_RATE * dt));
+            } else {
+              povEyeYS = _povEye.y;   // 截图路径 / 刚切进来：直接到位
+            }
+            _povEye.y = povEyeYS;
           }
           camera.position.copy(_povEye);
           rider.getWorldQuaternion(_povQ);
