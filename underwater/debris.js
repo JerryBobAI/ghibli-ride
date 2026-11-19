@@ -236,10 +236,13 @@ const jit = (rng, c, amt) => {
 };
 
 
-export function buildDebris(scene, layout = []) {
+export function buildDebris(scene, layout = [], { lowMem = false } = {}) {
   initGeo();
   const B = makeBuilder();
   const rng = mulberry32(SEED);
+  // 手机档：数量是唯一杠杆（单件几何已经最简）。砍到 0.55 后远景密度略稀，
+  // 但近景脚下的「沙子不干净」还在。
+  const want = (n) => (lowMem ? Math.round(n * 0.55) : n);
 
   // ---- 珊瑚覆盖场：杂物只落在珊瑚丛之间的空地上 ----
   const CELL = 2.0;
@@ -306,7 +309,7 @@ export function buildDebris(scene, layout = []) {
   // 埋深一律按**竖直半高**算，不能按水平半径：卵石压到 0.45×水平半径 就整颗不见了
   // 小碎屑不受珊瑚避让约束：丛底下本来就看不见，浪费掉的只是几十个三角面；
   // 反过来硬拒会让「丛与丛之间的缝」几乎全被否掉（近场 155 丛的覆盖圆已经连成片）
-  for (const [x, z] of sample(7000, -999, 99)) {
+  for (const [x, z] of sample(want(7000), -999, 99)) {
     const y = heightAt(x, z);
     const s = tail(rng(), 0.016, 0.070);
     const kind = rng();
@@ -331,7 +334,7 @@ export function buildDebris(scene, layout = []) {
   // ---- 中件：白色卵石（参考图里最跳的是那几块白石头）----
   // 中件卵石：不是「白鸡蛋」，是压进沙里的暖灰扁石。压得越扁、埋得越深，
   // 越读成「长期被水推动的砾石滩」，圆滚滚浮在沙面上则是 3D 摆设。
-  for (const [x, z] of sample(3600, 0.12, 99)) {
+  for (const [x, z] of sample(want(3600), 0.12, 99)) {
     const y = heightAt(x, z);
     const s = 0.036 + Math.pow(rng(), 1.7) * 0.080;
     const vs = s * (0.34 + rng() * 0.24);
@@ -361,7 +364,7 @@ export function buildDebris(scene, layout = []) {
   }
 
   // ---- 贝壳：平躺，凹面朝上，埋掉底部 25-40% ----
-  for (const [x, z] of sample(2200, 0.18, 99)) {
+  for (const [x, z] of sample(want(2200), 0.18, 99)) {
     const y = heightAt(x, z);
     const s = 0.034 + Math.pow(rng(), 1.8) * 0.085;
     const ys = s * (0.7 + rng() * 0.5);
@@ -373,7 +376,7 @@ export function buildDebris(scene, layout = []) {
   }
 
   // ---- 海星：贴地、五臂朝上，数量少但辨识度高 ----
-  for (const [x, z] of sample(150, 0.30, 99)) {
+  for (const [x, z] of sample(want(150), 0.30, 99)) {
     const y = heightAt(x, z);
     const s = 0.035 + rng() * 0.040;
     const c = jit(rng, pick(rng, STAR), 0.18);
@@ -382,7 +385,7 @@ export function buildDebris(scene, layout = []) {
   }
 
   // ---- 海胆：直立，常藏在珊瑚缝隙里（clearance 放宽一点）----
-  for (const [x, z] of sample(90, 0.10, 1.8)) {
+  for (const [x, z] of sample(want(90), 0.10, 1.8)) {
     const y = heightAt(x, z);
     const s = 0.022 + rng() * 0.022;
     const c = jit(rng, pick(rng, URCH), 0.3);

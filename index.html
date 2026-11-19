@@ -23,6 +23,11 @@
      写在 head 里是为了让 .splash 在第一帧之前就 display:none，别截进图里。 */
   (function () {
     var s = location.search;
+    // ?sea 页先铺深海底色：main.js 的转场遮罩上来之前页面只有 body 的深色底，
+    // 慢网或构建卡住时那段空窗读作「黑屏」。见下面的 html.sea-target 规则。
+    if (/(?:^|[?&])sea(?:[=&]|$)/.test(s)) {
+      document.documentElement.classList.add('sea-target');
+    }
     // ?sea 也跳过：水下有自己的垂直深潜转场兼加载页（underwater/transition.js），
     // 吉卜力那张黎明城堡启动页在水下是错的世界。
     if (/(?:^|[?&])(shot|nosplash|sea)(?:[=&]|$)/.test(s)) {
@@ -46,8 +51,19 @@
   html.splash-hold .splash { display: none !important; }
   /* main.js 执行前（模块还在下载）页面只有 body 的深色底，从上一页满屏的
      深海渐变切过来会闪一下黑。先用同一个渐变把底铺上，遮罩上来后同色无缝。 */
+  html.splash-hold,
   html.splash-hold body {
     background: linear-gradient(0deg,
+      #ffe9c2 0%, #f7dcae 9%, #cfe2d6 20%, #7dc6d0 36%,
+      #2f93b4 56%, #12556f 77%, #061e2c 100%) fixed;
+  }
+  /* 下水方向同理：?sea 页在 main.js 建出遮罩之前只有 html/body 的深色底（#08090c），
+     这段空窗会被读成「黑屏」。先铺同一套深海渐变，遮罩上来后同色接住。
+     必须同时写 html：此刻 body 还没有内容、高度是 0，只给 body 上的渐变
+     根本铺不满视口，实测截图仍是全黑。 */
+  html.sea-target,
+  html.sea-target body {
+    background: linear-gradient(180deg,
       #ffe9c2 0%, #f7dcae 9%, #cfe2d6 20%, #7dc6d0 36%,
       #2f93b4 56%, #12556f 77%, #061e2c 100%) fixed;
   }
@@ -2115,7 +2131,7 @@ body.is-underwater .climate-panel { display: none !important; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261136z2"></script>
+<script type="module" src="./main.js?v=20261139a"></script>
 <script type="module">
 // 实验用：带 ?pose=music（或 estate-cam.js 里的其它机位）打开就直接站到那儿。
 // 世界是异步搭出来的，所以要等 __world.estate 就位再把机位脚本拉进来。

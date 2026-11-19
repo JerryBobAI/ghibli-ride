@@ -5,13 +5,15 @@ import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261136g';
 // 键盘只有一个入口（见 src/lib/keybus.js）：这里只按优先级注册，不再各自监听。
 import { onKeydown, LAYER } from './src/lib/keybus.js?v=20261119b';
 import { createPause } from './src/lib/pause.js?v=20261119d';
+// 画布体检：上下文被系统回收时事件不一定送达，用像素判「这一页有没有画出来」
+import { watchCanvas } from './src/lib/canvas-watch.js?v=20261119b';
 // 开场模式选择 / 首次引导 / 飞行日志与护照（2026-11-19）
 import { createIntro } from './src/lib/intro.js?v=20261119b';
 import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
 import { createJournalUI } from './src/lib/journal-ui.js?v=20261119d';
 import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119b';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261136g';
+import { buildWorld } from './world.js?v=20261136j';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -39,6 +41,7 @@ import {
 // 所有人物的状态都是 t 的纯函数——这是 ?shot&t=N 能稳定出同一帧的前提。
 
 const INK = 0x3a3050; // 描边色。纯黑太脏，吉卜力的线一直是暖紫褐
+
 
 // 进页那一下点击常常是「放行被自动播放策略拦下的配乐」——用户以为只是让
 // 页面出声，这一下却漏进画布，被当成「点鸟 = 加速/转弯」。配乐那边手势
@@ -77,6 +80,48 @@ const Q_OVERRIDE = new URLSearchParams(location.search).get('quality');
 const MOBILE = Q_OVERRIDE
   ? Q_OVERRIDE === 'mobile'
   : (matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints || 0) > 0);
+
+// ── 退出 bfcache（只挂手机）──────────────────────────────────────
+// 两个世界都是几百 MB 级的页面（天空约 440MB 堆、海底约 180MB 顶点缓冲），
+// 而 iOS Safari 会把离开的整页塞进页面缓存：出海 → 再入海时，上一份海底
+// 连同上下文还占着内存，新一页构建到一半就被系统回收——画布黑掉，而且
+// three 不会自己重建资源，只能重进。有 unload 监听的页面不进 bfcache，
+// 跳转即释放；真被恢复出来（pageshow.persisted）也只当一次干净重建。
+// 桌面不挂：内存宽裕，而且 Chrome 对 unload 有权限策略，挂了每次加载都
+// 往控制台留一条 violation。
+// ── 真机排障口 ────────────────────────────────────────────────────
+// 预览服务器上有一个 /__probe（tools/serve.mjs 把它追加进日志），页面用
+// sendBeacon 把关键状态打过去。发布站没有这个端点，请求 404，这里静默吞掉。
+// 手机上没有 devtools：「白屏到底是上下文被回收，还是整个渲染进程被杀」只能
+// 靠这条时间线分辨——进程一死，beacon 就断在半句话上；页面还活着，日志里就
+// 能看到它当时读到的像素特征。
+const VER = new URL(import.meta.url).searchParams.get('v') || 'dev';
+const probe = (tag, extra = {}) => {
+  try {
+    const msg = JSON.stringify({ v: VER, tag, ...extra });
+    if (navigator.sendBeacon) navigator.sendBeacon('/__probe', new Blob([msg], { type: 'text/plain' }));
+    else fetch('/__probe', { method: 'POST', body: msg, keepalive: true }).catch(() => {});
+  } catch { /* 没有端点就算了 */ }
+};
+
+if (MOBILE) window.addEventListener('unload', () => {});
+window.addEventListener('pageshow', (e) => {
+  if (!e.persisted) return;
+  probe('pageshow-persisted');
+  // 真被恢复出来了：这一页的 WebGL 上下文八成已经死了，恢复出来的画面要么
+  // 停在旧帧、要么整片白。重载之前先盖一层下潜遮罩同款底色——不盖的话，
+  // 从恢复那一刻到新文档画出第一帧这两三秒，就是一屏什么都没有的白。
+  try {
+    const cover = document.createElement('div');
+    cover.style.cssText =
+      'position:fixed;inset:0;z-index:2147483647;' +
+      'background:linear-gradient(180deg,#ffe9c2 0%,#f7dcae 9%,#cfe2d6 20%,' +
+      '#7dc6d0 36%,#2f93b4 56%,#12556f 77%,#061e2c 100%)';
+    (document.body || document.documentElement).appendChild(cover);
+    void cover.offsetHeight;   // 逼一次样式结算，别等重载把这一帧吞掉
+  } catch { /* 没有 body 也照样重载 */ }
+  location.reload();
+});
 
 // ── 画面设置：院子草 ──────────────────────────────────────────────
 // 手机默认关、桌面默认开。这份草只在贴地 / 落地时才看得见（高空有两道塌缩
@@ -177,6 +222,34 @@ boot(
       setTimeout(() => { jumping = false; }, 2500);
     };
 
+    // 交还这一页的显存再跳走。遮罩此刻已经满屏，画面看不出变化：停掉主循环、
+    // 丢掉渲染器和 WebGL 上下文，显存立刻还回系统。不还的话，即使页面被
+    // bfcache 留着（见文件头），落地页也是「新世界 + 旧世界的显存」一起算，
+    // 手机端必炸。这是单程票——这一页不会再被用到。
+    // 潜水后这一页不会再被用到。释放期间会触发 webglcontextlost——那是我们
+    // 自己干的（见下面天空侧的重试页），不能当成「被系统回收」弹提示。
+    let skyLeaving = false;
+    const releaseWorld = () => {
+      skyLeaving = true;
+      try { renderer.setAnimationLoop(null); } catch { /* 已经在停了 */ }
+      try {
+        // 场景图一拆，树/城堡/云那几百个网格就没人引用了，GC 能一并收走；
+        // 只丢上下文的话，JS 侧的顶点数组还挂在场景上。
+        scene.traverse((o) => {
+          o.geometry?.dispose?.();
+          const m = o.material;
+          if (Array.isArray(m)) m.forEach((x) => x?.dispose?.());
+          else m?.dispose?.();
+        });
+        scene.clear();
+      } catch { /* 拆到一半也算拆了 */ }
+      try { renderer.dispose(); } catch { /* 资源可能已被拆过 */ }
+      try { renderer.forceContextLoss?.(); } catch { /* 没有 lose_context 扩展 */ }
+      // 把画布后备缓冲一并交还：只丢上下文时驱动有时还留着那张 IOSurface，
+      // 落地页上来就多背一块（遮罩正盖着，看不到任何变化）。
+      try { renderer.domElement.width = 0; renderer.domElement.height = 0; } catch { /* 无所谓 */ }
+    };
+
     // ── 水下世界直达（M1）────────────────────────────────────────
     // ?sea 只建珊瑚礁，飞行世界整段跳过。渲染路径换成水下自己的后处理：
     // 两套 tonemap 曲线不同（Uchimura vs ACES），不能共用一条管线，
@@ -194,28 +267,63 @@ boot(
         : createDiveTransition('in', { instant: arrived });
       tr.show();
       document.body.classList.add('is-underwater');
+      probe('sea-boot', { arrived });
 
       // 动态加载珊瑚海（见文件头的说明）。遮罩已经铺上了，这次 fetch 与
       // 世界构建是先后而非并行——但只在 ?sea 页面付出，飞行世界整袋不受影响。
-      const { createSeaWorld } = await import('./underwater/index.js?v=20261118i');
-      const sea = createSeaWorld({
-        renderer,
-        // 映射到 0.02–0.96：开头留一点启动感，末尾留给「已就绪」
-        onStage: (label, frac) => tr.setStage(label, 0.02 + frac * 0.94),
-      });
-      await sea.build();
+      let sea;
+      try {
+        const { createSeaWorld } = await import('./underwater/index.js?v=20261118k');
+        sea = createSeaWorld({
+          renderer,
+          // 映射到 0.02–0.96：开头留一点启动感，末尾留给「已就绪」
+          onStage: (label, frac) => tr.setStage(label, 0.02 + frac * 0.94),
+        });
+        await sea.build();
+      } catch (err) {
+        // 遮罩 z-index 200 会盖住 boot 的 fallback（60）：真失败时先拆掉它再抛，
+        // 让 boot 的「这台设备暂时跑不动」露出按钮，而不是永远停在转场上。
+        tr.dispose();
+        document.body.classList.remove('is-underwater');
+        throw err;
+      }
       sea.expose();
+
+      // 上下文被系统回收 = 画布永久黑掉（three 不会自己重建 GPU 资源）。
+      // 真机上这通常发生在内存吃紧的第二次入海：不能留一块黑屏什么都不说，
+      // 把遮罩重新铺上，给一次明确的重试。上浮时我们主动丢上下文（见下），
+      // 那一次要跳过这张重试页。
+      let leaving = false;
+      const ctxGone = () => {
+        try { return renderer.getContext().isContextLost(); } catch { return true; }
+      };
+      let ctxLostUI = null;
+      const showCtxLost = (label = '画面被系统回收') => {
+        if (leaving || ctxLostUI) return;   // 事件与像素体检可能都来，只铺一张
+        const ui = ctxLostUI = createDiveTransition('in', { instant: true });
+        ui.show();
+        ui.setStage(label, 0.5);
+        ui.markReady('轻触重新下潜');
+        ui.onTap(() => location.reload());
+      };
+      renderer.domElement?.addEventListener('webglcontextlost', () => { probe('sea-ctxlost'); showCtxLost(); });
+      renderer.domElement?.addEventListener('webglcontextrestored', () => { probe('sea-ctxrestored'); showCtxLost(); });
+      // 事件不送达的那一半（见 src/lib/canvas-watch.js）：像素判死
+      const seaWatch = watchCanvas(renderer, {
+        onDead: (r) => { probe('sea-dead', r); showCtxLost('画面没有画出来'); },
+      });
 
       // boot 的 resize / 像素比变化都走 pipeline.setSize，包一层把水下带上
       const _setSize = ctx.pipeline.setSize.bind(ctx.pipeline);
       ctx.pipeline.setSize = (w, h) => { _setSize(w, h); sea.resize(w, h); };
       let lastT = 0;
-      ctx.pipeline.render = () => sea.render(lastT);
+      ctx.pipeline.render = () => { sea.render(lastT); seaWatch.frame(); };
 
       // 水下 HUD：手势说明 + 《浮出水面》
       const seaHud = document.getElementById('sea-hud');
       if (seaHud) seaHud.hidden = false;
       document.getElementById('sea-surface-btn')?.addEventListener('click', () => {
+        probe('sea-surface');
         const up = createDiveTransition('out');
         up.show();
         up.setStage('正在上浮', 0.18);
@@ -225,14 +333,35 @@ boot(
         // instant 满屏接上，看到的就是「上滑到白条刚露头就卡住」。
         // 到位后跳过去，两边都是满屏静帧，接力是无缝的。
         const lead = matchMedia('(prefers-reduced-motion: reduce)').matches ? 520 : 1160;
-        setTimeout(() => { jumpTo(false); }, lead);
+        setTimeout(() => {
+          // 与天空侧 releaseWorld 同一理由：这一页的 178MB 顶点缓冲和上下文
+          // 不能跟着 bfcache 留在内存里，否则下一次入海就是两份海底一起算。
+          leaving = true;
+          try { renderer.setAnimationLoop(null); } catch { /* 已停 */ }
+          try { sea.dispose(); } catch { /* 拆到一半也行 */ }
+          try { renderer.forceContextLoss?.(); } catch { /* 无扩展 */ }
+          try { renderer.domElement.width = 0; renderer.domElement.height = 0; } catch { /* 无所谓 */ }
+          // 与天空侧一致：显存还回系统要慢一拍，等两帧 + 220ms 再跳，
+          // 别让落地页（天空那一页 175MB 顶点缓冲）和这一页的尾巴叠峰值。
+          requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => jumpTo(false), 220)));
+        }, lead);
       });
 
       tr.setStage('珊瑚海已就绪', 1);
       // 手动画一帧再推走遮罩：boot 的帧循环在这之后才转起来，
       // 少这一帧就会露出黑底
       sea.render(0);
-      tr.exit();
+      // 构建途中就被回收的话，上面那次 render 什么都没画出来：遮罩留着，
+      // 换成重试态，别把一块黑屏当成「加载完成」交出去
+      if (!NOTRANS && ctxGone()) {
+        probe('sea-lost-after-build');
+        tr.setStage('画面被系统回收', 0.5);
+        tr.markReady('轻触重新下潜');
+        tr.onTap(() => location.reload());
+      } else {
+        probe('sea-ready');
+        tr.exit();
+      }
 
       return {
         update: (t, dt) => { lastT = t; sea.update(t, dt); },
@@ -240,6 +369,39 @@ boot(
         dispose: () => sea.dispose(),
       };
     }
+
+    // ── 画面被系统回收：天空页的重试页 ───────────────────────────
+    // 海底侧早就有这张重试页，天空侧一直没有。真机内存吃紧时浏览器会回收
+    // WebGL 上下文：Chrome 实测画布停在最后一帧、几乎看不出来；而上下文被
+    // 自动恢复后 three 的 GPU 资源全是旧的，整屏直接画成一片白（实测 avg
+    // 250.9）——那一屏没有按钮也没有文案，用户只能杀进程重开，读作「白屏」。
+    // 来回潜两次正是最容易触发回收的时刻，所以这张页必须有。
+    // 潜水时是我们自己 forceContextLoss（见 releaseWorld），那一次跳过。
+    let skyLost = false;
+    let upUI = null;          // 上浮那次的遮罩（收到 arrivedFromSea 才建）
+    let creepTimer = 0;       // 上浮时细线自己爬的定时器，丢失时要停掉
+    const showSkyLost = (label = '画面被系统回收', info) => {
+      if (skyLeaving || skyLost) return;
+      skyLost = true;
+      probe('sky-lost-shown', { label, ...info });
+      if (creepTimer) { clearInterval(creepTimer); creepTimer = 0; }
+      // 上浮遮罩可能已经在屏上：复用它，别叠两块
+      const alive = upUI && upUI.el.isConnected && !upUI.el.classList.contains('is-gone');
+      const ui = alive ? upUI : createDiveTransition('in', { instant: true });
+      if (!alive) ui.show();
+      ui.setStage(label, 0.5);
+      ui.markReady('轻触重新进入');
+      ui.onTap(() => location.reload());
+    };
+    renderer.domElement?.addEventListener('webglcontextlost', () => { probe('sky-ctxlost'); showSkyLost(); });
+    // 浏览器自己把上下文恢复回来也一样没救：three 的资源全是旧的，画出来是白屏
+    renderer.domElement?.addEventListener('webglcontextrestored', () => { probe('sky-ctxrestored'); showSkyLost(); });
+    // 事件不送达的那一半（见 src/lib/canvas-watch.js）：像素判死
+    const skyWatch = watchCanvas(renderer, { onDead: (r) => showSkyLost('画面没有画出来', r) });
+    // 构建途中就丢的话，事件已经过去了，补一次现状检查
+    try {
+      if (renderer.getContext().isContextLost()) showSkyLost();
+    } catch { /* 拿不到上下文就当没丢 */ }
 
     // ── 潜水入口 & 从水下上浮回来 ───────────────────────────────
     // 两个世界走整页跳转（各自一条 tonemap 曲线、各自的世界构建），跳转这段
@@ -252,18 +414,72 @@ boot(
       // 同「浮出水面」：等遮罩滑到位（1.05s + 起跑的双 rAF）再跳，别把动画
       // 从中间切断。水下的构建比天空短，落地页这一段由它自己的遮罩接着。
       const lead = matchMedia('(prefers-reduced-motion: reduce)').matches ? 520 : 1160;
-      setTimeout(() => { jumpTo(true); }, lead);
+      // 遮罩已满屏，这里把天空这一页的显存还掉再走（见 releaseWorld 注释）。
+      // 还完再等两帧 + 220ms：forceContextLoss 只是「登记」，驱动真正把缓冲
+      // 还回系统要慢一拍；同一时刻就跳走的话，落地页的分配高峰会和这一页的
+      // 尾巴叠在一起（真机回到天空时标签被系统杀掉就是这个形态）。
+      setTimeout(() => {
+        releaseWorld();
+        requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => jumpTo(true), 220)));
+      }, lead);
     });
     const arrivedFromSea = consumeTransition() === 'out';
+    // 这是本标签里第几次建天空。跨页次数本身就是内存基线的代理指标：
+    // 第三次以后开始白，说明死因跟「这个进程里已经建过几个世界」有关。
+    let skyN = 0;
+    try {
+      skyN = (parseInt(sessionStorage.getItem('ghibli:sky-n') || '0', 10) || 0) + 1;
+      sessionStorage.setItem('ghibli:sky-n', String(skyN));
+    } catch { /* 隐私模式没有存储 */ }
+    // 视口三个数分开报：真机上「不是全屏」可能是布局视口缩了、也可能是被
+    // 捏合缩放了（visualViewport.scale < 1）。两者在截图里长得一样，
+    // innerWidth / clientWidth / vv.scale 一对比就分得开。
+    const vv0 = window.visualViewport;
+    probe('sky-boot', {
+      arrived: arrivedFromSea, mobile: MOBILE, n: skyN,
+      dpr: DPR, scr: `${screen.width}x${screen.height}`,
+      win: `${innerWidth}x${innerHeight}`,
+      client: `${document.documentElement.clientWidth}x${document.documentElement.clientHeight}`,
+      vv: vv0 ? `${Math.round(vv0.width)}x${Math.round(vv0.height)}@${vv0.scale.toFixed(2)}` : 'none',
+      app: navigator.standalone === true || matchMedia('(display-mode: standalone)').matches,
+      ua: (navigator.userAgent.match(/iPhone|iPad|CPU OS [0-9_]+/) || [''])[0],
+    });
+    // 心跳：白屏那一刻页面还活着，这里就还有下一句；进程被杀，日志就到上一句
+    // 为止。1s 一次——整段同步构建可能两三秒，2.5s 的心跳分不清「卡在哪一
+    // 步」和「已经死了」。只在触屏上挂，桌面没有这条噪音。
+    if (MOBILE) {
+      const hb = setInterval(() => {
+        let heap = 0;
+        let lost = null;
+        try { heap = Math.round(performance.memory.usedJSHeapSize / 1048576); } catch { /* 没有这个 API */ }
+        try { lost = renderer.getContext().isContextLost(); } catch { /* 拿不到就报 null */ }
+        probe('sky-hb', {
+          ready: window.__ready === true, vis: document.visibilityState, heap, lost,
+          win: `${innerWidth}x${innerHeight}`, scale: window.visualViewport?.scale ?? null,
+        });
+      }, 1000);
+      setTimeout(() => clearInterval(hb), 60000);
+      // 崩溃前的最后一句：正常的页面关闭会先发 pagehide；进程被杀不会。
+      // persisted=true 就是「这一页被塞进页面缓存了」——那意味着它的整份堆
+      // 还压在内存里，下一次落地要跟它一起算。
+      window.addEventListener('pagehide', (e) => probe('sky-pagehide', { persisted: !!e.persisted }));
+      // 抛异常但线程还活着的话，这条就是死因（同步构建里抛了不会有日志）
+      window.addEventListener('error', (e) => probe('sky-error', {
+        msg: String(e.message || '').slice(0, 120), line: e.lineno || 0,
+      }));
+      window.addEventListener('unhandledrejection', (e) => probe('sky-reject', {
+        msg: String(e.reason?.message || e.reason || '').slice(0, 120),
+      }));
+    }
     if (arrivedFromSea) {
-      const up = createDiveTransition('out', { instant: true });
+      const up = upUI = createDiveTransition('out', { instant: true });
       up.show();
       up.setStage('正在浮出水面', 0.32);
       // 天空世界的构建（约 2.4s）没有真实进度可报。让细线自己往 0.94 缓慢
       // 爬、越爬越慢（ease-out 逼近），观感是「在动」而不是「卡在 32%」；
       // 就绪时再一口气推满。
       let creep = 0.32;
-      const creepTimer = setInterval(() => {
+      creepTimer = setInterval(() => {
         creep += (0.94 - creep) * 0.13;
         up.setStage(null, creep);
       }, 220);
@@ -274,12 +490,17 @@ boot(
         const done = document.body.classList.contains('ready');
         if (!done && performance.now() - tUp < 20000) { requestAnimationFrame(waitReady); return; }
         clearInterval(creepTimer);
+        creepTimer = 0;
+        // 构建期间上下文就被回收了：重试页已经接管，别用「已就绪」把它盖掉
+        if (skyLost) return;
+        probe('sky-ready', { waited: Math.round(performance.now() - tUp), byTimeout: !done });
         // 就绪后不自动推走：这一下点击是必需的，它是唯一能把启动页的
         // AudioContext 合法建起来的手势（风 + 琶音全在启动页的 IIFE 里）。
         // 视觉上完全看不出启动页存在——那一页的 .splash 被 head 的
         // splash-hold 藏了，只在背后等着被点醒。
         up.markReady('天空已就绪 · 轻触继续');
         up.onTap(() => {
+          probe('sky-tap');
           window.__splash?.dismiss?.();
           // 启动页正常情况下会自己补 started；这里先补上，HUD 才不会被
           // `body:not(.started)` 的 opacity:0 压着等它那 1.6s 收尾动画。
@@ -303,13 +524,46 @@ boot(
       renderer.shadowMap.needsUpdate = true;   // 首帧必须先刷一次，否则头三帧无影
     }
 
+    // ── 分帧预热：把「第一帧」拆成 N 帧 ────────────────────────────
+    // 真机上进程被杀的位置固定在 first-frame 之后：那一帧要同时编译全部着色器、
+    // 上传一百多 MB 顶点缓冲。冷启动扛得住，同一标签里第二次回天空就扛不住——
+    // 基线本来就高，再叠一次这样的尖峰，Safari 直接把标签杀掉。
+    // 把场景里的可见网格轮流显示、一帧只画一份：编译和上传摊到 N 帧，单帧峰值
+    // 只剩 1/N。遮罩此刻还盖着屏幕，看不出任何差别。
+    // capture（?shot 截图）不预热：截图要的是确定的一帧，不需要启动耗时。
+    if (MOBILE && !isCapture) {
+      const leaves = [];
+      ctx.scene.traverse((o) => {
+        // 只切叶子：父节点的 visible 会连子节点一起藏，切父节点分不出份数
+        if (o.visible && (o.isMesh || o.isPoints || o.isLine)) leaves.push(o);
+      });
+      // 每份至少 40 个：份数太多的话，每帧的固定开销（后处理整条链）反而更贵
+      const WARM_N = Math.min(8, Math.floor(leaves.length / 40));
+      if (WARM_N > 1) {
+        for (let k = 0; k < WARM_N; k++) {
+          leaves.forEach((o, i) => { o.visible = i % WARM_N === k; });
+          probe('sky-stage', { s: `warm-${k + 1}/${WARM_N}` });
+          ctx.pipeline.render(0);
+          // 让出一帧再画下一份：合成器出一次画面，GPU 命令队列也排空一次。
+          // 不然 N 次绘制的命令会攒在同一个提交里，峰值一点没摊开。
+          await new Promise((r) => requestAnimationFrame(() => r()));
+        }
+        leaves.forEach((o) => { o.visible = true; });
+      }
+    }
+
     // 渲染后同帧钩子：截图必须落在 pipeline.render 的同一个任务里。
     // WebGL 的 drawing buffer 一旦交给合成器就被清空，等到下一帧再
     // toDataURL 只会拿到一张黑图；preserveDrawingBuffer 常开会白白吃掉
     // 每一帧的带宽，所以这里只在 render 之后顺手抓一次。
     let afterRender = null;
+    // 首次出图也报一句：页面初始化整段是同步的，能走到这里说明模块顶层跑完了。
+    let firstFrameProbe = false;
     const _pipeRender = ctx.pipeline.render.bind(ctx.pipeline);
-    ctx.pipeline.render = (dt) => { _pipeRender(dt); afterRender?.(); };
+    ctx.pipeline.render = (dt) => {
+      if (!firstFrameProbe) { firstFrameProbe = true; probe('sky-stage', { s: 'first-frame' }); }
+      _pipeRender(dt); afterRender?.(); skyWatch.frame();
+    };
     // 成片调色的入口（applyClimate 每帧往里写）
     const filmU = ctx.pipeline.uniforms;
 
@@ -1004,13 +1258,18 @@ boot(
     // 森林、湖与河谷，最后只剩十几次 draw call。
     // 两个条件都要：`?nograss` 是排查用的强制关，GFX.grass 是用户设置。
     const noGrass = !DIAG.grass || !GFX.grass;
-    const world = buildWorld({
+    probe('sky-stage', { s: 'world-start' });
+    const world = await buildWorld({
       scene, rng, RAMP, RAMP_M, INK, sunDir, sun,
       // 院子草：手机上撮数砍半——实测这一份草单帧 6.8M 三角，占整帧四成，
       // 而飞行时单根草叶不足一个像素。?nograss 是给真机测成本用的开关。
       grassClumps: MOBILE ? 225000 : undefined,
       noGrass,
+      // 真机排障：整段构建是同步的，心跳插不进来；每段开始报一次，
+      // 进程被杀时日志就停在最后那句（见 world.js 的 onStage 说明）。
+      onStage: (s) => probe('sky-stage', { s }),
     });
+    probe('sky-stage', { s: 'world-done' });
     const castle = world.group;
     // 院子草：高空巡航时整片草都塌成退化三角形，可以直接不画。
     // 用 let：设置面板开启时才现场建（world.ensureYardGrass），要能换引用。
@@ -4664,7 +4923,7 @@ boot(
       // 环顾回位：lookBack = 停手后等多久开始归位（0 = 关掉），
       // lookBackDur = 归位这段转场走 95% 要几秒（越长越像自然回眸）。
       lookBack: 2.0, lookBackDur: 2.0,
-      radius: 4000, ridgeClear: 45, castleClear: 14, freeMaxY: 2600, freeMaxR: 4500,
+      radius: 4000, ridgeClear: 45, castleClear: 14, freeMaxY: 2600, freeMaxR: 7700,
       // 边界手感三件套：软区宽 450m、外飞速度最多削 85%、导流 0.3rad/s。
       // 旧版是「越界即灌 ±0.55rad/s + 推位置」：头朝山笔直飞时两侧对称，
       // 永远选同一侧——用户读作「莫名其妙自动往左拐」。
@@ -4682,6 +4941,46 @@ boot(
     const TUNE_KEY = 'ghibli-ride.tuning.v2';
     const TUNE_OLD_KEY = 'ghibli-ride.tuning.v1';
     const TUNING = { ...TUNE_DEF };
+    // 谷地的飞行区圆：主圆（0,0,radius）之外唯一多出来的区域。圆心与
+    // world.js 的 VALLEY 同一个点；半径 1500 压着围谷山墙的净空锥内缘，
+    // 贴边飞会沿山脊线——与主世界翻近山的体验一致。
+    const BEYOND = { x: 5450, z: -650, r: 1500 };
+    // 垭口门厅：主圆与谷圆之间唯一的官方通道。谷心距原点 5489、谷圆半径
+    // 1500，两圆只在垭口方位有 ~11m 的切线交叠——窄到玩家根本找不到入口。
+    // 门厅圆把垭口走廊撑开：内缘伸进主圆 120m，外缘接进谷圆 930m，
+    // 玩家贴着主圆边界飞到垭口方位时自然滑进门厅、一路进谷。其余方位
+    // 主圆照旧封死——「外圈飞不出去」只给山口开了唯一一扇门。
+    // r=520 是平衡点：门厅圆对主圆的最大突出只有 51m（贴边飞行无感），
+    // 再大突出上百米，再小通道内缘交叠不足。
+    const GATE = (() => {
+      const a = Math.atan2(BEYOND.z, BEYOND.x);   // 原点→谷心方位
+      return { x: Math.cos(a) * 4400, z: Math.sin(a) * 4400, r: 520 };
+    })();
+    // 边界并集判定：返回「距最近一条圆边」的超出量 over（圆内为负）与该圆
+    // 的外指法线。在任一圆内都不越界；出了所有圆按 over 最小的那条边拦——
+    // 玩家永远被推回**离自己最近**的边界，而不是绕远的主圆。
+    const EDGE_CIRCLES = [
+      { x: 0, z: 0, get r() { return TUNING.radius; } },
+      { x: GATE.x, z: GATE.z, r: GATE.r },
+      { x: BEYOND.x, z: BEYOND.z, r: BEYOND.r, valley: true },
+    ];
+    const edgeInfo = (x, z) => {
+      let best = null;
+      for (const circ of EDGE_CIRCLES) {
+        const dx = x - circ.x, dz = z - circ.z;
+        const rc = Math.hypot(dx, dz);
+        const oc = rc - circ.r;
+        if (!best || oc < best.over) {
+          best = {
+            over: oc,
+            nx: rc > 1e-6 ? dx / rc : 1,
+            nz: rc > 1e-6 ? dz / rc : 0,
+            valley: !!circ.valley,
+          };
+        }
+      }
+      return best;
+    };
     const tuningLoad = () => {
       try {
         // v1 的 aperture 存的是「倍率」（0~2.5，默认 1），v2 改存 f 值（默认 2.8）。
@@ -6044,14 +6343,31 @@ boot(
       bookCapTimer = 0;
       if (bookLoading) bookLoading.hidden = true;
     };
+    // iframe 刚设 src 时 contentDocument 还是上一份 about:blank：它 readyState
+    // 就是 complete、body 也在。早先只看这两条，占位在点开 120ms 后就被撤掉，
+    // 剩下 iframe 自己的木色底，手机慢网下读作「卡在棕色背景里」。
+    // 现在必须确认文档真的换成了书房页（URL 不是 about:）才算画上了。
+    const bookDocLive = (d) => {
+      if (!d || !d.body) return false;
+      try {
+        const url = d.URL || '';
+        if (!url || url.startsWith('about:')) return false;
+      } catch { return false; }
+      return d.readyState !== 'loading';
+    };
     const pollBookFrame = () => {
       bookPollTimer = 0;
       if (bookFrameReady) return;
       try {
-        const d = bookFrame?.contentDocument;
-        if (d && d.readyState !== 'loading' && d.body) { markBookReady(); return; }
+        if (bookDocLive(bookFrame?.contentDocument)) { markBookReady(); return; }
       } catch { /* 跨域只能等 load */ }
       bookPollTimer = setTimeout(pollBookFrame, 120);
+    };
+    // 走到书桌前（按钮刚露出来）就把书房页预热掉：1.3MB 的单页 + 解析在手机上
+    // 要好几秒，等点「翻开书」才开始拉，占位板就会一直顶在脸前。
+    const preloadBook = () => {
+      if (!bookFrame || bookFrame.getAttribute('src')) return;
+      bookFrame.src = 'popup-books/index.html';
     };
     bookFrame?.addEventListener('load', () => {
       if (!bookFrame.getAttribute('src')) return;
@@ -6066,6 +6382,7 @@ boot(
         && (groundPos.x - BOOK_SPOT.x) ** 2 + (groundPos.z - BOOK_SPOT.z) ** 2
           < BOOK_SPOT.reachSq;
       bookBtn.hidden = bookOpen || !near;
+      if (near && !bookOpen) preloadBook();
     };
     const openBook = () => {
       if (bookOpen || !bookOverlay || !BOOK_SPOT) return;
@@ -6087,11 +6404,14 @@ boot(
           if (bookLoadingTxt) bookLoadingTxt.textContent = '正在翻开书…';
           bookSlowTimer = setTimeout(() => {
             if (!bookFrameReady && bookLoadingTxt) bookLoadingTxt.textContent = '书房加载较慢，请稍候…';
-          }, 9000);
+          }, 4000);
           clearTimeout(bookPollTimer);
           bookPollTimer = setTimeout(pollBookFrame, 120);
           clearTimeout(bookCapTimer);
-          bookCapTimer = setTimeout(markBookReady, 2500);
+          // 硬上限只管「永远画不出来」这一种情况：正常解析完 (readyState 离开
+          // loading) 就会先撤占位。2.5s 那档在手机上经常落在解析中途，撤掉后
+          // 露的是 iframe 木色底——正是「棕色背景等好久」的来源。
+          bookCapTimer = setTimeout(markBookReady, 8000);
         }
       }
       bookOverlay.hidden = false;
@@ -7097,6 +7417,7 @@ boot(
     let turnIdle = 99;        // 距上一次转向输入的秒数（松手后多久才开始回正）
     let edgeShown = false;    // 「到头了」只弹一次，退回内圈才重新武装
     let edgeSoftShown = false; // 「前面是群山 · 开始减速」同理，两段提示各弹一次
+    let valleyShown = false;  // 首次进谷的提示，一次就够——谷本身就是奖励
     let edgeContact = 0;      // 贴着硬边的时间（秒）：导流按它渐入，别一碰就抢杆
     const edgeTrace = { enter: 0, turn: 0, skipYaw: 0, shown: 0, r: 0, kYaw: 0, dt: 0 };
     const _edgeT = new THREE.Vector3();
@@ -8567,20 +8888,20 @@ boot(
         // bird.position 要到下面才组装），正好是「离边界多远」的实时读数。
         if (dt > 0 && TUNING.edgeSoft > 0 && TUNING.edgeDrag > 0) {
           const soft = Math.min(TUNING.edgeSoft, TUNING.radius * 0.35);
-          const rPrev = Math.hypot(bird.position.x, bird.position.z);
-          const kEdge = _s01((rPrev - (TUNING.radius - soft)) / soft);
+          // 边界是「主圆 + 谷地圆」的并集（edgeInfo 取最近的那条圆边），
+          // 软区的读数按超出量算：over 从 -soft 走到 0，减速从 0 渐到满。
+          const ePrev = edgeInfo(bird.position.x, bird.position.z);
+          const kEdge = _s01(1 + ePrev.over / soft);
           if (kEdge > 0) {
             _offV.multiplyScalar(1 - TUNING.edgeDrag * kEdge);
             // 航线时钟那 140m/s 不经过 driveOff，上面的乘法削不到它；顺着航线的
             // 外飞分量得单独顶回来。不顶的话「减速」最多只有 15%（实测越界曲线
             // 几乎没变），玩家在软区里读不到「空气变稠」。只反外指方向：沿边飞、
             // 掉头回去都不受影响。
-            const nx = rPrev > 1e-6 ? bird.position.x / rPrev : 0;
-            const nz = rPrev > 1e-6 ? bird.position.z / rPrev : 0;
-            const vTanOut = Math.max(0, _t0.x * nx + _t0.z * nz) * vDrv;
+            const vTanOut = Math.max(0, _t0.x * ePrev.nx + _t0.z * ePrev.nz) * vDrv;
             if (vTanOut > 0) {
-              _offV.x -= nx * vTanOut * kEdge * TUNING.edgeDrag;
-              _offV.z -= nz * vTanOut * kEdge * TUNING.edgeDrag;
+              _offV.x -= ePrev.nx * vTanOut * kEdge * TUNING.edgeDrag;
+              _offV.z -= ePrev.nz * vTanOut * kEdge * TUNING.edgeDrag;
             }
           }
         }
@@ -8954,32 +9275,35 @@ boot(
       // 旧版越界就每帧往 driveYaw 里灌 ±0.55rad/s：头朝山笔直飞时左右完全对称，
       // 选边永远倒向同一侧，读起来就是「莫名其妙自己往左拐」，而且一起手就是满舵。
       if (dt > 0) {
-        const r = Math.hypot(bird.position.x, bird.position.z);
-        const nx = r > 1e-6 ? bird.position.x / r : 0;
-        const nz = r > 1e-6 ? bird.position.z / r : 0;
+        // 边界是「主圆 + 谷地圆」的并集：n/nz/over 全部取最近那条圆边。
+        // 谷地那条边的文案单独一套——「群山」在谷里指的是围谷山墙。
+        const e = edgeInfo(bird.position.x, bird.position.z);
         const soft = Math.min(TUNING.edgeSoft, TUNING.radius * 0.35);
-        if (soft > 0 && r > TUNING.radius - soft) {
-          if (!edgeSoftShown) { edgeSoftShown = true; toast('前面是群山 · 开始减速'); }
-        } else if (edgeSoftShown && r < TUNING.radius - soft - 150) {
+        if (soft > 0 && e.over > -soft) {
+          if (!edgeSoftShown) {
+            edgeSoftShown = true;
+            toast(e.valley ? '谷外是更高的山 · 开始减速' : '前面是群山 · 开始减速');
+          }
+        } else if (edgeSoftShown && e.over < -soft - 150) {
           edgeSoftShown = false;               // 退回内圈才重新武装，贴边不反复弹
         }
-        if (r > TUNING.radius) {
-          const over = r - TUNING.radius;
-          edgeTrace.enter++; edgeTrace.r = +r.toFixed(1); edgeTrace.kYaw = kYaw; edgeTrace.dt = +dt.toFixed(3);
+        if (e.over > 0) {
+          const over = e.over;
+          edgeTrace.enter++; edgeTrace.r = +(Math.hypot(bird.position.x, bird.position.z)).toFixed(1); edgeTrace.kYaw = kYaw; edgeTrace.dt = +dt.toFixed(3);
           edgeContact += dt;
           // 回推只留「贴住」的量：越往外推得越狠，但每帧都吃 dt，是连续的力
           const back = Math.min(over, (6 + over) * dt);
-          bird.position.x -= nx * back;
-          bird.position.z -= nz * back;
+          bird.position.x -= e.nx * back;
+          bird.position.z -= e.nz * back;
           // 修正量写回世界偏移——只改这一帧的位置，下一帧又会从旧偏移重建出去
-          driveOff.x -= nx * back;
-          driveOff.z -= nz * back;
+          driveOff.x -= e.nx * back;
+          driveOff.z -= e.nz * back;
           // 导流：玩家按着 A/D 就一点都不管——操控权永远在玩家手里
           if (!kYaw && TUNING.edgeTurn > 0) {
             // 选转向：把当前速度方向试转 +0.1rad，哪边外指分量更小就往哪边转
             _edgeT.copy(_dirV).applyAxisAngle(_up, 0.1);
-            const out0 = _dirV.x * nx + _dirV.z * nz;
-            const out1 = _edgeT.x * nx + _edgeT.z * nz;
+            const out0 = _dirV.x * e.nx + _dirV.z * e.nz;
+            const out1 = _edgeT.x * e.nx + _edgeT.z * e.nz;
             const ramp = Math.min(1, edgeContact / 1.2);
             driveYaw += (out1 < out0 ? -1 : 1) * TUNING.edgeTurn * ramp * dt;
             turnIdle = 0;                      // 这是「被边界带着转」，不算闲置
@@ -8987,12 +9311,20 @@ boot(
           } else {
             edgeTrace.skipYaw++;
           }
-          if (!edgeShown) { edgeShown = true; edgeTrace.shown++; toast('到头了 · 前面是群山'); }
+          if (!edgeShown) {
+            edgeShown = true; edgeTrace.shown++;
+            toast(e.valley ? '到头了 · 谷外是更高的山' : '到头了 · 前面是群山');
+          }
         } else {
           edgeContact = 0;
-          if (edgeShown && r < TUNING.radius - 220) {
+          if (edgeShown && e.over < -220) {
             edgeShown = false;                 // 退回内圈才重新武装，贴着边界不反复弹
           }
+        }
+        // 进谷提示：首次深入谷地（越过高墙、看见湖与小镇）时报一次。
+        if (!valleyShown && Math.hypot(bird.position.x - BEYOND.x, bird.position.z - BEYOND.z) < 1350) {
+          valleyShown = true;
+          toast('翻过山脊 · 山那边的谷地');
         }
       }
 
