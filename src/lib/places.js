@@ -1,0 +1,65 @@
+// 地标表与「最近环点」：开场「去某地」的落点、飞行日志与护照的邮戳共用一份。
+//
+// 纯数据 + 纯数学，不 import THREE：单测可以直接喂合成坐标。
+// 坐标由调用方注入（world.js 的 lake / estate-data 的 SITE_CENTER /
+// 第一座风车的世界坐标），这里不抄第二份。
+
+// 半径 = 邮戳判定圈：鸟的水平距离进圈就算「到过」。城堡山体大、湖面宽，
+// 所以这两个给的圈明显更宽。
+export function makePlaces({ lake, siteCenter, windmill }) {
+  const list = [
+    { id: 'castle', label: '城堡', blurb: '绕回塔尖，看晨光落在石墙上', x: 0, z: 0, radius: 600 },
+    { id: 'estate', label: '庄园', blurb: '贴着院墙转一圈，看新修的石造庭院', x: siteCenter.x, z: siteCenter.z, radius: 450 },
+    { id: 'lake', label: '湖畔', blurb: '压到水面上方，水线就在翅膀底下', x: lake.x, z: lake.z, radius: 900 },
+  ];
+  if (windmill) {
+    list.push({ id: 'windmill', label: '风车田', blurb: '顺着田埂数风车，叶片一直在转', x: windmill.x, z: windmill.z, radius: 450 });
+  }
+  return list;
+}
+
+// 环采样表里找离 (x, z) 最近的一点。rings 是 main.js 的 rings：
+// 每项 { pos: Float32Array(512*3), tan: Float32Array(512*3), … }。
+// 返回 { ring, u, x, z, dist, tx, tz }；u 是等弧长比例，切线是水平分量（未归一）。
+// accept(x, z, tx, tz) 可选：落地点要能站人时，把水面 / 屋顶的采样点筛掉。
+export function nearestRingPoint(rings, x, z, accept = null) {
+  let best = null;
+  for (let r = 0; r < rings.length; r++) {
+    const pos = rings[r]?.pos;
+    if (!pos) continue;
+    const tan = rings[r].tan;
+    const n = pos.length / 3;
+    for (let i = 0; i < n; i++) {
+      const px = pos[i * 3];
+      const pz = pos[i * 3 + 2];
+      if (accept && !accept(px, pz, tan ? tan[i * 3] : 0, tan ? tan[i * 3 + 2] : 0)) continue;
+      const dx = px - x;
+      const dz = pz - z;
+      const d = dx * dx + dz * dz;
+      if (!best || d < best.d2) {
+        best = {
+          ring: r, u: i / n, d2: d, i, px, pz,
+          tx: tan ? tan[i * 3] : 0, tz: tan ? tan[i * 3 + 2] : 0,
+        };
+      }
+    }
+  }
+  if (!best) return null;
+  return {
+    ring: best.ring, u: best.u, x: best.px, z: best.pz,
+    dist: Math.sqrt(best.d2), tx: best.tx, tz: best.tz,
+  };
+}
+
+// 让镜头正对目标的 viewYaw 偏移。相机的机位是绕鸟旋转的，转 `viewYaw`
+// 等于把视线从鸟的前进方向转过去——所以这个角就是「前进方向 → 目标方向」。
+//
+// 方向约定按 three 的 applyAxisAngle(+Y, a)：x' = x cos a + z sin a。
+// 代入 fwd=(0,0,1)、target=(1,0,0) 应得 a=+π/2；下面的 atan2 给出的正是它。
+export function faceYaw(tx, tz, dx, dz) {
+  const tl = Math.hypot(tx, tz) || 1;
+  const dl = Math.hypot(dx, dz) || 1;
+  const fx = tx / tl, fz = tz / tl;
+  const ux = dx / dl, uz = dz / dl;
+  return Math.atan2(fz * ux - fx * uz, fx * ux + fz * uz);
+}

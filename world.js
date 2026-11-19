@@ -6,7 +6,7 @@
 // 一类东西一次 draw call。地形是极坐标网格（近处密、远处疏），
 // 城堡/民居/树用「模板几何 + 实例变换」合批。
 import * as THREE from 'three';
-import { CLS } from './climate.js?v=20261119f';
+import { CLS } from './climate.js?v=20261122c';
 import { buildYardGrass } from './yardGrass.js?v=20261130e';
 import {
   estateGroundAt, estateAt, estateSkirtAt, SKIRT,
@@ -2618,6 +2618,8 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       }
     },
     waterY: WATER_Y,
+    // 湖心坐标：开场「去某地」与飞行日志的地标表要它，别在别处抄一份。
+    lake: LAKE,
     heightAt,
     // 院子草：{ mesh, bound }。顶点着色器在相机距离 > bound.far 时把整根草
     // 塌成退化三角形（画面上早就一个像素都不剩），但实例照样要过顶点着色器；

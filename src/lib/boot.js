@@ -518,24 +518,35 @@ export async function boot(options, build) {
     });
   }
 
-  // 书房（popup-books iframe 叠加层）打开期间挂起主循环：三处省——GPU 不再
-  // 出帧、controller 不积分、pipeline 不压 post。WebGL 上下文保留，恢复时
-  // 直接接回；dt 在 frame 里被 clamp 到 0.05，挂多久回来都不会跳变。
+  // 挂起主循环：三处省——GPU 不再出帧、controller 不积分、pipeline 不压
+  // post。WebGL 上下文保留，恢复时直接接回；dt 在 frame 里被 clamp 到 0.05，
+  // 挂多久回来都不会跳变。
+  //
+  // 挂起理由不止一个（书房覆盖层、暂停界面），所以按理由记：集合空了才真
+  // 接回循环。单布尔的话，两处各挂一次、先恢复的那一处会把另一处抵消掉。
+  const halts = new Set();
   let suspended = false;
-  const suspendLoop = () => {
-    if (suspended || isCapture) return;
-    suspended = true;
-    renderer.setAnimationLoop(null);
+  const applyHalt = () => {
+    const halt = halts.size > 0;
+    if (halt === suspended) return;
+    suspended = halt;
+    renderer.setAnimationLoop(halt ? null : frame);
   };
-  const resumeLoop = () => {
-    if (!suspended) return;
-    suspended = false;
-    renderer.setAnimationLoop(frame);
+  const suspendLoop = (reason = 'default') => {
+    if (isCapture) return;
+    halts.add(reason);
+    applyHalt();
+  };
+  const resumeLoop = (reason = 'default') => {
+    halts.delete(reason);
+    applyHalt();
   };
 
   window.__demo = {
     ctx, controller, pipeline, renderer, camera, scene, governor, perfHud,
     suspendLoop, resumeLoop,
+    get halted() { return suspended; },
+    get haltReasons() { return [...halts]; },
   };
   // 隔帧配平的状态给 QA 读。headless 的刷新率（60Hz 或干脆不出帧）里量不出
   // 高刷，所以丢帧逻辑本身要用 force() 验：帧间隔是否真的翻倍、dt 是否仍对。
