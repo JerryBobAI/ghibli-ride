@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { createPipeline } from './pipeline.js?v=20261134a';
 import { probeWebGL, showFallback } from './probe.js';
 import { createGovernor } from './quality.js?v=20261134a';
-import { createPerfHud } from './perf.js?v=20261134o';
+import { createPerfHud } from './perf.js?v=20261134p';
 import { RNG } from './rng.js';
 import { createNoise } from './noise.js';
 
@@ -74,7 +74,13 @@ export async function boot(options, build) {
   const governor = createGovernor(renderer, options.quality || {});
   const pipeOpts = { ...(options.pipeline || {}) };
   if (!DIAG.bloom) pipeOpts.bloom = { ...(pipeOpts.bloom || {}), enabled: false };
-  const pipeline = createPipeline(renderer, scene, camera, pipeOpts);
+  // ?sea 是水下世界：它自带 ACES 后处理（两条 tonemap 曲线不能共用），
+  // 飞行这套 HDR/bloom/DOF 建出来会被整段覆盖——不建，省下一整套全分辨率
+  // HalfFloat RT（1600×1000 下约百 MB 级显存）。render / setSize 在
+  // main.js 的 ?sea 分支里立刻被换掉，这里的空实现不会真的跑。
+  const pipeline = params.has('sea')
+    ? { render() {}, setSize() {}, uniforms: {}, dofPass: null }
+    : createPipeline(renderer, scene, camera, pipeOpts);
 
   // `?perf` 角标：真机上唯一能读到帧率的手段（Safari 不给 WebGL 计时器查询）。
   // 截图模式不要，免得污染出片。

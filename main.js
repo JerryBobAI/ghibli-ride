@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261136d';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261136e';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261136b';
+import { buildWorld } from './world.js?v=20261136d';
 import { createPianoRoom } from './piano-room.js?v=pianoroom20';
-import { createStarryRoom } from './starry-room.js?v=pianoroom20';
+import { createStarryRoom } from './starry-room.js?v=pianoroom21';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
@@ -15,7 +15,7 @@ import { createSeaWorld } from './underwater/index.js?v=20261118g';
 import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261118d';
 // 琴房书桌（popup-books 书房的入口）：只要 site 坐标和交互半径，纯数据
 // 模块直接 import，不经过 world.estate（那要到构建完才有）。
-import { BOOK_DESK } from './estate-data.js?v=20261135b';
+import { BOOK_DESK } from './estate-data.js?v=20261135c';
 import {
   CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt, viewFor,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
@@ -5202,6 +5202,9 @@ boot(
     // （22m 翼展的大鸟背上要这么大）→ 人形 0.45（1.74m，庄园的门才进得去）。
     const MOUNT_DUR = 1.05;
     let mountTween = null;                      // { t, up }
+    // 按「起飞」时人还没上鸟：上鸟过场走完（或走到鸟身边再爬上去）再起飞。
+    // 直接起飞会把鸟连鞍甩走、人留在原地——见 startTakeoff。
+    let takeoffPending = false;
     const SADDLE_LOCAL = new THREE.Vector3(0, 0.92, -0.60);   // 骑坐原位（见建模块）
     const _mtA = new THREE.Vector3();           // 鞍座世界坐标
     const _mtB = new THREE.Vector3();           // 脚底世界坐标
@@ -5232,6 +5235,12 @@ boot(
         groundStrideW = 0;
         groundCamAz = null;
         toast('上鸟 · 起飞吧');
+        // 玩家在过场里按过「起飞」：上完鸟立刻起。放到下一拍再切相位——
+        // 这一帧还在走路积分里，同一帧切 ascend 会把两套积分混在一起。
+        if (takeoffPending) {
+          takeoffPending = false;
+          setTimeout(() => { if (mounted && restPhase === 'ground') startTakeoff(); }, 0);
+        }
       } else {
         walker.add(rider);
         rider.position.set(0, WALK_FEET, 0);
@@ -5277,6 +5286,7 @@ boot(
     const dismount = () => {
       autoMountTarget = null;
       autoMountPath = null;
+      takeoffPending = false;     // 手动下鸟 = 取消「等上鸟再起飞」
 
       if (!mounted) return false;
       if (mountTween) return false;
@@ -5839,9 +5849,25 @@ boot(
       if (restPhase !== 'ground') return;
       // 人还在鸟背上才谈得上起飞。下鸟之后点「起飞」，鸟自己飞走、
       // 人被留在地上——那就不是「起飞」，是把人丢下了。
+      // 而且**必须真的上完鸟**：上鸟过场只在地面相里推进（updateMountTween
+      // 的调用点在走路分支），过场没走完就 setRest('ascend')，人会被冻在
+      // 半路、mounted 一直是 false，鸟带着空鞍飞走。所以这里先记一笔
+      // 「等上鸟」，过场（或自动走过去）完成时再起。
       if (!mounted) {
+        if (mountTween) {
+          // 正在**下鸟**途中按起飞（F 之后 1 秒内又按 T）：下鸟过场只会以
+          // up=false 收尾，光记「等上鸟」永远等不到。把过场原地倒放成上鸟
+          // ——mountPath 对 p 和 1-p 是对称的，人在半空的位置不会跳。
+          if (!mountTween.up) mountTween = { t: 1 - mountTween.t, up: true };
+          takeoffPending = true;
+          return;
+        }
+        if (autoMountTarget) { takeoffPending = true; return; }
         if (!remount()) return;
+        takeoffPending = true;
+        return;
       }
+      takeoffPending = false;
       // 把航线时钟拨到「离落脚点最近」的那一段：起飞是往上飞回航线，
       // 不是倒着飞回几百米外它落地时的那一点。世界时钟不动，天不会跳。
       // 就地落地的落脚点在草地上，用 groundAnchor 才对得上。
@@ -8231,7 +8257,11 @@ boot(
           downLim = THREE.MathUtils.clamp(Math.min(castleLim, airLim), 0, TUNING.castleCap + 60);
           diveRoom = Math.max(0, airLim);
         }
-        const kYawKeys = driving ? (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0) : 0;
+        // 飞天悬停里鸟位/机头由彩蛋独占（见「飞天」段）：舵量必须一起掐掉。
+        // 漏了这一路（kLift 和触屏都有 !skyRide，键盘没有）就会在悬停里悄悄
+        // 攒 driveOff / driveYaw，收天交还航线那一帧带着几百米偏移瞬移。
+        const kYawKeys = driving && !skyRide
+          ? (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0) : 0;
         // 手势转向是**增量**：一次双指横扫连发几十个小 delta，累成一个 −1~1 的
         // 模拟量，停手 ~0.2s 归零；和键盘共用 kYaw 这一条通道，手感同一套。
         wheelSteer *= Math.exp(-5 * dt);
@@ -8240,7 +8270,8 @@ boot(
         // 盘旋期间左手让位——彩蛋自己管航向，但右手视角照旧。
         // 赋值给函数级 kYaw（不是 const 新声明）：边界导流要用同一个读数。
         kYaw = THREE.MathUtils.clamp(
-          kYawKeys + wheelSteer + (driving && !orbit && !skyRide ? touchSteer : 0), -1, 1);
+          kYawKeys + (skyRide ? 0 : wheelSteer)
+            + (driving && !orbit && !skyRide ? touchSteer : 0), -1, 1);
         const kLift = driving && !orbit && !skyRide
           ? THREE.MathUtils.clamp(
             (keys.has('up') ? 1 : 0) - (keys.has('down') ? 1 : 0) + touchLift, -1, 1)
@@ -8451,7 +8482,10 @@ boot(
             }
           }
         }
-        driveOff.addScaledVector(_offV, dt);
+        // 飞天段整段冻结：鸟位由彩蛋覆盖（见「飞天」段），这里再积分就是
+        // 白攒——收天交还航线时（down 的 t 回到 0、位置正好是入口那一格）
+        // 一帧走出去几百米。注释里那条「driveOff 一帧没动过」靠这一句成立。
+        if (!skyRide) driveOff.addScaledVector(_offV, dt);
         // 回航线：只在**松手**时接管，而且很轻（2%/s，上限 10m/s）。
         // 旧版是 20%/s、上限 160m/s，而且按住时还留 30%——那就是「被绳子拽」
         // 的体感：还没飞出去就被拉回来了，所以怎么拐都像在轨道上横移。
@@ -8459,7 +8493,7 @@ boot(
         // 140m/s 上就是 7° 的侧滑，读起来又是「平移」。10m/s = 4°。
         {
           const offLen = driveOff.length();
-          if (!kYaw && offLen > 1) {
+          if (!kYaw && !skyRide && offLen > 1) {
             const pull = Math.min(offLen * 0.02, 10) * dt;
             driveOff.multiplyScalar(Math.max(0, 1 - pull / offLen));
           }
@@ -9076,6 +9110,7 @@ boot(
             if (mv || ms) autoCancelT += dt; else autoCancelT = 0;
             if (autoCancelT > 0.35) {
               autoMountTarget = null;
+              takeoffPending = false;   // 玩家自己接管了走路：排队中的起飞一起取消
               toast('已取消上鸟');
             } else {
               // 跟随 waypoint(路网路径),最后一段=鸟本身;直线模式
@@ -10842,8 +10877,11 @@ boot(
   const btn = document.getElementById('bgm-btn');
   const el = document.getElementById('bgm');
   const isCapture = document.body.classList.contains('capture');
+  // ?sea 是另一个世界，这块整个跳过：<audio> 元素是 index.html 里的公共节点，
+  // 没有这一道判断，潜水下去第一次点画面就会把飞行 BGM 拉起来（want 默认 true）。
+  const isSea = new URLSearchParams(location.search).has('sea');
 
-  if (el && !isCapture) {
+  if (el && !isCapture && !isSea) {
     // iOS Safari 的 <audio>.volume 是只读的：赋值不报错，播放音量却不跟着变，
     // 只认侧键。也就是说设置里的「背景音乐音量」在 iPhone 上原本是个死开关
     // （环境音走 WebAudio gain，那条路一直是通的，所以只有配乐失联）。
