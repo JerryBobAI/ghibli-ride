@@ -6,3 +6,5 @@ certs/
 # skills/agents，整个目录不入库。
 .claude/
 popup-books
+# 发布产物（tools/build-dist.mjs 生成，供品牌站 sync-projects.sh 取用）
+dist/
