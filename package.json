@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tools/*.test.mjs"
+    "test": "node --test tools/*.test.mjs",
+    "shots": "node tools/visual-shot.mjs",
+    "shots:update": "node tools/visual-shot.mjs --update"
   }
 }
