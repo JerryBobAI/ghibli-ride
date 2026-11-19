@@ -4324,6 +4324,10 @@ boot(
     // 步行第一视角的眼位竖直低通（1/s）：只压地面贴采样点那一路的抖动，
     // 水平一点不动。τ≈200ms，走动起步/上台阶读成「人自己带节奏」，不拖影。
     const POV_WALK_Y_RATE = 5;
+    // 步行第一视角 A/D 的转身速率（rad/s）。飞行默认 1.15，走路给到 2.2：
+    // 站住转半圈约 1.4 秒，按住一秒转 126°——「一按就扭头」的手感靠它，
+    // 但因为是按 dt 积分，点一下只转 4°，不会再出现旧版那种一按甩一大截。
+    const POV_WALK_TURN = 2.2;
     let povEyeYS = 0;             // 低通后的眼位高度
     // 整姿低通（pitch/yaw 一道）。骑手姿态是从**航线切线**拼出来的，而切线
     // 是按 RING_N=512 个采样线性插值的：曲率一变，切线方向在采样边界上就有
@@ -7788,9 +7792,13 @@ boot(
       // 但起降过渡（descend / ascend）例外：那一段「按住 = 快进」是玩家要的
       // 手感，画面本来就在动，没有「环顾被加速带歪」这回事——第一视角玩家
       // 降落时按住没反应，读起来就是「加速按钮坏了」。
+      // 起降过渡里**不用点准**：这一段是在看一段固定航线，屏幕上任何一处
+      // 按住都该是快进。原来跟随模式还要求射线命中鸟身、且必须 followCam，
+      // 实感就是「降落时按住加速没反应」——鸟在画框里只有巴掌大，点歪一点
+      // 就什么都不发生；自由视野里更是永远不成立。
       const restMove = restPhase === 'descend' || restPhase === 'ascend';
-      boostHold = e.button === 0 && followCam && restPhase !== 'ground'
-        && ((restMove && povCam) || (!povCam && !!hitPart(e)));
+      boostHold = e.button === 0 && restPhase !== 'ground'
+        && (restMove || (followCam && !povCam && !!hitPart(e)));
     });
     // 转视野的灵敏度跟着当前 fov 走。视野窄的时候画面里装的是很小一段角度，
     // 同样的摆幅在屏幕上就放大成好几倍——fov 8° 的一帧只有 fov 50° 的六分之一，
@@ -7848,8 +7856,11 @@ boot(
       }
       lastX = e.clientX;
       lastY = e.clientY;
-      // 手指一挪出点位容差，这次按压就变成「环顾」而不是「按住加速」
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 7) boostHold = false;
+      // 手指一挪出点位容差，这次按压就变成「环顾」而不是「按住加速」。
+      // 起降过渡里不撤：这一段没有「环顾误触加速」的顾虑，而按住一两秒
+      // 手抖 8px 是常态——原来这一行会把快进悄悄清掉，读作「按了没反应」。
+      const restMoveNow = restPhase === 'descend' || restPhase === 'ascend';
+      if (!restMoveNow && Math.hypot(e.clientX - downX, e.clientY - downY) > 7) boostHold = false;
     });
     dom.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -8941,7 +8952,11 @@ boot(
         // 长按加速这一段：进度按倍率走，松手 ~0.3s 滑回默认速度（restBoost
         // 平滑回 0），不是一下松开就顿住。用平滑值而不是 boost 本身——
         // boost 是「点鸟」那个瞬时量，直接乘会让镜头一帧跳 1+boostMul 倍。
-        restBoost += ((boostHold ? 1 : 0) - restBoost) * (1 - Math.exp(-6 * dt));
+        // 键盘前推（W / ↑）同义：起降过渡里方向键本来没有驾驶语义，玩家
+        // 想催快就是按住 W / 上箭头；之前这一段只认鼠标按住和触屏长按，
+        // 键按到松手都没反应（用户实感：「方向盘上的向上箭头和 W 没效果」）。
+        const restThr = boostHold || keys.has('fwd');
+        restBoost += ((restThr ? 1 : 0) - restBoost) * (1 - Math.exp(-6 * dt));
         restK = Math.min(1, restK + (dt / restDur) * (1 + restBoost * TUNING.boostMul));
         // 环境音读的空速：这一段就是曲线自己的速度（含加速），不写死巡航值。
         speedMps = (restLen / Math.max(restDur, 1e-3)) * (1 + restBoost * TUNING.boostMul);
@@ -9028,6 +9043,15 @@ boot(
           groundWalkYaw = groundFree ? groundYaw : Math.atan2(-_gFwd.x, -_gFwd.z);
         }
         if ((mv || ms) && groundWalkInit) groundManual = true;
+        // 第一视角走路：A/D（和左拇指横推）是**转身**——这游戏里飞行也是
+        // A/D 转向，走路按左右却只横移，读起来是脚下抹油（用户实感：
+        // 「左右不扭头了，偏成平移」）。直接改机头朝向，相机 = 身体 +
+        // 环顾偏移，于是视线跟着转过去；转身速率按 dt 积分，跟按住时长成正比。
+        // 放在 groundWalkInit 之后：第一帧的朝向已经在上面接住了，别被覆盖。
+        if (povCam && ms && dt > 0) {
+          groundWalkYaw -= ms * POV_WALK_TURN * dt;   // +ms = 右转，yaw 减小
+          groundWalkYaw = Math.atan2(Math.sin(groundWalkYaw), Math.cos(groundWalkYaw));
+        }
         if (groundManual) {
           // 走路方向按**玩家看到的画面**定：W 往屏幕里走，D 往屏幕右走。
           // 台面机位不是严格沿 _gFwd 摆的（还有侧挂 8m 和 restW 斜坡），
@@ -9038,7 +9062,10 @@ boot(
           if (_walkF.lengthSq() < 1e-6) _walkF.set(_gFwd.x, 0, _gFwd.z);
           _walkF.normalize();
           _walkR.crossVectors(_walkF, _gUp).normalize();
-          _walkDir.set(0, 0, 0).addScaledVector(_walkF, mv).addScaledVector(_walkR, ms);
+          // 第一视角的左右已经在上面的转身里花掉了：这里再横移一次就是
+          // 「一边转一边侧滑」。只留下前后。
+          _walkDir.set(0, 0, 0).addScaledVector(_walkF, mv)
+            .addScaledVector(_walkR, povCam ? 0 : ms);
           let moving = _walkDir.lengthSq() > 1e-6;
           if (moving) _walkDir.normalize();
           // 点「上鸟」但站得远：这里接管方向直接朝鸟走，到位自动完成上鸟
@@ -9088,18 +9115,27 @@ boot(
               groundPos.addScaledVector(_walkDir, spd * dt);
               if (groundFree) doorSnap(dt);
               let wantYaw = Math.atan2(-_walkDir.x, -_walkDir.z);
-              // 第一视角里按 S 是**后退**，不是转身。身体朝向本来是「跟着
-              // 运动方向转」的，后退时目标朝向直接翻 180°，而镜头就长在这颗
-              // 脑袋上——整幅画面连同身体一起甩过去，读作人头被拧掉。
-              // 朝向和运动方向夹角超过 120° 就当倒着走：朝向不动，脚下照走。
-              if (povCam) {
-                let dyB = wantYaw - groundWalkYaw;
-                dyB = Math.atan2(Math.sin(dyB), Math.cos(dyB));
-                if (Math.abs(dyB) > 2.1) wantYaw = groundWalkYaw;
-              }
+              // 第一视角：身体朝向跟**视线**走，不跟运动方向。
+              // 跟运动方向是个正反馈：走路方向本来就取相机前方（_walkF），
+              // 而相机朝向 = 身体朝向 + 环顾偏移；身体一转 → 相机跟着转 →
+              // 走路方向又跟着转 → 再转。实测一记 60px 拖拽之后视角在 2 秒里
+              // 自己又转掉 158° 还停不下来（98°→−60°），读作「稍微一按就
+              // 扭头晃得厉害」。跟视线就收敛：身体去追相机，追到为止，相机
+              // 方向不动。按 S 后退时视线不动，身体自然不翻，旧那圈 120°
+              // 死区也就不用要了。
+              if (povCam) wantYaw = groundWalkYaw + viewYawOff;
               let dyaw = wantYaw - groundWalkYaw;
               dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+              const yawPrev = groundWalkYaw;
               groundWalkYaw += dyaw * (1 - Math.exp(-7 * dt));
+              // 身体替玩家转过去的那部分，从环顾偏移里扣掉：相机朝向 =
+              // 身体 + 偏移，扣掉之后这一帧的相机**一动不动**，动的只有身体。
+              // 不扣就是上面那个正反馈的另一半——身体转了，画面跟着一起转。
+              if (povCam) {
+                viewYawOff -= groundWalkYaw - yawPrev;
+                if (viewYawOff > Math.PI) viewYawOff -= Math.PI * 2;
+                else if (viewYawOff < -Math.PI) viewYawOff += Math.PI * 2;
+              }
               groundStride += spd * dt * 1.4;
               groundStrideW = Math.min(1, groundStrideW + dt * 4);
             } else {
