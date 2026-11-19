@@ -136,7 +136,7 @@ export function createStarryRoom({ scene, camera, estate, renderer }) {
     });
     const fr = document.createElement('iframe');
     // 页面自己带加载进度条，转场那 0.7s 里它已经在后台装好了
-    fr.src = './assets/starry-night/index.html?v=20261118a';
+    fr.src = './assets/starry-night/index.html?v=20261119a';
     Object.assign(fr.style, {
       width: '100%', height: '100%', border: '0', display: 'block', background: 'transparent',
       opacity: '0', transform: 'scale(1.04)',
