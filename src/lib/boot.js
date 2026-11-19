@@ -450,6 +450,10 @@ export async function boot(options, build) {
     painted = true;
     requestAnimationFrame(() => requestAnimationFrame(() => {
       document.body.classList.add('ready');
+      // QA 契约：`__ready` 表示「首帧真的出画了」，和 ?shot 里那个是同一语义。
+      // 以前只在 capture 分支置位，普通模式的脚本只能靠轮询 __demo + 硬等，
+      // 慢机器上要么等不够、要么白等几十秒。
+      window.__ready = true;
       // 首帧之后才去拉音频：BGM + 起降 cue 合计 2.2MB，标了 preload="none"
       // 让浏览器别在首屏和世界资源抢带宽（弱网实测这一项占首屏的一大块）。
       // 这时候拉，到用户点「轻触起飞」时通常已经缓冲好了。
