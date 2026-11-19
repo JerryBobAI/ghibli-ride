@@ -15,6 +15,9 @@
 <!-- iOS 12+ 按 180×180 取主屏图标。带 ?v= 是为了换图时能绕开 iOS 对这个
      图标 URL 的长期缓存（曾经取失败过一次，就会一直显示「首字」占位图）。 -->
 <link rel="apple-touch-icon" sizes="180x180" href="./assets/icon-180.png?v=20261121">
+<!-- 桌面标签页图标。没有 rel=icon 时 Chrome 会去要 /favicon.ico，而本站没有
+     这个文件（服务端 404），控制台每次都留一条红。 -->
+<link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png">
 <script>
   /* 截图 / 自动化模式直接跳过启动页：?shot 由 boot 走锁帧，?nosplash 给脚本用。
      写在 head 里是为了让 .splash 在第一帧之前就 display:none，别截进图里。 */
@@ -140,11 +143,60 @@
   </div>
 </div>
 
-<!-- 右上角一行：视角切换（跟随 → 第一视角 → 自由）→ 设置。
+<!-- 开场模式选择：轻触起飞之后、真正接管镜头之前问一次「今天想怎么飞」。
+     一次标签页会话只问一次（sessionStorage），从水下回来不重复问。
+     ?shot / ?nosplash / ?route / ?pose 与水下世界都不显示（main.js 判 enabled）。
+     卡片里的按钮和列表由 src/lib/intro.js 接管，列表内容按数据生成。 -->
+<div class="mode-gate" id="mode-gate" hidden>
+  <div class="mg-card" role="dialog" aria-modal="false" aria-label="选择飞行方式">
+    <p class="mg-kicker">GHIBLI RIDE</p>
+    <h2 class="mg-title">今天想怎么飞</h2>
+    <div class="mg-list" id="mg-list">
+      <button class="mg-opt" type="button" data-mode="free">
+        <span class="mg-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3.4 11.2 20.6 4l-3.1 16.5-5.1-4.9-3.2 3.2-.6-5.4 8.4-6.3-9.6 4.7z"/></svg></span>
+        <b>自由飞</b>
+        <span>从城堡上空起手，想去哪就去哪</span>
+      </button>
+      <button class="mg-opt" type="button" data-mode="route">
+        <span class="mg-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="5.4" cy="18.2" r="2.1"/><circle cx="18.6" cy="5.8" r="2.1"/><path d="M7.2 16.8c2.4-2.4 3.6-5.2 5.4-7.2 1.4-1.6 3-2.6 4.5-3.2" stroke-dasharray="2.4 2.4"/></svg></span>
+        <b>沿航线</b>
+        <span>接上一条精选航线，机位和天象都摆好</span>
+      </button>
+      <button class="mg-opt" type="button" data-mode="place">
+        <span class="mg-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-6.4-5.6-6.4-10.4a6.4 6.4 0 1 1 12.8 0C18.4 15.4 12 21 12 21z"/><circle cx="12" cy="10.4" r="2.3"/></svg></span>
+        <b>去某地</b>
+        <span>落到地标旁边，镜头正对着它</span>
+      </button>
+    </div>
+    <div class="mg-sub" id="mg-sub" hidden></div>
+    <div class="mg-foot">
+      <button class="mg-back" id="mg-back" type="button" hidden>返回</button>
+      <span class="mg-hint">Esc 直接自由飞</span>
+    </div>
+  </div>
+</div>
+<!-- 首次引导：三行操作提示，10 秒或第一下操作就收起，之后不再出现。 -->
+<div class="intro-guide" id="intro-guide" hidden aria-live="polite"></div>
+<!-- 落地结算卡：有效飞行落地后自动弹一次，7 秒收起。 -->
+<div class="journal-pop" id="journal-pop" hidden aria-live="polite">
+  <p class="jp-k">今日飞行 · 第 <b id="jp-n">1</b> 趟</p>
+  <div class="jp-grid">
+    <span><i>里程</i><b id="jp-dist">—</b></span>
+    <span><i>时长</i><b id="jp-sec">—</b></span>
+    <span><i>最高</i><b id="jp-alt">—</b></span>
+  </div>
+  <p class="jp-cli" id="jp-cli"></p>
+  <p class="jp-stamps" id="jp-stamps" hidden></p>
+  <button class="jp-open" id="jp-open" type="button">查看日志</button>
+</div>
+<!-- 右上角一行：视角切换（跟随 → 第一视角 → 自由）→ 模式 → 设置。
      视角切换常驻，用文字标当前模式；点图面不再切换视角（2026-11-16 用户裁决），
      避免想加速/转弯时误触丢掉跟随。
      手感参数已经并进设置的第二页，配乐开关也只在设置里，都不再单独占按钮。
-     气候胶囊挪到左下角（见 .hud-climatebar），右上角只留视线与设置。
+     气候胶囊挪到左下角（见 .hud-climatebar），右上角只留视线与常驻动作。
+     飞行日志的入口在设置「存档」页（原先是这里的一颗按钮，2026-11-19 收进去）；
+     「模式」重新弹开场卡，随时换自由飞 / 沿航线 / 去某地。
+     暂停不再占按钮（2026-11-19 用户裁决）：Esc 暂停，切后台自动暂停。
      起降挪到了右下角，和操作说明同一行（见 .hud-helpbar）。 -->
 <div class="hud hud-actions">
   <!-- 录屏常驻条：开录就一直待在右上动作行里（和视角切换/设置同一行），
@@ -160,7 +212,12 @@
   <button class="hud-btn hud-follow" id="follow-btn" type="button" aria-pressed="true" aria-label="视角：跟随大鸟（点按切到第一视角）">
     <span class="ico ico-follow" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.4"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6"/></svg></span><span class="ico ico-pov" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 12S6.2 5.6 12 5.6 21.4 12 21.4 12 17.8 18.4 12 18.4 2.6 12 2.6 12Z"/><circle cx="12" cy="12" r="3.1"/></svg></span><span class="ico ico-free" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><path d="M9.4 5.6 12 3l2.6 2.6M9.4 18.4 12 21l2.6-2.6M5.6 9.4 3 12l2.6 2.6M18.4 9.4 21 12l-2.6 2.6"/></svg></span><span class="lbl" id="follow-lbl">跟随</span>
   </button>
-  <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音 · 视角 · 手感 · 录制">
+  <!-- 模式：重新弹开场卡（自由飞 / 沿航线 / 去某地），不刷新页面。
+       飞行日志不再占这一行，入口在设置「存档」页。 -->
+  <button class="hud-btn" id="mode-btn" type="button" aria-haspopup="dialog" aria-label="重新选择飞行模式：自由飞 / 沿航线 / 去某地">
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="m15.4 8.6-2.1 4.7-4.7 2.1 2.1-4.7z"/></svg></span><span class="lbl">模式</span>
+  </button>
+  <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音 · 视角 · 画面 · 手感 · 存档">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.41 3.45L13.59 3.45L13.55 6.2L15 6.8L16.93 4.83L19.17 7.07L17.2 9L17.8 10.45L20.55 10.41L20.55 13.59L17.8 13.55L17.2 15L19.17 16.93L16.93 19.17L15 17.2L13.55 17.8L13.59 20.55L10.41 20.55L10.45 17.8L9 17.2L7.07 19.17L4.83 16.93L6.8 15L6.2 13.55L3.45 13.59L3.45 10.41L6.2 10.45L6.8 9L4.83 7.07L7.07 4.83L9 6.8L10.45 6.2Z"/><circle cx="12" cy="12" r="3.05"/></svg></span><span class="lbl">设置</span>
   </button>
 </div>
@@ -345,10 +402,9 @@
     <button data-dim="light" data-value="golden">黄金时刻</button>
   </div>
 </div>
-<!-- 设置：三页，顺序 声音 / 视角 / 手感——前两页是看一眼就要改的，
-     手感是调参才会翻的。手感那页再分三个二级页（空中操控 / 起降走路 /
-     镜头范围）。全部写在 localStorage 里，进页默认全开——用户关过一次
-     才算「他说不要」。 -->
+<!-- 设置：五页，顺序 声音 / 视角 / 画面 / 手感 / 存档。手感那页再分三个
+     二级页（操控 / 速度与落地 / 镜头与范围）；存档页分今日 / 护照 / 配置。
+     全部写在 localStorage 里，进页默认全开——用户关过一次才算「他说不要」。 -->
 <div class="hud sound-panel" id="sound-panel" hidden>
   <div class="tune-head"><b>设置</b><span id="build-tag">自动记住</span></div>
   <div class="set-tabs" role="tablist" aria-label="设置分类">
@@ -356,8 +412,7 @@
     <button class="set-tab" id="set-tab-view" type="button" role="tab" aria-selected="false" aria-controls="set-pane-view">视角</button>
     <button class="set-tab" id="set-tab-gfx" type="button" role="tab" aria-selected="false" aria-controls="set-pane-gfx">画面</button>
     <button class="set-tab" id="set-tab-tune" type="button" role="tab" aria-selected="false" aria-controls="set-pane-tune">手感</button>
-    <button class="set-tab" id="set-tab-cap" type="button" role="tab" aria-selected="false" aria-controls="set-pane-cap">录制</button>
-    <button class="set-tab" id="set-tab-cfg" type="button" role="tab" aria-selected="false" aria-controls="set-pane-cfg">配置</button>
+    <button class="set-tab" id="set-tab-archive" type="button" role="tab" aria-selected="false" aria-controls="set-pane-archive">存档</button>
   </div>
   <div class="set-pane" id="set-pane-sound" role="tabpanel" aria-labelledby="set-tab-sound">
     <div class="sound-body">
@@ -418,22 +473,22 @@
       <button class="view-opt" type="button" data-yaw="-1.768" aria-pressed="false">左侧方</button>
       <button class="view-opt" type="button" data-yaw="2.944" aria-pressed="false">正前方</button>
     </div>
-    <div class="sound-note">机位跟着这个预设走，刷新后仍记得。拖动 / 双指只是临时环顾（不改预设），R 回到预设。第一视角骑乘时就在骑手头顶、靠广角撑开视野（鸟颈和鸟头从下沿升起入画；人自己那具身体和身下的鞍垫都不画）。嫌鸟头大就去「手感 → 镜头范围」调「第一视角后撤 / 广角」——撤得远、视野大，鸟头就小；「第一视角高度」管鸟背和双翼进画多少。三根都只影响第一视角。第一视角里点图面不再给加速 / 转弯（眼睛就在鸟身上，屏幕上点哪儿都是它自己），转向用 A / D 或触屏左手拖。转弯时像骑手靠身体找平衡——地平线只跟着歪三成、振翅起伏只跟四分之一，不晕；步行时就是骑手眼睛的高度，公转预设不适用，拖拽同样只是临时环顾。自由视野里驾驶键改开镜头：WASD 前后左右、QE 升降、Shift 加速（⌥ + 拖拽同效）；鸟交给自动驾驶接着飞。</div>
+    <div class="sound-note">机位跟着这个预设走，刷新后仍记得。拖动 / 双指只是临时环顾（不改预设），R 回到预设。第一视角骑乘时就在骑手头顶、靠广角撑开视野（鸟颈和鸟头从下沿升起入画；人自己那具身体和身下的鞍垫都不画）。嫌鸟头大就去「手感 → 镜头与范围」调「第一视角后撤 / 广角」——撤得远、视野大，鸟头就小；「第一视角高度」管鸟背和双翼进画多少。三根都只影响第一视角。第一视角里点图面不再给加速 / 转弯（眼睛就在鸟身上，屏幕上点哪儿都是它自己），转向用 A / D 或触屏左手拖。转弯时像骑手靠身体找平衡——地平线只跟着歪三成、振翅起伏只跟四分之一，不晕；步行时就是骑手眼睛的高度，公转预设不适用，拖拽同样只是临时环顾。自由视野里驾驶键改开镜头：WASD 前后左右、QE 升降、Shift 加速（⌥ + 拖拽同效）；鸟交给自动驾驶接着飞。</div>
   </div>
-  <!-- 画面页：现在只有院子草一项。它是全场最贵的一笔静态内容（22.5 万实例 /
+  <!-- 画面页：院子草 + 录制。院子草是全场最贵的一笔静态内容（22.5 万实例 /
        29MB 顶点缓冲 / 构建几秒），而只有贴地走或落在院子里才看得见——手机
-       默认关、桌面默认开。关掉时草坪根本不构建，不是建完再隐藏。 -->
+       默认关、桌面默认开。录制是「把画面带出去」的那组动作，和画面同一页：
+       手机上没有 P 键，前两颗是手动入口，下面一列是精选路线成片。
+       按钮文字由 main.js 按录屏状态改（开始录屏 / 停止录屏），路线卡也由
+       main.js 按 capture-routes.js 的数据建。 -->
   <div class="set-pane" id="set-pane-gfx" role="tabpanel" aria-labelledby="set-tab-gfx" hidden>
+    <div class="view-k">画质</div>
     <div class="sound-row">
       <span class="sound-k">院子草</span>
       <button class="sw" id="sw-grass" type="button" role="switch" aria-checked="false" aria-label="院子草"></button>
     </div>
     <div class="sound-note">城墙里的真草叶。只有贴地走或落在院子里才看得见，高空会自动撤掉。关掉时整片草坪连构建都不做——省下约 29MB 顶点数据与几秒加载时间。手机默认关、桌面默认开。</div>
-  </div>
-  <!-- 录制：手机上没有 P 键，前两颗是手动入口，下面一列是精选路线成片。
-       按钮文字由 main.js 按录屏状态改（开始录屏 / 停止录屏），路线卡也由
-       main.js 按 capture-routes.js 的数据建。 -->
-  <div class="set-pane set-pane-cap" id="set-pane-cap" role="tabpanel" aria-labelledby="set-tab-cap" hidden>
+    <div class="sound-sep"></div>
     <div class="view-k">手动</div>
     <div class="view-opts">
       <button class="view-opt" id="cap-shot" type="button">截一张图</button>
@@ -443,21 +498,30 @@
     <div class="cap-routes" id="cap-routes"></div>
     <div class="sound-note">点一条路线：3 秒倒计时后瞬移到起点，自动录 8~13 秒（每条时长与速度节奏不同），并在预设高光时刻抓一张海报帧。竖屏下每条路线会换成对应机位（横竖屏构图不同）；录制时航线速度固定 1×，不受设置里的倍率影响；录制期间驾驶与视角锁定，Esc 或右上红方块可提前结束。截库存 PNG、录屏存 MP4（设备不支持时退回 WebM），都落到「下载」目录。</div>
   </div>
-  <!-- 配置页：把四组 localStorage 设置整包导出 / 导入。存在理由：换设备、
-       换端口、重装主屏图标（删图标会清空这个 Web App 的本地数据）之后，
-       不必再一根一根把滑杆调回来。导入后整页重载。 -->
-  <div class="set-pane set-pane-cfg" id="set-pane-cfg" role="tabpanel" aria-labelledby="set-tab-cfg" hidden>
-    <div class="view-k">配置文件</div>
-    <div class="view-opts">
-      <button class="view-opt" id="cfg-export" type="button">导出到文件</button>
-      <button class="view-opt" id="cfg-import" type="button">从文件导入</button>
+  <!-- 存档页：三个子页签——今日流水 / 旅行护照 / 配置文件。
+       日志内容由 journal-ui.js 现算现画；配置把几组 localStorage 设置整包
+       导出 / 导入（换设备、换端口、重装主屏图标之后不必重调滑杆）。 -->
+  <div class="set-pane set-pane-archive" id="set-pane-archive" role="tabpanel" aria-labelledby="set-tab-archive" hidden>
+    <div class="set-tabs set-tabs-sub" role="tablist" aria-label="存档分类">
+      <button class="set-tab is-on" id="ja-today" type="button" role="tab" aria-selected="true" aria-controls="j-today">今日</button>
+      <button class="set-tab" id="ja-pass" type="button" role="tab" aria-selected="false" aria-controls="j-pass">护照</button>
+      <button class="set-tab" id="ja-cfg" type="button" role="tab" aria-selected="false" aria-controls="j-cfg">配置</button>
     </div>
-    <div class="view-opts view-cfg-row">
-      <button class="view-opt" id="cfg-copy" type="button">复制配置</button>
+    <div class="j-body" id="j-today" role="tabpanel" aria-labelledby="ja-today"></div>
+    <div class="j-body" id="j-pass" role="tabpanel" aria-labelledby="ja-pass" hidden></div>
+    <div class="j-body set-pane-cfg" id="j-cfg" role="tabpanel" aria-labelledby="ja-cfg" hidden>
+      <div class="view-k">配置文件</div>
+      <div class="view-opts">
+        <button class="view-opt" id="cfg-export" type="button">导出到文件</button>
+        <button class="view-opt" id="cfg-import" type="button">从文件导入</button>
+      </div>
+      <div class="view-opts view-cfg-row">
+        <button class="view-opt" id="cfg-copy" type="button">复制配置</button>
+      </div>
+      <input class="cfg-file" type="file" id="cfg-file" accept=".json,application/json" aria-label="选择配置文件">
+      <div class="cfg-status" id="cfg-status">还没有导出或导入</div>
+      <div class="sound-note">导出的文件里是五组设置：声音（开关与音量）、视角（镜头模式与机位预设）、画面（院子草）、手感（全部滑杆）、手感页上次停在哪一栏。文件很小，AirDrop / iCloud 传到手机再导入即可。导入会覆盖本机同名设置并自动刷新一次。</div>
     </div>
-    <input class="cfg-file" type="file" id="cfg-file" accept=".json,application/json" aria-label="选择配置文件">
-    <div class="cfg-status" id="cfg-status">还没有导出或导入</div>
-    <div class="sound-note">导出的文件里是五组设置：声音（开关与音量）、视角（镜头模式与机位预设）、画面（院子草）、手感（全部滑杆）、手感页上次停在哪一栏。文件很小，AirDrop / iCloud 传到手机再导入即可。导入会覆盖本机同名设置并自动刷新一次。</div>
   </div>
 </div>
 
@@ -957,6 +1021,9 @@ input, textarea, [contenteditable] {
 .set-pane::-webkit-scrollbar { width: 4px; }
 .set-pane::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 2px; }
 .set-pane-tune { overflow: hidden; }
+/* 存档页和手感页同构：页签常驻，只有内容区（.j-body）滚。 */
+.set-pane-archive { overflow: hidden; }
+.set-tabs-sub { padding-top: 2px; }
 .set-pane-tune .tune-body { flex: 1 1 auto; min-height: 0; }
 /* 手感页的二级分类：比一级 tab 轻一档（半透明底、无描边），
    一眼能分出「这是同一页里的分组，不是换页」 */
@@ -1326,7 +1393,7 @@ body.is-cine #scene { pointer-events: none; }
     top: calc(54px + var(--sat));
     max-height: calc(100vh - 74px - var(--sat) - var(--sab));
   }
-  /* 窄屏动作行只剩视角切换 + 设置两颗：字号和横向内边距收一点，仍然保持「一行」 */
+  /* 窄屏动作行只剩视角切换 / 模式 / 设置三颗：字号和横向内边距收一点，仍然保持「一行」 */
   .hud-actions { gap: 5px; right: calc(10px + var(--sar)); top: calc(6px + var(--sat)); }
   .hud-btn { padding: 8px 9px; font-size: 11px; gap: 4px; }
   /* 左下角气候条跟着底部对齐：和右下角起降/说明同一档边距。
@@ -1543,6 +1610,277 @@ body.is-underwater .climate-panel { display: none !important; }
   pointer-events: none;
   overflow: hidden;
 }
+
+/* ── 开场模式选择 ───────────────────────────────────────────────
+   压暗比暂停浅一档：暂停是「你已经走了」，这里是「还没出发」，背景仍要读得出
+   是一片活的世界。z-index 90：在 HUD（10）之上、暂停（100）与书房（120）之下。 */
+.mode-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(20px + var(--sat)) 18px calc(20px + var(--sab));
+  background: radial-gradient(120% 90% at 50% 42%, rgba(14,18,26,0.26), rgba(8,10,14,0.6));
+  opacity: 0;
+  transition: opacity 0.45s ease;
+  pointer-events: auto;
+}
+.mode-gate[hidden] { display: none; }
+.mode-gate.is-on { opacity: 1; }
+.mg-card {
+  width: min(560px, 100%);
+  padding: 22px 22px 14px;
+  border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 18px;
+  background: rgba(12,13,17,0.8);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  color: var(--text);
+  transform: translateY(8px);
+  transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.mode-gate.is-on .mg-card { transform: translateY(0); }
+.mg-kicker {
+  margin: 0 0 6px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.22em;
+  color: rgba(233,230,223,0.45);
+}
+.mg-title { margin: 0 0 16px; font-size: 22px; font-weight: 500; letter-spacing: 0.06em; }
+.mg-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.mg-list[hidden] { display: none; }
+.mg-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px 14px 12px;
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 12px;
+  background: rgba(255,255,255,0.05);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s, transform 0.18s;
+}
+.mg-opt:hover,
+.mg-opt:focus-visible {
+  background: rgba(122,192,255,0.16);
+  border-color: rgba(160,215,255,0.5);
+  transform: translateY(-1px);
+  outline: none;
+}
+.mg-opt b { font-size: 14px; letter-spacing: 0.08em; }
+.mg-opt > span:last-child { font-size: 10.5px; line-height: 1.5; opacity: 0.55; }
+.mg-ico svg {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.85;
+}
+.mg-sub { display: flex; flex-direction: column; gap: 8px; }
+.mg-sub[hidden] { display: none; }
+.mg-sub-k { margin: 0 0 2px; font-size: 10.5px; letter-spacing: 0.06em; opacity: 0.55; }
+.mg-sub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(46vh, 330px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+.mg-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 10px;
+  background: rgba(255,255,255,0.045);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mg-row:hover,
+.mg-row:focus-visible {
+  background: rgba(122,192,255,0.16);
+  border-color: rgba(160,215,255,0.5);
+  outline: none;
+}
+.mg-row b { font-size: 12.5px; letter-spacing: 0.05em; }
+.mg-row span { font-size: 10px; opacity: 0.5; }
+.mg-row i { font-style: normal; font-family: var(--mono); font-size: 9px; opacity: 0.42; }
+.mg-foot { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.mg-back {
+  padding: 6px 14px;
+  border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.mg-back[hidden] { display: none; }
+.mg-hint { margin-left: auto; font-size: 10px; letter-spacing: 0.04em; opacity: 0.4; }
+@media (max-width: 560px) {
+  .mg-list { grid-template-columns: 1fr; }
+  .mg-card { padding: 18px 16px 12px; }
+  .mg-title { font-size: 19px; }
+  .mg-opt { flex-direction: row; align-items: center; flex-wrap: wrap; }
+  .mg-opt > span:last-child { flex: 1 1 100%; }
+}
+
+/* ── 首次引导 ───────────────────────────────────────────────────
+   贴在右下常驻条上方居中；不接指针（别挡着起飞后的第一下点击）。 */
+.intro-guide {
+  position: fixed;
+  left: 50%;
+  bottom: calc(74px + var(--sab));
+  transform: translate(-50%, 8px);
+  z-index: 30;
+  max-width: calc(100vw - 24px);
+  padding: 10px 16px;
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 12px;
+  background: rgba(10,11,14,0.62);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.7;
+  letter-spacing: 0.03em;
+  color: rgba(233,230,223,0.82);
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.5s ease, transform 0.5s ease;
+  pointer-events: none;
+}
+.intro-guide[hidden] { display: none; }
+.intro-guide.is-on { opacity: 1; transform: translate(-50%, 0); }
+.intro-guide p { margin: 0; }
+
+/* ── 落地结算卡 ─────────────────────────────────────────────────
+   居中偏下，别和右下起降条、左下气候胶囊打架。 */
+.journal-pop {
+  position: fixed;
+  left: 50%;
+  bottom: calc(74px + var(--sab));
+  transform: translate(-50%, 10px);
+  z-index: 85;
+  width: min(320px, calc(100vw - 24px));
+  padding: 14px 16px 12px;
+  border: 1px solid rgba(226,207,166,0.28);
+  border-radius: 14px;
+  background: rgba(10,11,14,0.78);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: var(--text);
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+  pointer-events: auto;
+}
+.journal-pop[hidden] { display: none; }
+.journal-pop.is-on { opacity: 1; transform: translate(-50%, 0); }
+.jp-k { margin: 0 0 10px; font-size: 11px; letter-spacing: 0.1em; opacity: 0.7; }
+.jp-k b { font-family: var(--mono); color: #f0dcb0; }
+.jp-grid { display: flex; justify-content: center; gap: 18px; margin-bottom: 8px; }
+.jp-grid span { display: flex; flex-direction: column; gap: 2px; }
+.jp-grid i { font-style: normal; font-size: 9px; letter-spacing: 0.08em; opacity: 0.45; }
+.jp-grid b { font-family: var(--mono); font-size: 15px; font-weight: 500; }
+.jp-cli { margin: 0 0 8px; font-size: 10px; letter-spacing: 0.06em; opacity: 0.55; }
+.jp-stamps { margin: 0 0 8px; font-size: 10px; letter-spacing: 0.04em; color: #f0dcb0; }
+.jp-open {
+  padding: 5px 16px;
+  border: 1px solid rgba(226,207,166,0.5);
+  border-radius: 999px;
+  background: rgba(226,207,166,0.14);
+  color: #f6ecd4;
+  font: inherit;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+.jp-open:hover { background: rgba(226,207,166,0.24); }
+
+/* ── 日志内容（嵌在设置「存档」页里） ────────────────────────────
+   今日 / 护照两个子页签共用这一块可滚区。 */
+.j-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 2px 2px;
+}
+.j-body[hidden] { display: none; }
+.j-body::-webkit-scrollbar { width: 4px; }
+.j-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 2px; }
+.j-sum { margin: 2px 0 10px; font-size: 11px; letter-spacing: 0.04em; color: rgba(233,230,223,0.75); }
+.j-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.j-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255,255,255,0.09);
+  border-radius: 10px;
+  background: rgba(255,255,255,0.04);
+}
+.j-list b { font-size: 12px; font-weight: 500; }
+.j-list span { font-size: 10px; opacity: 0.66; }
+.j-list i { font-style: normal; font-size: 9px; opacity: 0.45; }
+.j-totals { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
+.j-totals span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(255,255,255,0.045);
+}
+.j-totals i { font-style: normal; font-size: 8.5px; letter-spacing: 0.1em; opacity: 0.42; }
+.j-totals b { font-size: 12.5px; font-weight: 500; }
+.j-grp { margin-bottom: 10px; }
+.j-grp-k { margin: 0 0 5px; font-size: 9px; letter-spacing: 0.14em; opacity: 0.4; }
+.j-stamps { display: flex; flex-wrap: wrap; gap: 5px; }
+.j-stamp {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 58px;
+  padding: 6px 8px;
+  border: 1px dashed rgba(255,255,255,0.16);
+  border-radius: 9px;
+  opacity: 0.4;
+}
+.j-stamp b { font-size: 10.5px; font-weight: 500; letter-spacing: 0.04em; }
+.j-stamp i { font-style: normal; font-size: 8px; opacity: 0.75; }
+.j-stamp.is-on {
+  border-style: solid;
+  border-color: rgba(226,207,166,0.55);
+  background: rgba(226,207,166,0.12);
+  opacity: 1;
+}
+.j-stamp.is-on b { color: #f6ecd4; }
+@media (max-width: 720px) {
+  .journal-pop { bottom: calc(68px + var(--sab)); }
+}
+@media (orientation: landscape) and (max-height: 560px) and (pointer: coarse) {
+  .intro-guide, .journal-pop { bottom: 58px; }
+}
 </style>
 <script>
 /* 启动页：动画 + 声音 + 就绪等待。
@@ -1703,6 +2041,8 @@ body.is-underwater .climate-panel { display: none !important; }
     window.removeEventListener('keydown', onKey, true);
     splash.classList.add('is-out');
     body.classList.add('started');
+    // 开场模式选择（src/lib/intro.js）接在这之后；启动页跳过时不会有这个事件。
+    window.dispatchEvent(new Event('ride:splash-done'));
     // 用户全局静音时不放收尾音（启动页也可能在设置落盘后的下一次打开出现）
     if (window.__sound?.master !== false) sound.exit();
     setTimeout(() => splash.remove(), 1300);
@@ -1775,7 +2115,7 @@ body.is-underwater .climate-panel { display: none !important; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261136n"></script>
+<script type="module" src="./main.js?v=20261136z2"></script>
 <script type="module">
 // 实验用：带 ?pose=music（或 estate-cam.js 里的其它机位）打开就直接站到那儿。
 // 世界是异步搭出来的，所以要等 __world.estate 就位再把机位脚本拉进来。

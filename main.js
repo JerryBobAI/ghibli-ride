@@ -1,21 +1,33 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261136f';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261136g';
+// 键盘只有一个入口（见 src/lib/keybus.js）：这里只按优先级注册，不再各自监听。
+import { onKeydown, LAYER } from './src/lib/keybus.js?v=20261119b';
+import { createPause } from './src/lib/pause.js?v=20261119d';
+// 开场模式选择 / 首次引导 / 飞行日志与护照（2026-11-19）
+import { createIntro } from './src/lib/intro.js?v=20261119b';
+import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
+import { createJournalUI } from './src/lib/journal-ui.js?v=20261119d';
+import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119b';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261136e';
-import { createPianoRoom } from './piano-room.js?v=pianoroom20';
-import { createStarryRoom } from './starry-room.js?v=pianoroom21';
+import { buildWorld } from './world.js?v=20261136g';
+import { createPianoRoom } from './piano-room.js?v=pianoroom22';
+import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
 import { ClimateDriver, ALLOWED_WEATHER, ALLOWED_LIGHT } from './climate.js?v=20261122c';
 import { createWeatherFX } from './weather-fx.js?v=20261125e';
 // 浅海珊瑚礁世界（从 threejs-underwater 搬入）：?sea 直达；两个世界靠整页跳转
 // 切换，过场是垂直深潜（underwater/transition.js），它同时充当水下的加载页。
-import { createSeaWorld } from './underwater/index.js?v=20261118g';
+//
+// 珊瑚海的场景模块（underwater/index.js 及其 12 个依赖，源码约 180KB）**不进
+// 飞行世界的静态图**：只有 ?sea 分支里才动态 import。转场模块仍静态——飞行
+// 世界在构建期就要查 `consumeTransition()`（上浮回来要接满屏遮罩），它只有
+// 12KB 且纯 DOM，早点加载反而省一次瀑布。
 import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261118d';
 // 琴房书桌（popup-books 书房的入口）：只要 site 坐标和交互半径，纯数据
 // 模块直接 import，不经过 world.estate（那要到构建完才有）。
-import { BOOK_DESK } from './estate-data.js?v=20261135d';
+import { BOOK_DESK, SITE_CENTER } from './estate-data.js?v=20261135d';
 import {
   CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt, viewFor,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
@@ -183,6 +195,9 @@ boot(
       tr.show();
       document.body.classList.add('is-underwater');
 
+      // 动态加载珊瑚海（见文件头的说明）。遮罩已经铺上了，这次 fetch 与
+      // 世界构建是先后而非并行——但只在 ?sea 页面付出，飞行世界整袋不受影响。
+      const { createSeaWorld } = await import('./underwater/index.js?v=20261118i');
       const sea = createSeaWorld({
         renderer,
         // 映射到 0.02–0.96：开头留一点启动感，末尾留给「已就绪」
@@ -4563,14 +4578,14 @@ boot(
         d: '一次俯冲的真实秒数：前一半扎下去、后一半拉回来。角度不变，拉得越长掉得越深、冲得越远' },
       { k: 'diveBoost', label: '俯冲提速', min: 0, max: 3, step: 0.1, unit: '×', g: '俯冲',
         d: '俯冲最深那一刻最多再快几倍。它同时管「视野张开」和「前冲距离」，是速度感的读数' },
-      { k: 'walkSpeed', label: '走路速度', min: 1.5, max: 20, step: 0.5, unit: ' m/s', g: '走路',
-        d: `${MOBILE ? '落地后左指拖走多快（拖得越远越快，右手长按再 ×2）' : '落地后按方向键走多快（⇧ 快走 ×2）'}；起飞后不起作用。5 以下像散步，10 以上是快步跑` },
-      { k: 'walkRange', label: '草地可走', min: 10, max: 600, step: 25, unit: ' m', g: '走路',
-        d: '就地落脚后，以落点为圆心能走多远；走路速度调高时把它一起放大才跑得开。落在台面上走的是城堡院子里的环形空地（不受这一项管）' },
       { k: 'landSpeed', label: '降落速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
         d: '进场航线按这个速度折算时长：调小 = 慢慢绕过去（镜头更长），调大 = 一头扎下来' },
       { k: 'takeoffSpeed', label: '起飞速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
         d: '起飞时长 ≈ 航程 ÷ (0.4 × 这个值)：默认 80 约 10 秒缓缓爬回航线，调大 = 蹿上去，调小 = 更慢' },
+      { k: 'walkSpeed', label: '走路速度', min: 1.5, max: 20, step: 0.5, unit: ' m/s', g: '走路',
+        d: `${MOBILE ? '落地后左指拖走多快（拖得越远越快，右手长按再 ×2）' : '落地后按方向键走多快（⇧ 快走 ×2）'}；起飞后不起作用。5 以下像散步，10 以上是快步跑` },
+      { k: 'walkRange', label: '草地可走', min: 10, max: 600, step: 25, unit: ' m', g: '走路',
+        d: '就地落脚后，以落点为圆心能走多远；走路速度调高时把它一起放大才跑得开。落在台面上走的是城堡院子里的环形空地（不受这一项管）' },
       { k: 'fovMin', label: '最近变焦', min: 2, max: 30, step: 1, unit: '°', g: '镜头',
         d: `${MOBILE ? '双指捏合' : '捏合 / 滚轮'}能拉到多近；数值是视角，越小越近` },
       { k: 'fovMax', label: '最广视角', min: 55, max: 120, step: 2, unit: '°', g: '镜头',
@@ -4611,17 +4626,19 @@ boot(
       { k: 'edgeTurn', label: '边界导流', min: 0, max: 0.8, step: 0.05, unit: 'rad/s', g: '范围',
         d: '真顶到边界、且没按转向键时，沿山边带开的转向速度（1.2s 内渐入）。按着 A/D 时完全不接管' },
     ];
-    // 手感页分三个子页，按「多久会去改一次」排：空中操控（最常用）在前，
-    // 起降走路、镜头范围在后。滑杆自己的 g 只在页内做小标题，不兼任分页——
-    // 一个参数到底属于哪一类，在这里按组统一映射，新增滑杆只写 g 就够。
+    // 手感页分三个子页，按「多久会去改一次」排：操控（最常用）在前，
+    // 速度与落地、镜头与范围在后。滑杆自己的 g 只在页内做小标题，不兼任
+    // 分页——一个参数到底属于哪一类，在这里按组统一映射，新增滑杆只写 g
+    // 就够。速度组放「速度与落地」：油门 / 航线倍率 / 起降 / 走路都是同一类
+    // 「多久走多远」的心智，留在操控页会让那页 18 根滑杆长得没法用。
     const TUNE_CATS = [
-      { k: 'air', label: '空中操控' },
-      { k: 'ground', label: '起降走路' },
-      { k: 'lens', label: '镜头范围' },
+      { k: 'air', label: '操控' },
+      { k: 'ground', label: '速度与落地' },
+      { k: 'lens', label: '镜头与范围' },
     ];
     const TUNE_CAT_OF = {
-      高度: 'air', 速度: 'air', 转向: 'air', 俯冲: 'air',
-      走路: 'ground', 起降: 'ground',
+      高度: 'air', 转向: 'air', 俯冲: 'air',
+      速度: 'ground', 走路: 'ground', 起降: 'ground',
       镜头: 'lens', 范围: 'lens',
     };
     const TUNE_CAT_KEY = 'ghibli-ride.tune.cat';
@@ -4791,7 +4808,7 @@ boot(
         body.setAttribute('role', 'tabpanel');
         bodies[c.k] = body;
       }
-      // 上次停在哪一页就还在那一页：常改的是「空中操控」，别每次都从别处翻
+      // 上次停在哪一页就还在那一页：常改的是「操控」，别每次都从别处翻
       let tuneCat = 'air';
       try {
         const saved = localStorage.getItem(TUNE_CAT_KEY);
@@ -5787,7 +5804,7 @@ boot(
     };
     // 进场降落。从空中按降落和「起飞爬到一半反悔」共用这一条：两者的差别
     // 只有 toast 的那两个字，航线、落点判定、机位全部一样。
-    const beginLanding = (label, target = 'castle') => {
+    const beginLanding = (label, target = 'castle', opts = {}) => {
       // 盘旋 / 飞天中按降落：先退出接管，再按当前位置做进场航线。
       if (orbit) endOrbit();
       endSkyRide();
@@ -5801,7 +5818,8 @@ boot(
       const clear = bird.position.y - groundAt(bird.position.x, bird.position.z);
       // 玩家点名要落院子时不走「就地落脚」：那是「懒得飞回去」的捷径，
       // 和「我要去那座院子」是两件事。
-      groundFree = target === 'castle' && performance.now() - floorT < 1500;
+      // inPlace：开场「去某地」用——人到目的地就该落脚，不等玩家先压一次限位。
+      groundFree = !!opts.inPlace || (target === 'castle' && performance.now() - floorT < 1500);
       // 落地过程必须跟着鸟看，否则等于把它丢了；第一视角则一路保持
       refocusFollow();
       // 庄园：落点是固定的庭院空地，重走一遍就地落地那套地面逻辑
@@ -6057,7 +6075,7 @@ boot(
       // 合上书只把放着的接回来——用户主动关过配乐的不拉起。
       const bgm = document.getElementById('bgm');
       if (bgm && !bgm.paused) { bgm.pause(); bookBgmWasPlaying = true; }
-      window.__demo?.suspendLoop();
+      window.__demo?.suspendLoop('book');
       if (!bookFrame.getAttribute('src')) {
         bookFrame.src = 'popup-books/index.html';
       }
@@ -6088,7 +6106,7 @@ boot(
       clearTimeout(bookPollTimer);
       clearTimeout(bookCapTimer);
       bookHideTimer = setTimeout(() => { bookOverlay.hidden = true; }, 450);
-      window.__demo?.resumeLoop();
+      window.__demo?.resumeLoop('book');
       if (bookBgmWasPlaying) {
         bookBgmWasPlaying = false;
         // 这里的 play() 由 iframe 里的 postMessage 触发，不算本页的用户
@@ -6144,8 +6162,11 @@ boot(
       landSwallow = false;
       e.stopPropagation();
     }, true);
-    addEventListener('keydown', (e) => {
-      if (e.code === 'Escape') closeLandPanel();
+    onKeydown(LAYER.land, (e) => {
+      // 吃掉 Esc 再关：只收最上面这一层，设置/说明不该被一起带走
+      if (e.code !== 'Escape' || !landPanel || landPanel.hidden) return;
+      e.preventDefault();
+      closeLandPanel();
     });
     // 滚轮 = 光学变焦（改 fov），不是推拉机位。
     // 追尾机位一动，构图、云层净空、城堡遮挡全都要重调；而 fov 只是把
@@ -6568,6 +6589,55 @@ boot(
       }
     };
 
+    // 开场「沿航线 / 去某地」的摆位：只摆环位、机位与气候，不录制、不写盘、
+    // 不碰 lastCapture。和 ?route / 录制路线共用 enterAirAt + applyRouteLook，
+    // 三者对「同一位置的同一帧」的理解不会各说各的。
+    // 入参可以是完整路线，也可以是开场卡那种只带 id 的摘要（intro.js 只拿
+    // 得到 UI 用的字段）——后者回查 routeById，别拿 undefined 去索引 rings。
+    const jumpToRoute = (route) => {
+      const full = route?.ring == null ? routeById(route?.id) : route;
+      if (!full) return false;
+      const v = viewFor(full, currentAspect());
+      enterAirAt(v.u, full.ring);
+      applyRouteLook(full);
+      return true;
+    };
+    // 「去某地」不能只是摆个环位接着巡航：到了就该落下。先在环上挑一个能站人
+    // 的采样点（水面 / 城堡屋顶不行），再走就地进场；挑不到这样的点时才退回
+    // 原逻辑（只摆位），至少镜头朝向还是对的。
+    const jumpToPlace = (place) => {
+      const dryOpen = (x, z) => world.heightAt(x, z) >= -1 && castleTopAt(x, z) < -1e8;
+      const canDrop = (x, z, tx, tz) => {
+        if (!dryOpen(x, z)) return false;
+        // 就地进场会沿机头往前压 12~45m；切线前后各看 32m，至少一侧能站人。
+        const l = Math.hypot(tx, tz) || 1;
+        const ax = (tx / l) * 32, az = (tz / l) * 32;
+        return dryOpen(x + ax, z + az) || dryOpen(x - ax, z - az);
+      };
+      const hit = nearestRingPoint(rings, place.x, place.z, canDrop)
+        || nearestRingPoint(rings, place.x, place.z);
+      if (!hit) return false;
+      // routePointAt 采样的是 u + routePhaseOff；开场时偏移为 0，但当前中途
+      // 调用时要抵消掉，落点才是地标旁边那一点。
+      const u = (((hit.u - routePhaseOff) % 1) + 1) % 1;
+      enterAirAt(u, hit.ring);
+      // beginLanding 会拿 bird.position / _fwd 现算进场航线，而 enterAirAt 只改
+      // 航线时钟、鸟要到下一帧才挪过去。这里先按最终相位把鸟同步摆到环上
+      // （和 animate 里那套采样同一份 routePointAt / routeTangentAt），否则
+      // 就地进场会从上一处位置起算，等于把刚传送的鸟又拽回去。
+      const uNow = phaseU();
+      routePointAt(uNow, _airPos);
+      routeTangentAt(uNow, _t0);
+      bird.position.copy(_airPos);
+      _fwd.copy(_t0).normalize();
+      // 镜头是绕鸟转的：把视线从前进方向（环切线）转到地标方向的偏航角。
+      applyRouteLook({ yaw: faceYaw(hit.tx, hit.tz, place.x - hit.x, place.z - hit.z), pitch: 0 });
+      // 庄园有固定庭院落点，走它自己的进场；其余就地落脚。
+      if (place.id === 'estate') beginLanding('降落', 'estate');
+      else beginLanding('降落', 'castle', { inPlace: true });
+      return true;
+    };
+
     const showCineOverlay = (route) => {
       if (!cineOverlay) return;
       const k = document.getElementById('cine-k');
@@ -6864,7 +6934,7 @@ boot(
 
     // 电影锁：录制/倒计时期间吞掉所有游戏键。浏览器组合键放行，免得连
     // Cmd+R 都被吃掉；Esc 是唯一的出口（取消倒计时 / 提前结束录制）。
-    addEventListener('keydown', (e) => {
+    onKeydown(LAYER.cineLock, (e) => {
       if (!cineLock) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.code === 'Escape') {
@@ -6875,7 +6945,7 @@ boot(
       }
       e.preventDefault();
       e.stopPropagation();
-    }, true);
+    });
 
     // QA 把手：headless 里读最后一笔产物和录制状态，不必翻下载目录
     window.__capture = {
@@ -6891,7 +6961,8 @@ boot(
       get lastRoute() { return lastRouteCapture; },
     };
 
-    addEventListener('keydown', (e) => {
+    // 截图 P / 配乐 M：产物入口，独立一层
+    onKeydown(LAYER.capture, (e) => {
       if (e.code === 'KeyP' && !e.repeat) {
         // 双击窗口 280ms：第一下先不截，第二下到了就当成「PP」。
         // 录屏中第一下也只是待命，280ms 内没有再按就照常截一张。
@@ -6917,6 +6988,11 @@ boot(
         window.dispatchEvent(new Event('ride:bgm-toggle'));
         return;
       }
+    });
+
+    // 驾驶键：L/T/F/E/I/O/R/空格/方向键。和上面的截图键拆成两层——前者是
+    // 「飞」的手感，后者是产物入口，本来就不该共用一个优先级。
+    onKeydown(LAYER.drive, (e) => {
       // 起降拆成两个键：L 只降落、T 只起飞。一个键来回切，读起来永远是
       // 「我按的是降落还是起飞」——按钮上写着什么全看当前相位，记不住。
       // （右上那颗按钮仍然是切换，因为它自己会换图标和文字。）
@@ -7223,6 +7299,14 @@ boot(
         sb?.classList.remove('is-active');
       }
     });
+    // Esc 收气候面板。以前这张卡片只认「点空白」，和设置/说明的收法不一致；
+    // 现在统一进键盘链，谁在最上层谁关。
+    onKeydown(LAYER.climatePanel, (e) => {
+      if (e.code !== 'Escape' || cliPanel.hidden) return;
+      e.preventDefault();
+      cliPanel.hidden = true;
+      cliBtn?.setAttribute('aria-expanded', 'false');
+    });
     // 点面板外面收起：触屏没有「移开就关」，不收就永远挡着画面。
     // 落在画布上的那一下吞掉，别顺手加速/转弯（同设置面板的做法）。
     let cliSwallow = false;
@@ -7261,7 +7345,7 @@ boot(
 
     // 数字键：1-4 换季，5 循环天气，6 循环光照。和驾驶键完全分开，
     // 不进主键盘表——那张表是飞行手感，不该被预设污染。
-    addEventListener('keydown', (e) => {
+    onKeydown(LAYER.climate, (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       // 按住不放会连发：一次长按刷满屏 toast，还来回切季节
       if (e.repeat) return;
@@ -10356,6 +10440,109 @@ boot(
       cycle: cycleClimate,
       get params() { return climate.params; },
     };
+
+    // ── 开场模式 / 首次引导 / 飞行日志 ──────────────────────────
+    // 三件事共用一份地标表：开场「去某地」的落点、日志里的途经地、护照邮戳。
+    const windmillPos = (() => {
+      const hub = world.windmills?.[0];
+      if (!hub) return null;
+      const v = new THREE.Vector3();
+      hub.getWorldPosition(v);
+      return { x: v.x, z: v.z };
+    })();
+    const places = makePlaces({ lake: world.lake, siteCenter: SITE_CENTER, windmill: windmillPos });
+
+    const journal = createJournal();
+    const journalUI = createJournalUI({ journal });
+    const tracker = createTracker(journal, {
+      places,
+      onLand: (out) => { journalUI.showLanding(out); journalUI.refresh(); },
+    });
+
+    // ?shot / ?nosplash / ?route / ?ring / ?pose 都是脚本与 QA 路径：
+    // 不弹开场卡、不弹引导、也不记账。
+    const introEnabled = !isCapture
+      && !qpRoute
+      && !qp.has('nosplash')
+      && !qp.get('pose')
+      && qp.get('ring') == null;
+
+    const finishIntro = () => { tracker.arm(); intro.showGuide(); };
+    const intro = createIntro({
+      routes: CAPTURE_ROUTES.map((r) => ({
+        id: r.id, name: r.name, blurb: r.blurb, climateLabel: climateLabel(r),
+      })),
+      places,
+      enabled: introEnabled,
+      onFree: finishIntro,
+      onRoute: (r) => { jumpToRoute(r); finishIntro(); },
+      onPlace: (p) => { jumpToPlace(p); finishIntro(); },
+    });
+
+    window.addEventListener('ride:splash-done', () => {
+      // 同一标签页里第二次打开（或从水下回来）不再问，但记账要接着算。
+      if (intro.maybeShow()) return;
+      if (introEnabled) tracker.arm();
+    });
+
+    // 日志采样自己一条 rAF：不写进 update，就不受采集模式 / 录制锁帧影响。
+    // dt 由时间戳现算；暂停、书房、切后台时由 __demo.halted 让路（页面隐藏
+    // 时浏览器本来就会停 rAF）。
+    let lastSampleMs = 0;
+    const sampleLog = (ms) => {
+      requestAnimationFrame(sampleLog);
+      const dt = lastSampleMs ? (ms - lastSampleMs) / 1000 : 0;
+      lastSampleMs = ms;
+      const p = bird.position;
+      tracker.tick({
+        x: p.x, y: p.y, z: p.z,
+        phase: restPhase,
+        halted: !!window.__demo?.halted,
+        climate: climate.params,
+        dt,
+      });
+    };
+    requestAnimationFrame(sampleLog);
+
+    // QA 把手：不必真飞十几秒也能验结算卡与面板。
+    window.__tour = {
+      route: (id) => { const r = routeById(id); return r ? jumpToRoute(r) : false; },
+      place: (id) => { const p = places.find((x) => x.id === id); return p ? jumpToPlace(p) : false; },
+      places: () => places.map((p) => ({ ...p })),
+    };
+    window.__journal = {
+      get state() { return tracker.state; },
+      today: () => journal.todaySummary(),
+      get passport() { return journal.passport; },
+      refresh: () => journalUI.refresh(),
+      openPanel: () => {
+        window.__settings?.toggle?.(true);
+        window.__settings?.setTab?.('archive');
+      },
+      closePanel: () => window.__settings?.toggle?.(false),
+      simulateLanding: (o = {}) => {
+        const out = journal.recordFlight({
+          dist: o.dist ?? 3200,
+          sec: o.sec ?? 420,
+          maxAlt: o.maxAlt ?? 480,
+          climate: o.climate ?? climate.params,
+          places: o.places ?? ['castle'],
+          stamps: o.stamps ?? [],
+        });
+        journalUI.showLanding(out);
+        journalUI.refresh();
+        return out;
+      },
+      clearAll: () => { journal.clearAll(); journalUI.refresh(); },
+    };
+    window.__intro = {
+      get state() { return { open: intro.open, guideVisible: intro.guideVisible }; },
+      open: () => intro.openGate(),
+      close: () => intro.close(),
+      guide: () => intro.showGuide(),
+    };
+    document.getElementById('mode-btn')?.addEventListener('click', () => intro.openGate());
+
     return {
       update,
       dispose,
@@ -10369,6 +10556,8 @@ boot(
       rider, walker, setRiderWalk, setRiderPose,
       // QA：航线采样与控制点（俯视图标注 / 手动定制航线用）。
       rings, ringSpecs: RING_SPECS,
+      // 开场模式用的摆位（不录制）：沿航线 / 去某地。
+      tour: { route: jumpToRoute, place: jumpToPlace },
       state: () => ({
         boost, diveK, steer, steerV, elapsed, fov: camera.fov,
         followCam, povCam, freeYaw, freePitch, viewYaw, viewYawOff, viewPitch,
@@ -10484,24 +10673,51 @@ boot(
     const m = /[?&]v=([\w.-]+)/.exec(src);
     if (tag && m) tag.textContent = `自动记住 · ${m[1]}`;
   }
-  // 设置里三页（声音 / 视角 / 手感）。手感那一页的行由上面的 TUNE 块建好塞进来，
-  // 这里只负责切 hidden——切 tab 不重建 24 根滑杆，也不丢当前拖动。
+  // 设置里五页（声音 / 视角 / 画面 / 手感 / 存档）。手感那一页的行由上面的
+  // TUNE 块建好塞进来，这里只负责切 hidden——切 tab 不重建滑杆，也不丢当前
+  // 拖动。画面页含录制；存档页里再分今日 / 护照 / 配置三个子页签。
   const tabs = {
     sound: document.getElementById('set-tab-sound'),
     tune: document.getElementById('set-tab-tune'),
     view: document.getElementById('set-tab-view'),
     gfx: document.getElementById('set-tab-gfx'),
-    cap: document.getElementById('set-tab-cap'),
-    cfg: document.getElementById('set-tab-cfg'),
+    archive: document.getElementById('set-tab-archive'),
   };
   const panes = {
     sound: document.getElementById('set-pane-sound'),
     tune: document.getElementById('set-pane-tune'),
     view: document.getElementById('set-pane-view'),
     gfx: document.getElementById('set-pane-gfx'),
-    cap: document.getElementById('set-pane-cap'),
-    cfg: document.getElementById('set-pane-cfg'),
+    archive: document.getElementById('set-pane-archive'),
   };
+  // 存档页内层三页签。日志内容由 journal-ui 现画，配置区是静态骨架。
+  const archiveTabs = {
+    today: document.getElementById('ja-today'),
+    pass: document.getElementById('ja-pass'),
+    cfg: document.getElementById('ja-cfg'),
+  };
+  const archivePanes = {
+    today: document.getElementById('j-today'),
+    pass: document.getElementById('j-pass'),
+    cfg: document.getElementById('j-cfg'),
+  };
+  let archiveTab = 'today';
+  const setArchiveTab = (name) => {
+    if (!archivePanes[name]) name = 'today';
+    archiveTab = name;
+    for (const k of Object.keys(archivePanes)) {
+      const on = k === name;
+      if (archivePanes[k]) archivePanes[k].hidden = !on;
+      archiveTabs[k]?.classList.toggle('is-on', on);
+      archiveTabs[k]?.setAttribute('aria-selected', String(on));
+    }
+    // 设置模块和飞行控制器不在同一层作用域：走 window 把手（__journal 在
+    // controller 里挂上，含 refresh）。
+    if (name !== 'cfg') window.__journal?.refresh?.();
+  };
+  for (const [k, el] of Object.entries(archiveTabs)) {
+    el?.addEventListener('click', () => setArchiveTab(k));
+  }
   // 视角页的按钮：模式三档（跟随 / 第一视角 / 自由）+ 机位预设。点一下走
   // window 事件进机位控制器（那边才有 setFollow / setPov / viewYaw），
   // 这里只负责把「现在选中哪一档」点亮。
@@ -10616,8 +10832,8 @@ boot(
       tabs[k]?.setAttribute('aria-selected', String(on));
     }
     if (name === 'view') syncView();
-    if (name === 'cap') syncCap();
-    if (name === 'gfx') syncGfx();
+    if (name === 'gfx') { syncGfx(); syncCap(); }
+    if (name === 'archive') setArchiveTab(archiveTab);
     syncDuck();
   };
   for (const [k, el] of Object.entries(tabs)) {
@@ -10788,7 +11004,8 @@ boot(
       if (curTab === 'view') syncView();
       // 录完一次再打开设置时，路线卡的可点状态要按当前 recorder / 锁重新算，
       // 否则上一次录制期间禁用过的按钮会一直灰着。
-      if (curTab === 'cap') syncCap();
+      if (curTab === 'gfx') syncCap();
+      if (curTab === 'archive') setArchiveTab(archiveTab);
       // 同一角上只开一张：气候面板在下面 48px，先收起来
       const cp = document.getElementById('climate-panel');
       if (cp) {
@@ -10871,10 +11088,11 @@ boot(
     window.__ambience?.tick?.({ k: Math.round(+volUi.value * 4) });
   });
 
-  addEventListener('keydown', (e) => {
+  onKeydown(LAYER.settings, (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
     if (e.code === 'Comma') { toggle(); return; }
-    if (e.code === 'Escape' && panel && !panel.hidden) toggle(false);
+    // 吃掉 Esc 再关：只关最上面这一层
+    if (e.code === 'Escape' && panel && !panel.hidden) { e.preventDefault(); toggle(false); }
   });
   paint();
 }
@@ -10970,6 +11188,29 @@ boot(
     let running = false;   // 带子在走（切后台会暂停）
     let want = window.__sound?.bgm ?? true;   // 用户意图：进页按上次的设置，默认要听
     let starting = false;  // 一次点击会同时发 pointerdown+click，别重复 play
+    // 暂停界面接管音频：held 期间所有自动恢复路径（切回前台、点画面补播、
+    // 手势起播）都让路，恢复时按用户意图接回。状态留在本块内部，外面只拿
+    // hold()/release()——两处各记一半，迟早对不上。
+    let held = false;
+    const holdBgm = () => {
+      if (held) return;
+      held = true;
+      stopCues(0);
+      if (!el.paused) el.pause();
+    };
+    const releaseBgm = () => {
+      if (!held) return;
+      held = false;
+      if (!want || !live || !el.paused) return;
+      // 这里的 play() 由暂停界面上的用户手势触发，策略上算数；
+      // 真被拒也保持 live，下一次手势会再试。
+      el.play().then(() => { running = true; }).catch(() => {});
+    };
+    window.__bgm = {
+      hold: holdBgm,
+      release: releaseBgm,
+      get held() { return held; },
+    };
     // 每个 <audio> 一条独立的淡变：BGM 和起降 cue 会同时淡，共用一个 raf
     // 句柄时后启动的会把先启动的 cancel 掉，音量就停在半路。
     const faders = new Map();
@@ -11054,7 +11295,7 @@ boot(
       // M 键自己就是配乐开关（见 keydown 里的 ride:bgm-toggle）：
       // 这里再抢着起播一次，就成了「开 + 关」两个动作。
       if (e.type === 'keydown' && e.code === 'KeyM') return;
-      if (!want || live) return;
+      if (held || !want || live) return;
       // 合成事件（自动化测试/脚本）的 target 可能是 window，不是 Node——
       // contains 会直接抛 TypeError。真事件不会走到这条，但一条判断的事。
       if (btn && e.target instanceof Node && btn.contains(e.target)) return;   // 按钮有自己的一套，别抢
@@ -11167,7 +11408,7 @@ boot(
     // 暂停，界面却还显示「开」，得手动关一下再开才有声音。两道兜底：
     // 停止后立刻补播一次（可能被自动播放策略拒掉），不行就等下一次触摸。
     const resumeIfInterrupted = () => {
-      if (!want) return;
+      if (held || !want) return;
       const ctxNow = window.__ambience?.ctx;
       if (ctxNow && ctxNow.state !== 'running') ctxNow.resume?.()?.catch?.(() => {});
       // 第一次触摸才有上下文（环境音那一路也是在这一下建的）。放到派发之后
@@ -11193,7 +11434,7 @@ boot(
           el.pause();
           running = false;
         }
-      } else if (want && live) {
+      } else if (want && live && !held) {
         // 回前台补播也可能被拒（锁屏、长时间切走、浏览器重置了激活）。
         // **不要把 live 改掉**：意图还是「开」，改掉之后触摸兜底也失效，
         // 用户只能手动关开一次；保持 live，交给 pointerdown 再试。
@@ -11276,6 +11517,9 @@ boot(
   let rainGain = null, snowGain = null;
   let waterBP = null, waterGain = null, waterBody = null;
   let hidden = document.hidden;
+  // 暂停界面接管音频：held 期间不建图、不 resume、不发声；恢复后按页面
+  // 可见性接回（仍隐藏着就先不响）。
+  let held = false;
 
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
@@ -11466,7 +11710,7 @@ boot(
     if (!ctx) return;
     // 切后台挂起：噪声是常驻循环，不停的话回来会「积攒」一段时间（也费电）
     if (hidden) ctx.suspend();
-    else ctx.resume();
+    else if (!held) ctx.resume();
   });
 
   // 只有真的跑起来才摘监听：wheel 不算用户激活，第一次手势若被拒，
@@ -11475,6 +11719,7 @@ boot(
     for (const ev of GESTURES) window.removeEventListener(ev, onGesture, true);
   };
   const onGesture = () => {
+    if (held) return;
     if (!ctx && !build()) return;
     // 手势里 resume 才不会被自动播放策略拒绝
     if (ctx.state === 'suspended') ctx.resume()?.catch?.(() => {});
@@ -11711,6 +11956,7 @@ boot(
   };
 
   const ui = (kind = 'tap', opts = {}) => {
+    if (held) return;
     if (!built) { if (!build()) return; }
     if (hidden || !ctx) return;
     if (window.__sound?.master === false || window.__sound?.ui === false) return;
@@ -11751,7 +11997,8 @@ boot(
     'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6',
     'KeyL', 'KeyT', 'KeyF', 'KeyI', 'KeyO', 'KeyR', 'KeyM', 'KeyP', 'Comma', 'Escape', 'Enter', 'Tab',
   ]);
-  window.addEventListener('keydown', (e) => {
+  // 旁观者：它只发声音、从不拦键，所以 always——上面谁吃掉了都得响。
+  onKeydown(LAYER.sfx, (e) => {
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
     if (!KEY_CUES.has(e.code)) return;
     if (e.code === 'Escape') {
@@ -11761,11 +12008,23 @@ boot(
       return;
     }
     ui('tap', { k: 2 });
-  }, { capture: true, passive: true });
+  }, { always: true });
 
   // QA 把手：headless 里没有真手势，靠它手动建图并读实际增益。
   window.__ambience = {
     get ctx() { return ctx; },
+    get held() { return held; },
+    hold() {
+      if (held) return;
+      held = true;
+      ctx?.suspend?.();
+    },
+    release() {
+      if (!held) return;
+      held = false;
+      if (!ctx || hidden) return;
+      ctx.resume?.()?.catch?.(() => {});
+    },
     get state() { return ctx ? ctx.state : 'none'; },
     build,
     captureStream,
@@ -11825,8 +12084,9 @@ boot(
       if (pinned) { pinned = false; show(false); }
       else { pinned = true; show(true); }
     });
-    addEventListener('keydown', (e) => {
+    onKeydown(LAYER.help, (e) => {
       if (e.code !== 'Escape' || panel.hidden) return;
+      e.preventDefault();
       pinned = false;
       show(false);
     });
@@ -11863,4 +12123,34 @@ boot(
       title.addEventListener('click', () => window.__demo?.perfHud?.toggle());
     }
   }
+}
+
+// ── 暂停 ──────────────────────────────────────────────────────
+// 交互与音频协作都在 src/lib/pause.js；这里只回答「现在能不能暂停」。
+// 录制/倒计时是独家状态机（Esc 归它），书房和两颗全屏画自己会挂起循环、
+// 也各有 Esc 出口——这些时候按 Esc 都该先伺候它们，不能抢。面板同理：
+// 键盘链的优先级已经保证 Esc 先给面板，这里主要是给切后台那条路兜底。
+{
+  // 暂停没有 HUD 键了（2026-11-19 用户裁决）：Esc 与切后台两条路都在 pause.js。
+  // 共同底线：有自己状态机的时候谁都不许暂停
+  const canPauseBase = () => {
+    if (isCapture) return false;
+    if (document.querySelector('.splash')) return false;   // 启动页还在
+    if (window.__capture?.locked || window.__capture?.recording) return false;
+    if (!document.getElementById('book-overlay')?.hidden) return false;
+    if (document.getElementById('piano-full') || document.getElementById('starry-full')) return false;
+    // 开场模式卡和启动页同级：还没开局，Esc 归它（自由飞），不该弹暂停。
+    const gate = document.getElementById('mode-gate');
+    if (gate && !gate.hidden) return false;
+    return true;
+  };
+  createPause({
+    // 手动：Esc / 按钮。面板开着时 Esc 归面板，不能抢。
+    canPause: () => canPauseBase() && !document.querySelector(
+      '.sound-panel:not([hidden]), .climate-panel:not([hidden]),'
+      + ' .help-panel:not([hidden]), #land-panel:not([hidden]),'
+      + ' #journal-pop:not([hidden])'),
+    // 自动（切标签页 / 失焦）比手动宽：面板开着也算人走了
+    canAutoPause: canPauseBase,
+  });
 }
