@@ -9,9 +9,9 @@
 import * as THREE from 'three';
 import { shared, SURFACE_Y } from './water.js?v=20261118e';
 import { buildSeabed, heightAt } from './seabed.js?v=20261118f';
-import { buildDebris } from './debris.js?v=20261118f';
-import { buildReef } from './reef.js?v=20261118f';
-import { buildBommies } from './bommies.js?v=20261118f';
+import { buildDebris } from './debris.js?v=20261118g';
+import { buildReef } from './reef.js?v=20261118g';
+import { buildBommies } from './bommies.js?v=20261118g';
 import { colonyLayout, bommieLayout } from './reefLayout.js?v=20261118f';
 import { buildFish } from './fish.js?v=20261118f';
 import { buildWaterSurface, buildBackdrop } from './watersurface.js?v=20261118f';
@@ -21,10 +21,16 @@ import { onKeydown, LAYER } from '../src/lib/keybus.js?v=20261119b';
 
 export function createSeaWorld({ renderer, onStage = null } = {}) {
   const qs = new URLSearchParams(location.search);
+  // 手机/触屏走低内存档：默认珊瑚档 4120 万顶点 ≈ 900MB 缓冲，Safari 单标签
+  // 内存上限约 1GB，真机上转场走完就崩，读作「海底世界进不去」。
+  // 判据与飞行世界（main.js 的 MOBILE）一致。`?hq` / `?lq` 可强制对照。
+  const TOUCH = matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints || 0) > 0;
+  const LOW_MEM = qs.has('lq') || (!qs.has('hq') && TOUCH);
   // 场景 RT 的像素预算（见 resize 里的注释）。实测参考：1.5M→59.5fps、
   // 3.0M→54.5、14M→30.5（shader 早退后）。1.7M 在 Retina 笔记本全屏下
   // 约 pr≈1.07，是「肉眼不软 + 稳 60」的折中。`?px=2500000` 可现场调。
-  const SEA_PIXEL_BUDGET = +(qs.get('px') || 1.7e6);
+  // 手机 GPU 带不动同样的像素量：低档再压到 0.9M。
+  const SEA_PIXEL_BUDGET = +(qs.get('px') || (LOW_MEM ? 0.9e6 : 1.7e6));
 
   const scene = new THREE.Scene();
   // 尺度只有几十米：near 0.05 让近景珊瑚枝不裁，far 500 足够包住背景球
@@ -87,9 +93,9 @@ export function createSeaWorld({ renderer, onStage = null } = {}) {
     layout = colonyLayout();
     bommies = bommieLayout();
     parts.seabed = await stage('正在铺开海床', 0.12, () => buildSeabed(scene, layout, bommies));
-    parts.bommies = await stage('正在堆叠礁丘', 0.30, () => buildBommies(scene, bommies));
-    parts.reef = await stage('正在长出珊瑚', 0.78, () => buildReef(scene));
-    parts.debris = await stage('正在撒下碎石与贝壳', 0.86, () => buildDebris(scene, layout));
+    parts.bommies = await stage('正在堆叠礁丘', 0.30, () => buildBommies(scene, bommies, { lowMem: LOW_MEM }));
+    parts.reef = await stage('正在长出珊瑚', 0.78, () => buildReef(scene, { lowMem: LOW_MEM }));
+    parts.debris = await stage('正在撒下碎石与贝壳', 0.86, () => buildDebris(scene, layout, { lowMem: LOW_MEM }));
     await stage('正在注入天光', 0.94, () => {
       parts.surface = buildWaterSurface(scene);
       parts.backdrop = buildBackdrop(scene);
@@ -409,6 +415,13 @@ export function createSeaWorld({ renderer, onStage = null } = {}) {
     CG.clear();
     pts.clear();
     keys.clear();
+    // dispose() 只放掉 GPU 那份，顶点 TypedArray 还挂在 parts / 窗口钩子上：
+    // 上浮是一次整页跳转（单程票），不把 JS 这侧也交出去，bfcache 快照里
+    // 会继续钉住 178MB 顶点缓冲，下一次入海就是两份海底一起算。
+    for (const k of Object.keys(parts)) delete parts[k];
+    layout = [];
+    bommies = [];
+    try { delete window.__sea; } catch { /* 别处还挂着就算了 */ }
     post = null;
     fish = null;
     built = false;
@@ -416,7 +429,7 @@ export function createSeaWorld({ renderer, onStage = null } = {}) {
 
   // QA 钩子（截图工具读相机/场景）
   const expose = () => {
-    window.__sea = { scene, camera, cam, parts, update, render, resize, dispose };
+    window.__sea = { scene, camera, cam, parts, update, render, resize, dispose, lowMem: LOW_MEM };
   };
 
   return {

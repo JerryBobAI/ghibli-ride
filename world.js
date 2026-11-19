@@ -72,6 +72,13 @@ const ISLE = 3800;          // 地形半径
 const WATER_Y = 0;
 const PLATEAU_Y = 152;      // 山顶平台高度
 const LAKE = { x: -1500, z: 1000 };
+// 山那头的谷地：距原点 ~5.5km（正东偏北），翻过近山环与远山带才能到。
+// 围谷山墙是独立的 peak() 网格（与近山同管线），这里只记谷心与谷内小湖；
+// 飞行边界的谷地圆（main.js BEYOND）以 VALLEY 为圆心，半径必须 ≤ 山墙内缘。
+const VALLEY = { x: 5450, z: -650 };
+const VLAKE = { x: 5620, z: -410 };   // 谷心东南的小湖
+// 垭口方位（以谷心为原点、朝主世界方向）：atan2(650, -5450) ≈ 3.02
+const VGAP_A = 3.02;
 const RIVER = [
   [2350, -1750], [1550, -900], [1180, -100], [820, 900],
   [-100, 1560], [-950, 1400], [-1500, 1050],
@@ -120,6 +127,22 @@ export function heightAt(x, z) {
   const rw = 280 * (0.68 + 0.64 * fbm(x * 0.0040 + 1.7, z * 0.0040 + 5.3, 2));
   const rb = Math.exp(-Math.pow(riverDist(x, z) / rw, 2));
   h = h * (1 - rb) + -30 * rb;
+  // 谷地：山那头的隐秘谷。谷底是安静的缓坡草甸（幅度比主世界小一半），
+  // 东南角一口小湖（半径噪声扭曲，防「完美圆」）。围谷山墙不在高度场里——
+  // 它是独立的 peak() 网格（与近山同管线，净空走 ridgeAt），地形只负责
+  // 谷底和朝垭口的过渡带。d>1750 与主地形 400m 渐变接平，无接缝。
+  const vd = Math.hypot(x - VALLEY.x, z - VALLEY.z);
+  if (vd < 1750) {
+    let vh = 34
+      + (fbm(x * 0.0016 + 31.4, z * 0.0016 + 17.8, 4) - 0.5) * 52
+      + (fbm(x * 0.0061 - 12.9, z * 0.0061 - 3.3, 3) - 0.5) * 18;
+    const vld = Math.hypot(x - VLAKE.x, z - VLAKE.z)
+      * (0.80 + 0.40 * fbm(x * 0.0026 + 8.8, z * 0.0026 + 4.1, 3));
+    const vlb = 1 - smoothstep(vld, 300, 760);
+    vh = vh * (1 - vlb) + -34 * vlb;
+    const vw = 1 - smoothstep(vd, 1300, 1750);
+    h = h * (1 - vw) + vh * vw;
+  }
   // 庄园外围填方裙边：墙外一圈垫到 SKIRT.top（院面下方 1.2m），再向外 60m
   // 回落。只填不挖——自然地形本来就整圈低于院面，但万一将来噪声改了高出
   // 裙边，也不该在这个函数里把山削平。
@@ -545,7 +568,21 @@ function template(parts) {
   return g;
 }
 
-export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassClumps, noGrass = false }) {
+export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassClumps, noGrass = false, onStage }) {
+  // onStage(label)：每进一个构建段报一次。真机排障用——整段构建是同步的，
+  // 定时器一次都插不进来；页面的「心跳」停在哪个阶段之间，就只能靠这些
+  // 同步发出的 beacon 判断（见 main.js 的 sky-stage）。传 null 时零开销。
+  //
+  // 段与段之间让出一次事件循环（只在传了 onStage 时）：整段构建是一口气
+  // 跑完的，中间那几百 MB 的临时 TypedArray 没有任何机会被回收——真机上
+  // 「从海底回来」这一次，页面基线本来就高，再叠一个不喘气的分配高峰，
+  // Safari 直接把标签杀掉（白屏）。分段让出后回收能插进来；19 段合计只多
+  // 几十毫秒，遮罩一直盖着，看不出来。
+  const stage = async (label) => {
+    if (!onStage) return;
+    onStage(label);
+    await new Promise((r) => setTimeout(r, 0));
+  };
   const toon = (c, extra = {}) =>
     new THREE.MeshToonMaterial({ color: c, gradientMap: RAMP, ...extra });
   const vmat = () =>
@@ -962,6 +999,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
   const jit = (hex, amt = 0.12) =>
     new THREE.Color(hex).multiplyScalar(1 - amt / 2 + vrng.range(0, amt)).getHex();
 
+  await stage("1. 地形");
   // ══ 1. 地形 ═══════════════════════════════════════════════════
   // 极坐标网格：城堡脚下 2m 一格，地平线附近几百米一格。
   {
@@ -972,7 +1010,10 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     // 飞行边界一放开，「翻过山脊往下看」就是草地被一刀切成水面。补 40 圈等距环
     // 到 5000，把近山环与远山之间的谷底填平（环距 ~30m，比地平线附近还细），
     // 内圈的幂次分布一个顶点都不动。
-    const OUT_RINGS = 40, OUT_R = 5000;
+    // 谷地（VALLEY，距原点 ~5.5km）进来后延伸到 7250：谷地高度场影响最远到
+    // 谷心 +1750 ≈ 7240，环距保持 ~30m（谷底是目的地，玩家会低空看细节）。
+    // 西侧对称位置的平原顶点是白付的内存（~10MB），换来零接缝风险。
+    const OUT_RINGS = 115, OUT_R = 7250;
     const NR = RINGS + OUT_RINGS;
     const radii = new Float32Array(NR + 1);
     for (let i = 0; i <= RINGS; i++) radii[i] = ISLE * Math.pow(i / RINGS, 1.7);
@@ -1134,6 +1175,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     }
   }
 
+  await stage("2. 水面");
   // ══ 2. 水面 ═══════════════════════════════════════════════════
   // 一整片纯色的平面在画面里就是一桶蓝漆。按水深染顶点色：
   // 岸边浅绿松石、深处压深，轮廓自然就有了。水体是单层的，
@@ -1180,8 +1222,48 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     water.position.y = WATER_Y;
     water.receiveShadow = false;
     group.add(water);
+
+    // 谷地小湖的水面：主水面盘只铺到 4600，谷地在 5.5km 外，另铺一小块。
+    // 同一套水深顶点色 + aLakeDepth（岸线泡沫走片元），只有中心平移。
+    {
+      const RINGS = 20, SEG = 96, RAD = 950;
+      const pos = [], idx = [], col = [], dep = [];
+      for (let i = 0; i <= RINGS; i++) {
+        const r = RAD * Math.pow(i / RINGS, 1.6);
+        for (let j = 0; j <= SEG; j++) {
+          const a = (j / SEG) * TAU;
+          const x = VLAKE.x + Math.cos(a) * r, z = VLAKE.z + Math.sin(a) * r;
+          pos.push(x, WATER_Y, z);
+          const depth = WATER_Y - heightAt(x, z);
+          dep.push(depth);
+          const k = clamp(depth / 30, 0, 1);
+          _c2.copy(cShallow).lerp(cMid, clamp(k * 4.5, 0, 1));
+          _c2.lerp(cDeep, clamp((k - 0.30) * 1.8, 0, 1));
+          _c2.multiplyScalar(0.96 + vnoise(x * 0.0012 + 3.3, z * 0.0012 - 8.1) * 0.09);
+          col.push(_c2.r, _c2.g, _c2.b);
+        }
+      }
+      for (let i = 0; i < RINGS; i++) {
+        for (let j = 0; j < SEG; j++) {
+          const a = i * (SEG + 1) + j, b = a + SEG + 1;
+          idx.push(a, a + 1, b, a + 1, b + 1, b);
+        }
+      }
+      const vg = new THREE.BufferGeometry();
+      vg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      vg.setIndex(idx);
+      vg.computeVertexNormals();
+      vg.setAttribute('aCls', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3), 1));
+      vg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      vg.setAttribute('aLakeDepth', new THREE.Float32BufferAttribute(dep, 1));
+      const vwater = new THREE.Mesh(vg, MAT.water);
+      vwater.position.y = WATER_Y;
+      vwater.receiveShadow = false;
+      group.add(vwater);
+    }
   }
 
+  await stage("3. 远景山脉");
   // ══ 3. 远景山脉 ═══════════════════════════════════════════════
   // 两层：近山有完整的山体（山脚林带、山腰裸岩、雪线随噪声起伏），
   // 远山只是一排被大气压平的剪影。只做一层的话，地平线永远是「一圈灰锥子」。
@@ -1205,11 +1287,17 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     // 一座山 = 主峰 + 两三个肩峰。孤零零一个圆锥在 3.5km 外读成「纸做的三角」，
     // 连成山体（几座峰交叠、共用山脚）才有山脉这个形。
     let peakId = 0;
-    const peak = (a, rad, baseR, h, haze, snowAt, sink) => {
+    // at：显式世界坐标（谷地围谷山墙用——它们绕**谷心**环布，不走原点极坐标）
+    // hidden：只走流程不出几何。远山给谷地让位时用它：随机序列照常前进
+    // （vrng 消耗与不避让时逐位一致），只是这一座不落网格——否则跳过的峰
+    // 会让后续所有 stage 的随机布局整体移位，主世界的画面跟着全变。
+    // rng：随机流。谷地的新内容一律走 vrng 的 fork 子流（见 vrngV），
+    // 与主世界的序列完全隔离。
+    const peak = (a, rad, baseR, h, haze, snowAt, sink, at, hidden, rng = vrng) => {
       const i = peakId++;
         // 22~30 段在近山（3km 外仍是画面主体）时每面十几米宽，整座山就
         // 剩七八张大三角，读成硬纸板。加到 36~48 段 + 14 层，棱面才够碎。
-        const geo = new THREE.ConeGeometry(baseR, h, vrng.int(36, 48), 14, true);
+        const geo = new THREE.ConeGeometry(baseR, h, rng.int(36, 48), 14, true);
         const gp = geo.attributes.position;
         for (let k = 0; k < gp.count; k++) {
           const vx = gp.getX(k), vy = gp.getY(k), vz = gp.getZ(k);
@@ -1257,34 +1345,44 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
           arr[k * 3] = _c2.r; arr[k * 3 + 1] = _c2.g; arr[k * 3 + 2] = _c2.b;
         }
         nb.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-        addGeo(B, nb, xf(Math.cos(a) * rad, h / 2 - 40, Math.sin(a) * rad,
-          vrng.range(-0.06, 0.06), vrng.range(0, TAU), vrng.range(-0.05, 0.05)), null);
-        // 解析剖面：底半径按噪声最大外扩（kk 上限≈1.3）往里收，峰顶按噪声
-        // 上浮留余量。只求「比真实山体高一点」，净空宁可多抬几十米。
-        if (sink) {
-          sink.push({ x: Math.cos(a) * rad, z: Math.sin(a) * rad, R: baseR * 0.82, apex: h * 1.06 - 40 });
+        const wx = at ? at.x : Math.cos(a) * rad;
+        const wz = at ? at.z : Math.sin(a) * rad;
+        if (!hidden) {
+          addGeo(B, nb, xf(wx, h / 2 - 40, wz,
+            rng.range(-0.06, 0.06), rng.range(0, TAU), rng.range(-0.05, 0.05)), null);
+          // 解析剖面：底半径按噪声最大外扩（kk 上限≈1.3）往里收，峰顶按噪声
+          // 上浮留余量。只求「比真实山体高一点」，净空宁可多抬几十米。
+          if (sink) {
+            sink.push({ x: wx, z: wz, R: baseR * 0.82, apex: h * 1.06 - 40 });
+          }
         }
     };
 
-    const ridge = (n, radMin, radMax, rMin, rMax, hMin, hMax, haze, snowAt, sink) => {
+    const ridge = (n, radMin, radMax, rMin, rMax, hMin, hMax, haze, snowAt, sink, skip) => {
       const da = TAU / n;
       for (let i = 0; i < n; i++) {
         const a = i * da + vrng.range(-0.45, 0.45) * da;
         const rad = vrng.range(radMin, radMax);
         const h = vrng.range(hMin, hMax);
-        peak(a, rad, vrng.range(rMin, rMax), h, haze, snowAt, sink);
+        // skip(x, z) 返回 true = 这个位置不出峰（谷地方向的远山让位给围谷山墙，
+        // 否则两套山叠成一团剪影糊）。让位走 peak 的 hidden 门：随机数**照常
+        // 抽完**（消耗序列与不避让时逐位一致），只是不出几何——跳过会让后续
+        // stage 的随机布局整体移位，主世界的画面跟着全变。
+        const px = Math.cos(a) * rad, pz = Math.sin(a) * rad;
+        const rBase = vrng.range(rMin, rMax);
+        peak(a, rad, rBase, h, haze, snowAt, sink, null, !!(skip && skip(px, pz)));
         // 肩峰：错开一点方位与半径，高度打到主峰的 45%~78%。
         // 山脊线因此有起伏，山脚连成一片，不会再是一个个孤立三角。
         const sh = vrng.int(1, 3);
         for (let k = 0; k < sh; k++) {
           const sgn = vrng.chance(0.5) ? 1 : -1;
-          peak(
-            a + sgn * da * vrng.range(0.28, 0.62),
-            rad + vrng.range(-380, 380),
-            vrng.range(rMin, rMax) * vrng.range(0.6, 0.9),
-            h * vrng.range(0.45, 0.78),
-            haze, snowAt, sink,
-          );
+          const sa = a + sgn * da * vrng.range(0.28, 0.62);
+          const srad = rad + vrng.range(-380, 380);
+          const srBase = vrng.range(rMin, rMax) * vrng.range(0.6, 0.9);
+          const shH = h * vrng.range(0.45, 0.78);
+          const sx = Math.cos(sa) * srad, sz = Math.sin(sa) * srad;
+          peak(sa, srad, srBase, shH, haze, snowAt, sink,
+            null, !!(skip && skip(sx, sz)));
         }
       }
     };
@@ -1295,8 +1393,37 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     // 近山 haze 从 0.14 提到 0.26：原来那档的岩体是暖褐色，和前景的黄绿田
     // 撞成一片暖色；提上来之后近山带蓝，和远山、天空连成一个色系。
     ridge(30, 3000, 3700, 320, 700, 300, 760, 0.26, 0, nearPeaks);   // 近山不戴雪帽：雪帽+雾=棉花糖
-    // 远山：更高更淡，只负责把地平线垒出层次
-    ridge(24, 4200, 5600, 480, 1050, 460, 1080, 0.55, 0.62);
+    // 远山：更高更淡，只负责把地平线垒出层次。谷地方向的让位给围谷山墙
+    // （2800 内不出峰，峰体再外扩 baseR×1.3 也够不着谷地）
+    ridge(24, 4200, 5600, 480, 1050, 460, 1080, 0.55, 0.62, null,
+      (x, z) => Math.hypot(x - VALLEY.x, z - VALLEY.z) < 2800);
+
+    // 谷地的围谷山墙：与近山同一套 peak() 管线（mountain 材质、cellBatch、
+    // 解析净空）。只朝主世界留一个垭口（VGAP_A，角宽 ±0.42rad）——「翻过山
+    // 才看得见」的门户感全靠它。两座门柱峰压在垭口两侧，比其余的高一截。
+    // 半径 1600~2000 是从谷心算的：峰线在谷地飞行圆（r=1500）外側，净空锥
+    // 内缘 ~1100，贴边飞会沿山脊线——与主世界翻近山的体验一致。
+    {
+      // 谷地随机子流：与主世界 vrng 完全隔离（fork 独立 seed），谷地内容的
+      // 增删不会移位主世界的任何随机布局。
+      const vrngV = vrng.fork(5101);
+      const vPeak = (pa, rad, baseR, h, snowAt) => {
+        peak(pa, 0, baseR, h, 0.40, snowAt, nearPeaks,
+          { x: VALLEY.x + Math.cos(pa) * rad, z: VALLEY.z + Math.sin(pa) * rad },
+          false, vrngV);
+      };
+      const daV = TAU / 13;
+      const wrapPi = (a) => { let t = (a + Math.PI) % TAU; if (t < 0) t += TAU; return t - Math.PI; };
+      // 门柱峰：垭口两侧各一座最高的
+      vPeak(VGAP_A - 0.55, 1750, vrngV.range(380, 460), vrngV.range(900, 980), 0.52);
+      vPeak(VGAP_A + 0.55, 1750, vrngV.range(380, 460), vrngV.range(900, 980), 0.52);
+      for (let i = 0; i < 13; i++) {
+        const pa = i * daV + vrngV.range(-0.32, 0.32) * daV;
+        if (Math.abs(wrapPi(pa - VGAP_A)) < 0.42) continue;   // 垭口让空
+        vPeak(pa, vrngV.range(1600, 2000), vrngV.range(340, 620), vrngV.range(460, 880),
+          vrngV.chance(0.3) ? 0.60 : 0);
+      }
+    }
     const m = finishCells(B, MAT.mountain, 0, null);
     // 山只吃雾和光照色阶，不投也不收阴影（分格后 group 里的每块都要点名）
     m.traverse((o) => {
@@ -1306,6 +1433,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     setClass(CLS.ground);
   }
 
+  await stage("4. 瓦垄锥顶");
   // ══ 4. 瓦垄锥顶 ═══════════════════════════════════════════════
   // 逐行明暗 + 每行一圈挑出的瓦沿。行差控制在 6% 以内——差多了就成糖果条纹。
   function addTiledRoof(B, x, z, y, r, h, color, rows = 10, seg = 26) {
@@ -1333,6 +1461,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     CUR_CLS = prev;
   }
 
+  await stage("5. 塔");
   // ══ 5. 塔 ═════════════════════════════════════════════════════
   function addTower(B, x, z, baseY, r, tiers, opts = {}) {
     const prev = CUR_CLS;
@@ -1385,6 +1514,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     return y;
   }
 
+  await stage("6. 民居");
   // ══ 6. 民居 ═══════════════════════════════════════════════════
   // 墙 + 双坡瓦顶 + 烟囱 + 两扇窗。窗向外凸 0.12，避免与墙面 z-fighting。
   function addHouse(B, x, z, y, ry, w, d, h, wallC, roofC) {
@@ -1430,6 +1560,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     CUR_CLS = prev;
   }
 
+  await stage("7. 丘顶城堡");
   // ══ 7. 丘顶城堡 ═══════════════════════════════════════════════
   const WALL_R = 150;
   const WALL_H = 26;
@@ -1534,6 +1665,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     setClass(CLS.ground);
   }
 
+  await stage("7b. 城墙与院落：一放大就露馅的两块");
   // ══ 7b. 城墙与院落：一放大就露馅的两块 ════════════════════════
   // 远景靠剪影，近景靠密度。墙面原先是一圈光板，院子里是一块空草地——
   // 滚轮推近之后，这两个地方最先显出「模型没做完」。
@@ -1693,6 +1825,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     setClass(CLS.ground);
   }
 
+  await stage("7.5 院子草坪");
   // ══ 7.5 院子草坪 ═════════════════════════════════════════════
   // 城墙内的短草叶环带（72~141）。落地走路时镜头贴近地面，
   // 顶点色的「草皮」再细也只是纹理——草在风里动，只有真草叶给得了。
@@ -1743,6 +1876,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     // 理由与函数体去向见 yardGrass.js 末尾注。
   }
 
+  await stage("8. 大城门 + 上山路");
   // ══ 8. 大城门 + 上山路 ═════════════════════════════════════════
   // 路从山脚盘上来，是「这地方有人住」最强的线索之一。
   {
@@ -1807,6 +1941,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     setClass(CLS.ground);
   }
 
+  await stage("9. 镇子");
   // ══ 9. 镇子 ═══════════════════════════════════════════════════
   // 沿山坡与路旁铺 150 座民居。屋顶高低错落、颜色只取三种，
   // 统一色域才不会读成一堆彩色积木。
@@ -1847,6 +1982,43 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     group.add(finish(B, MAT.v, 0, null));
   }
 
+  await stage("9.5 谷地小镇");
+  // ══ 9.5 谷地小镇 ═════════════════════════════════════════════
+  // 山那头的湖畔村。落在小湖的西北岸——翻过垭口的人第一眼就看到它。
+  // 手法与主镇完全一致（addHouse + 三种屋顶），只是规模小一半：
+  // 隐秘谷的村读作「几十户人家」，一百多户就是另一座镇子了。
+  {
+    const vrngV = vrng.fork(5102);   // 谷地子流：不动主世界的随机序列
+    const B = newBatch();
+    const roofs = [P.roof, P.roofAlt, P.roofBlue];
+    const VCX = VLAKE.x + Math.cos(VGAP_A) * 800;   // 湖西北岸
+    const VCZ = VLAKE.z + Math.sin(VGAP_A) * 800;
+    let placed = 0;
+    for (let i = 0; i < 240 && placed < 56; i++) {
+      const a = vrngV.range(0, TAU);
+      const rad = 60 + Math.pow(vrngV.range(0, 1), 0.8) * 460;
+      const x = VCX + Math.cos(a) * rad, z = VCZ + Math.sin(a) * rad;
+      if (Math.hypot(x - VALLEY.x, z - VALLEY.z) > 1450) continue;   // 别撒到山墙脚
+      if (Math.hypot(x - VLAKE.x, z - VLAKE.z) < 560) continue;      // 岸线外留滩
+      const y = heightAt(x, z);
+      if (y < 3) continue;                        // 水里不盖房
+      const e = 12;
+      const slope = Math.max(
+        Math.abs(heightAt(x + e, z) - heightAt(x - e, z)),
+        Math.abs(heightAt(x, z + e) - heightAt(x, z - e)),
+      ) / (2 * e);
+      if (slope > 0.42) continue;
+      const w = vrngV.range(10, 17), d = vrngV.range(9, 14), h = vrngV.range(7.5, 11.5);
+      const ry = a + Math.PI / 2 + vrngV.range(-0.25, 0.25);
+      const wallC = vrngV.chance(0.55) ? jit(P.trim, 0.05) : jit(P.stone, 0.07);
+      const roofC = roofs[Math.floor(vrngV.range(0, 3))];
+      addHouse(B, x, z, y - 0.9, ry, w, d, h, wallC, roofC);
+      placed++;
+    }
+    group.add(finish(B, MAT.v, 0, null));
+  }
+
+  await stage("10. 田埂与树篱");
   // ══ 10. 田埂与树篱 ══════════════════════════════════════════════
   // 田块的颜色已经写进地形顶点色（见 fieldAt），这里只补「有厚度」的那一层：
   // 沿地界立矮树篱。飞机视角下树篱有影子、有起伏，拼布才不是一张贴图。
@@ -1969,6 +2141,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     group.add(m);
   }
 
+  await stage("10.5 土路");
   // ══ 10.5 土路 ══════════════════════════════════════════════════
   // 从空中看，乡村的可读性有一半来自路网：田块是色块，路是把色块串起来的线，
   // 人的眼睛会顺着路把整片地读出「这里有人住」。
@@ -2098,6 +2271,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     group.add(m);
   }
 
+  await stage("10.6 山坡杂景");
   // ══ 10.6 山坡杂景 ══════════════════════════════════════════════
   // 城堡脚下的坡面上撒灌木、石头与草垛。近景里这几百个小东西是
   // 「地面不是一张绿纸」的关键：它们有影子、有高低、有颜色差，
@@ -2163,6 +2337,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     group.add(m);
   }
 
+  await stage("11. 森林");
   // ══ 11. 森林 ══════════════════════════════════════════════════
   // 四种树模板，几千棵按簇播撒。
   // 树冠读成「一串绿气球」的原因是两处，分开治：
@@ -2350,17 +2525,17 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     const TINT_WARM = new THREE.Color(0.86, 0.99, 0.90);
     const TINT_COOL = new THREE.Color(0.78, 0.96, 1.04);
     let count = 0;
-    const putTree = (x, z, sMul = 1) => {
+    const putTree = (x, z, sMul = 1, rng = vrng) => {
       const y = heightAt(x, z);
       if (y < 10) return;
       // 近处的树换用带枝干的近景模板；远处的仍用便宜的那一档
       const near = x * x + z * z < 340 * 340;
       const pool = near ? treeGeosNear : treeGeos;
-      const g = pool[vrng.int(0, pool.length - 1)];
-      const s = vrng.range(0.8, 1.5) * sMul * (near ? 1.05 : 1);
-      const m = xf(x, y - 0.8, z, 0, vrng.range(0, TAU), 0, s, s * vrng.range(0.86, 1.16), s);
-      treeTint.copy(TINT_COOL).lerp(TINT_WARM, vrng.range(0, 1));
-      const mul = vrng.range(0.84, 1.12);
+      const g = pool[rng.int(0, pool.length - 1)];
+      const s = rng.range(0.8, 1.5) * sMul * (near ? 1.05 : 1);
+      const m = xf(x, y - 0.8, z, 0, rng.range(0, TAU), 0, s, s * rng.range(0.86, 1.16), s);
+      treeTint.copy(TINT_COOL).lerp(TINT_WARM, rng.range(0, 1));
+      const mul = rng.range(0.84, 1.12);
       if (estateAt(x, z) > 0) return;
       addGeoVC(B, g, m, mul, treeTint);
       count++;
@@ -2419,6 +2594,24 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
       const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
       putTree(x, z, vrng.range(0.7, 1.15));
     }
+    // 谷地的树：山那头的林子是「几小片」，不是大森林——隐秘谷的密度感
+    // 应该比主世界安静。6 簇绕谷心散开（垭口方向留出进谷的视线走廊），
+    // 每簇 30 棵高斯散布，putTree 自带落水判断。随机走 vrngV 子流，
+    // 不移位主世界的森林布局。
+    {
+      const vrngV = vrng.fork(5103);
+      for (let cI = 0; cI < 6; cI++) {
+        const ca = (cI / 6) * TAU + 0.55 + vrngV.range(-0.2, 0.2);
+        const crd = vrngV.range(500, 1150);
+        const cx = VALLEY.x + Math.cos(ca) * crd, cz = VALLEY.z + Math.sin(ca) * crd;
+        const nT = vrngV.int(24, 38);
+        for (let k = 0; k < nT; k++) {
+          const gx = cx + vrngV.range(-130, 130) + vrngV.range(-60, 60);
+          const gz = cz + vrngV.range(-130, 130) + vrngV.range(-60, 60);
+          putTree(gx, gz, vrngV.range(0.75, 1.2), vrngV);
+        }
+      }
+    }
     // 树同理：描边壳会整体偏离，交给雾与色块分层
     // 分格后每格各自剔除、各自投阴影：主 pass 与阴影 pass 都只处理看得见的那些。
     group.add(finishCells(B, MAT.v, 0, null));
@@ -2463,6 +2656,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     group.add(finish(treeB, MAT.v, 1.006, outlineMat));
   }
 
+  await stage("12. 风车");
   // ══ 12. 风车 ══════════════════════════════════════════════════
   {
     setClass(CLS.stone);
@@ -2501,6 +2695,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     setClass(CLS.ground);
   }
 
+  await stage("13. 旗");
   // ══ 13. 旗 ════════════════════════════════════════════════════
   {
     const spots = [[0, keepTop + 2, 0, 1.25], [-150, KEEP_Y + 62, 0, 0.7], [150, KEEP_Y + 58, 0, 0.7]];
@@ -2517,6 +2712,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     }
   }
 
+  await stage("14. 湖边小屋与小码头");
   // ══ 14. 湖边小屋与小码头 ══════════════════════════════════════
   {
     const B = newBatch();
@@ -2535,6 +2731,7 @@ export function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassCl
     group.add(finish(B, MAT.v, 0, null));
   }
 
+  await stage("12. 城堡庄园（Site C, 210°）");
   // ══ 12. 城堡庄园（Site C, 210°）═══════════════════════════════
   const H = {
     newBatch, addGeo, addGeoVC, box, xf, cyl, coneGeo, archGeo, finish,

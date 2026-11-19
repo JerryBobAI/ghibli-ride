@@ -9,7 +9,7 @@
 // 默认绑定 127.0.0.1，只对本机可见；需要手机/平板同网预览时
 // HOST=0.0.0.0 node tools/serve.mjs 8900 显式放开。
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { appendFile, readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
@@ -50,9 +50,25 @@ const GZIP_EXT = new Set([
 // 而且两边都是 200，看不出来。
 const gzCache = new Map();   // full -> { mtimeMs, size, gz }
 
+// 真机排障口：页面用 sendBeacon 把状态 POST 到 /__probe，这里按行追加进日志
+// （默认 /tmp/ghibli-probe.log，可用 PROBE_LOG 覆盖）。手机上没有 devtools，
+// 「白屏是上下文被回收还是渲染进程被杀」只能靠这条时间线分辨：进程一死，
+// beacon 就断在半句话上；页面还活着，日志里能看到它当时读到的像素特征。
+// 只存在于预览服务器——发布产物是静态站，那条请求会 404。
+const PROBE_LOG = process.env.PROBE_LOG || '/tmp/ghibli-probe.log';
+
 createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
+    if (url.pathname === '/__probe') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = Buffer.concat(chunks).toString('utf8').slice(0, 900) || url.search.slice(1, 900);
+      const ip = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+      appendFile(PROBE_LOG, `${new Date().toISOString()} ${ip} ${body}\n`).catch(() => {});
+      res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+      return;
+    }
     let path = decodeURIComponent(url.pathname);
     if (path.endsWith('/')) path += 'index.html';
     // 目录穿越防护：归一化后必须仍在 ROOT 内
