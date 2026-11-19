@@ -8,15 +8,16 @@
 // URL 不变浏览器会吃旧的 ES module。改动下面任一文件就递增这个版本号。
 import * as THREE from 'three';
 import { shared, SURFACE_Y } from './water.js?v=20261118e';
-import { buildSeabed, heightAt } from './seabed.js?v=20261118e';
-import { buildDebris } from './debris.js?v=20261118e';
-import { buildReef } from './reef.js?v=20261118e';
-import { buildBommies } from './bommies.js?v=20261118e';
-import { colonyLayout, bommieLayout } from './reefLayout.js?v=20261118e';
-import { buildFish } from './fish.js?v=20261118e';
-import { buildWaterSurface, buildBackdrop } from './watersurface.js?v=20261118e';
-import { buildShafts, buildParticles, buildSunGlow } from './lightshafts.js?v=20261118e';
+import { buildSeabed, heightAt } from './seabed.js?v=20261118f';
+import { buildDebris } from './debris.js?v=20261118f';
+import { buildReef } from './reef.js?v=20261118f';
+import { buildBommies } from './bommies.js?v=20261118f';
+import { colonyLayout, bommieLayout } from './reefLayout.js?v=20261118f';
+import { buildFish } from './fish.js?v=20261118f';
+import { buildWaterSurface, buildBackdrop } from './watersurface.js?v=20261118f';
+import { buildShafts, buildParticles, buildSunGlow } from './lightshafts.js?v=20261118f';
 import { createPost } from './post.js?v=20261118e';
+import { onKeydown, LAYER } from '../src/lib/keybus.js?v=20261119b';
 
 export function createSeaWorld({ renderer, onStage = null } = {}) {
   const qs = new URLSearchParams(location.search);
@@ -159,6 +160,9 @@ export function createSeaWorld({ renderer, onStage = null } = {}) {
   // ── 输入 ────────────────────────────────────────────────────────
   // 所有监听都存引用：浮出水面时必须逐个解绑，否则 WASD 会同时改水下
   // pan 和飞行速度，而且 window 级的 pointermove 会一直留着闭包。
+  // 键盘走全页那条链（src/lib/keybus.js）：它要能注销，记在自己的小表里，
+  // 和 pointer 一起在 unbindInput 解绑
+  const keyOffs = [];
   const listeners = [];
   const on = (target, type, fn, opts) => {
     target.addEventListener(type, fn, opts);
@@ -167,6 +171,8 @@ export function createSeaWorld({ renderer, onStage = null } = {}) {
   function unbindInput() {
     for (const [t, ty, fn, o] of listeners) t.removeEventListener(ty, fn, o);
     listeners.length = 0;
+    for (const off of keyOffs) off();
+    keyOffs.length = 0;
   }
 
   const el = renderer.domElement;
@@ -281,10 +287,10 @@ export function createSeaWorld({ renderer, onStage = null } = {}) {
   on(window, 'pointerup', endTouch);
   on(window, 'pointercancel', endTouch);
 
-  on(window, 'keydown', (e) => {
+  keyOffs.push(onKeydown(LAYER.drive, (e) => {
     if (e.code === 'Space') { cam.autoPaused = !cam.autoPaused; e.preventDefault(); return; }
     keys.add(e.code); markInput();
-  });
+  }));
   on(window, 'keyup', (e) => keys.delete(e.code));
   // 切窗口/失焦时收不到 keyup：不清空会一直按着「按住」态飞出去
   on(window, 'blur', () => { keys.clear(); btn = 0; });
