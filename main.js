@@ -11,9 +11,9 @@ import { watchCanvas } from './src/lib/canvas-watch.js?v=20261119b';
 import { createIntro } from './src/lib/intro.js?v=20261119b';
 import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
 import { createJournalUI } from './src/lib/journal-ui.js?v=20261141b';
-import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119c';
+import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119e';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261175b';
+import { buildWorld } from './world.js?v=20261175d';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -2146,6 +2146,41 @@ boot(
         pts: [
           [829, -5284], [772, -5062], [606, -4928], [452, -4928], [286, -5062],
           [229, -5284], [286, -5506], [452, -5640], [606, -5640], [772, -5506],
+        ],
+      },
+      {
+        // 东湖村圈：东圈外世界的观赏环（far）。绕湖西北岸的小镇一周——
+        // 不能绕谷心：谷心东南就是小湖（VLAKE，噪声扭曲后实际半径 240~912m），
+        // r360 的环整条泡在湖面与过渡带里，环上挑不出能站人的落点，跳转后
+        // 只会触发「回起降架」。绕镇 r320，西南半环压着田埂草甸（落点段），
+        // 东北半环掠过屋顶——落在村口抬头就是小镇正面。
+        key: 'eastvale', label: '东湖村圈', base: 130, clear: 90, wave: 1.2,
+        far: true,
+        pts: [
+          [5146, -313], [5085, -127], [4925, -9], [4727, -9], [4567, -127],
+          [4506, -313], [4567, -499], [4727, -617], [4925, -617], [5085, -499],
+        ],
+      },
+      {
+        // 茜色谷圈：西圈外世界的观赏环（far）。绕白城堡丘一周，东坡正对城堡
+        // 正面（丘门朝垭口）：从这段环上降落，起身抬头就是白城堡的仰角构图。
+        // 秋林的树顶 ~135m，base 150 保证全程掠过林线之上。
+        key: 'westglow', label: '茜色谷圈', base: 150, clear: 110, wave: 1.2,
+        far: true,
+        pts: [
+          [-4790, 590], [-4870, 360], [-5060, 240], [-5280, 240], [-5470, 360],
+          [-5550, 590], [-5470, 820], [-5290, 940], [-5070, 940], [-4880, 820],
+        ],
+      },
+      {
+        // 北汀湖庄圈：北圈外世界的绕湖大环（far）。半径 650m，湖面、庄园丘坡、
+        // 白城堡山脚全在同一圈视野里——和白城堡圈互补：那条贴湖看城堡，
+        // 这条绕湖看全景。东西两侧的过渡带草坡是降落段。
+        key: 'northlake', label: '北汀湖庄圈', base: 180, clear: 120, wave: 1.1,
+        far: true,
+        pts: [
+          [1200, -5560], [1076, -5380], [751, -5260], [349, -5260], [24, -5380],
+          [-100, -5560], [-24, -5740], [349, -5860], [751, -5860], [1076, -5740],
         ],
       },
     ];
@@ -9581,16 +9616,16 @@ boot(
         // 西侧秋谷同理——越过西墙、望见丘顶白城堡时报一次。
         if (!valleyShown && Math.hypot(bird.position.x - BEYOND.x, bird.position.z - BEYOND.z) < 1350) {
           valleyShown = true;
-          toast('翻过山脊 · 山那边的谷地');
+          toast('翻过山脊 · 东湖村');
         }
         if (!westShown && Math.hypot(bird.position.x - BEYOND_W.x, bird.position.z - BEYOND_W.z) < 1300) {
           westShown = true;
-          toast('翻过山脊 · 秋色谷中的白城堡');
+          toast('翻过山脊 · 茜色谷的白城堡');
         }
         // 北侧湖庄：越过北墙、隔湖望见庄园别墅时报一次。
         if (!northShown && Math.hypot(bird.position.x - BEYOND_C.x, bird.position.z - BEYOND_C.z) < 1300) {
           northShown = true;
-          toast('翻过山脊 · 湖畔的庄园别墅');
+          toast('翻过山脊 · 北汀湖庄');
         }
       }
 
@@ -10933,7 +10968,7 @@ boot(
     };
     const ringShort = {
       castle: '城堡圈', lake: '湖圈', outer: '大圈', estate: '庭院圈', huge: '超大圈',
-      schloss: '白城堡圈',
+      schloss: '白城堡圈', eastvale: '东湖村圈', westglow: '茜色谷圈', northlake: '北汀湖庄圈',
     };
     window.__rings = {
       list: RING_SPECS.map((s, i) => ({ i, key: s.key, label: s.label })),
@@ -11049,7 +11084,13 @@ boot(
       hub.getWorldPosition(v);
       return { x: v.x, z: v.z };
     })();
-    const places = makePlaces({ lake: world.lake, siteCenter: SITE_CENTER, windmill: windmillPos, schloss: world.schloss });
+    const places = makePlaces({
+      lake: world.lake, siteCenter: SITE_CENTER, windmill: windmillPos,
+      // 东湖村地标用镇中心不用谷心：谷心离小湖太近，按它找环点必命中
+      // 湖缘过渡带，机头前方挑不出干地（restLen 5402 的回机场就是这么来的）。
+      schloss: world.schloss, eastvale: world.valleyTown || world.valley,
+      westglow: world.westhill, northlake: world.como,
+    });
 
     const journal = createJournal();
     const journalUI = createJournalUI({ journal });
