@@ -97,9 +97,11 @@ export async function boot(options, build) {
   // 开关。这样用户截图回传时不用再问一句「这是哪个地址打开的」。
   const buildTag = (document.querySelector('script[src*="main.js?v="]')?.getAttribute('src') || '')
     .match(/v=([0-9a-z]+)/)?.[1] || '';
+  const hideQ = (params.get('hide') || '').trim();
   const diagTag = [
     DIAG.shadow ? '' : '无阴影', DIAG.bloom ? '' : '无泛光', DIAG.grass ? '' : '无草',
     DIAG.fxaa ? '' : '无FXAA', DIAG.film ? '' : '无调色',
+    hideQ ? `隐藏 ${hideQ}` : '',
   ].filter(Boolean).join(' + ');
   const hudTag = [buildTag ? `build ${buildTag}` : '', diagTag].filter(Boolean).join(' · ');
   // 角标常驻创建（截图模式除外）：真机上没法改地址栏加 `?perf`，所以开关

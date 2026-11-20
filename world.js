@@ -965,6 +965,40 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
 
   const group = new THREE.Group();
   scene.add(group);
+  // ── `?hide=` 诊断：按构建阶段给对象打 kind ─────────────────────────
+  // 真机上没法注入 JS，只能靠 URL 逐类隐藏来量「场景里谁贵」。
+  // 树和城堡共用 MAT.v，材质分不开，只有阶段是准确的边界。
+  // 打标在 group.add 这一层做（traverse 含自身），不影响 RNG 流。
+  const STAGE_KIND = {
+    '1. 地形': 'terrain',
+    '2. 水面': 'water',
+    '3. 远景山脉': 'mountains',
+    '4. 瓦垄锥顶': 'castle',
+    '5. 塔': 'castle',
+    '6. 民居': 'castle',
+    '7. 丘顶城堡': 'castle',
+    '7b. 城墙与院落：一放大就露馅的两块': 'castle',
+    '7.5 院子草坪': 'grass',
+    '8. 大城门 + 上山路': 'castle',
+    '9. 镇子': 'town',
+    '10. 田埂与树篱': 'fields',
+    '10.5 土路': 'fields',
+    '10.6 山坡杂景': 'scenery',
+    '11. 森林': 'trees',
+    '12. 风车': 'windmills',
+    '13. 旗': 'flags',
+    '14. 湖边小屋与小码头': 'lakehouse',
+    '12. 城堡庄园（Site C, 210°）': 'estate',
+  };
+  let curKind = 'misc';
+  const markStage = (name) => { curKind = STAGE_KIND[name] || 'misc'; return stage(name); };
+  const _gadd = group.add.bind(group);
+  group.add = (...objs) => {
+    for (const o of objs) {
+      o.traverse?.((c) => { if (!c.userData.kind) c.userData.kind = curKind; });
+    }
+    return _gadd(...objs);
+  };
   const windmills = [];
   const flags = [];
   let yardGrass = null;   // { mesh, bound, holder }：院子草，供 main.js 高空撤绘
@@ -976,7 +1010,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
   const jit = (hex, amt = 0.12) =>
     new THREE.Color(hex).multiplyScalar(1 - amt / 2 + vrng.range(0, amt)).getHex();
 
-  await stage("1. 地形");
+  await markStage("1. 地形");
   // ══ 1. 地形 ═══════════════════════════════════════════════════
   // 极坐标网格：城堡脚下 2m 一格，地平线附近几百米一格。
   {
@@ -1149,7 +1183,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     }
   }
 
-  await stage("2. 水面");
+  await markStage("2. 水面");
   // ══ 2. 水面 ═══════════════════════════════════════════════════
   // 一整片纯色的平面在画面里就是一桶蓝漆。按水深染顶点色：
   // 岸边浅绿松石、深处压深，轮廓自然就有了。水体是单层的，
@@ -1198,7 +1232,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     group.add(water);
   }
 
-  await stage("3. 远景山脉");
+  await markStage("3. 远景山脉");
   // ══ 3. 远景山脉 ═══════════════════════════════════════════════
   // 两层：近山有完整的山体（山脚林带、山腰裸岩、雪线随噪声起伏），
   // 远山只是一排被大气压平的剪影。只做一层的话，地平线永远是「一圈灰锥子」。
@@ -1323,7 +1357,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     setClass(CLS.ground);
   }
 
-  await stage("4. 瓦垄锥顶");
+  await markStage("4. 瓦垄锥顶");
   // ══ 4. 瓦垄锥顶 ═══════════════════════════════════════════════
   // 逐行明暗 + 每行一圈挑出的瓦沿。行差控制在 6% 以内——差多了就成糖果条纹。
   function addTiledRoof(B, x, z, y, r, h, color, rows = 10, seg = 26) {
@@ -1351,7 +1385,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     CUR_CLS = prev;
   }
 
-  await stage("5. 塔");
+  await markStage("5. 塔");
   // ══ 5. 塔 ═════════════════════════════════════════════════════
   function addTower(B, x, z, baseY, r, tiers, opts = {}) {
     const prev = CUR_CLS;
@@ -1404,7 +1438,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     return y;
   }
 
-  await stage("6. 民居");
+  await markStage("6. 民居");
   // ══ 6. 民居 ═══════════════════════════════════════════════════
   // 墙 + 双坡瓦顶 + 烟囱 + 两扇窗。窗向外凸 0.12，避免与墙面 z-fighting。
   function addHouse(B, x, z, y, ry, w, d, h, wallC, roofC) {
@@ -1450,7 +1484,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     CUR_CLS = prev;
   }
 
-  await stage("7. 丘顶城堡");
+  await markStage("7. 丘顶城堡");
   // ══ 7. 丘顶城堡 ═══════════════════════════════════════════════
   const WALL_R = 150;
   const WALL_H = 26;
@@ -1555,7 +1589,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     setClass(CLS.ground);
   }
 
-  await stage("7b. 城墙与院落：一放大就露馅的两块");
+  await markStage("7b. 城墙与院落：一放大就露馅的两块");
   // ══ 7b. 城墙与院落：一放大就露馅的两块 ════════════════════════
   // 远景靠剪影，近景靠密度。墙面原先是一圈光板，院子里是一块空草地——
   // 滚轮推近之后，这两个地方最先显出「模型没做完」。
@@ -1715,7 +1749,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     setClass(CLS.ground);
   }
 
-  await stage("7.5 院子草坪");
+  await markStage("7.5 院子草坪");
   // ══ 7.5 院子草坪 ═════════════════════════════════════════════
   // 城墙内的短草叶环带（72~141）。落地走路时镜头贴近地面，
   // 顶点色的「草皮」再细也只是纹理——草在风里动，只有真草叶给得了。
@@ -1766,7 +1800,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     // 理由与函数体去向见 yardGrass.js 末尾注。
   }
 
-  await stage("8. 大城门 + 上山路");
+  await markStage("8. 大城门 + 上山路");
   // ══ 8. 大城门 + 上山路 ═════════════════════════════════════════
   // 路从山脚盘上来，是「这地方有人住」最强的线索之一。
   {
@@ -1831,7 +1865,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     setClass(CLS.ground);
   }
 
-  await stage("9. 镇子");
+  await markStage("9. 镇子");
   // ══ 9. 镇子 ═══════════════════════════════════════════════════
   // 沿山坡与路旁铺 150 座民居。屋顶高低错落、颜色只取三种，
   // 统一色域才不会读成一堆彩色积木。
@@ -1872,7 +1906,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     group.add(finish(B, MAT.v, 0, null));
   }
 
-  await stage("10. 田埂与树篱");
+  await markStage("10. 田埂与树篱");
   // ══ 10. 田埂与树篱 ══════════════════════════════════════════════
   // 田块的颜色已经写进地形顶点色（见 fieldAt），这里只补「有厚度」的那一层：
   // 沿地界立矮树篱。飞机视角下树篱有影子、有起伏，拼布才不是一张贴图。
@@ -1995,7 +2029,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     group.add(m);
   }
 
-  await stage("10.5 土路");
+  await markStage("10.5 土路");
   // ══ 10.5 土路 ══════════════════════════════════════════════════
   // 从空中看，乡村的可读性有一半来自路网：田块是色块，路是把色块串起来的线，
   // 人的眼睛会顺着路把整片地读出「这里有人住」。
@@ -2125,7 +2159,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     group.add(m);
   }
 
-  await stage("10.6 山坡杂景");
+  await markStage("10.6 山坡杂景");
   // ══ 10.6 山坡杂景 ══════════════════════════════════════════════
   // 城堡脚下的坡面上撒灌木、石头与草垛。近景里这几百个小东西是
   // 「地面不是一张绿纸」的关键：它们有影子、有高低、有颜色差，
@@ -2191,7 +2225,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     group.add(m);
   }
 
-  await stage("11. 森林");
+  await markStage("11. 森林");
   // ══ 11. 森林 ══════════════════════════════════════════════════
   // 四种树模板，几千棵按簇播撒。
   // 树冠读成「一串绿气球」的原因是两处，分开治：
@@ -2492,7 +2526,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     group.add(finish(treeB, MAT.v, 1.006, outlineMat));
   }
 
-  await stage("12. 风车");
+  await markStage("12. 风车");
   // ══ 12. 风车 ══════════════════════════════════════════════════
   {
     setClass(CLS.stone);
@@ -2531,7 +2565,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     setClass(CLS.ground);
   }
 
-  await stage("13. 旗");
+  await markStage("13. 旗");
   // ══ 13. 旗 ════════════════════════════════════════════════════
   {
     const spots = [[0, keepTop + 2, 0, 1.25], [-150, KEEP_Y + 62, 0, 0.7], [150, KEEP_Y + 58, 0, 0.7]];
@@ -2548,7 +2582,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     }
   }
 
-  await stage("14. 湖边小屋与小码头");
+  await markStage("14. 湖边小屋与小码头");
   // ══ 14. 湖边小屋与小码头 ══════════════════════════════════════
   {
     const B = newBatch();
@@ -2567,7 +2601,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     group.add(finish(B, MAT.v, 0, null));
   }
 
-  await stage("12. 城堡庄园（Site C, 210°）");
+  await markStage("12. 城堡庄园（Site C, 210°）");
   // ══ 12. 城堡庄园（Site C, 210°）═══════════════════════════════
   const H = {
     newBatch, addGeo, addGeoVC, box, xf, cyl, coneGeo, archGeo, finish,
