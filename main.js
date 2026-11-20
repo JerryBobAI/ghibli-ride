@@ -117,22 +117,32 @@ if (MOBILE && 'wakeLock' in navigator) {
   let sentinel = null;
   let toldDenied = false;
   const acquire = async () => {
-    if (sentinel || document.visibilityState !== 'visible') return;
+    // 未激活的文档申请必被拒：先看可见性与焦点，别白打一趟日志。
+    if (sentinel || document.visibilityState !== 'visible' || !document.hasFocus()) return;
     try {
-      sentinel = await navigator.wakeLock.request('screen');
-      sentinel.addEventListener('release', () => { sentinel = null; });
+      const s = await navigator.wakeLock.request('screen');
+      sentinel = s;
+      s.addEventListener('release', () => { if (sentinel === s) sentinel = null; });
+      toldDenied = false;
       probe('wake-lock', { on: true });
     } catch (err) {
       sentinel = null;
-      if (!toldDenied) { toldDenied = true; probe('wake-lock-denied', { name: String(err?.name || err) }); }
+      if (!toldDenied) {
+        toldDenied = true;
+        probe('wake-lock-denied', {
+          name: String(err?.name || err), vis: document.visibilityState,
+          focus: document.hasFocus(),
+        });
+      }
     }
   };
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') acquire();
-  });
+  document.addEventListener('visibilitychange', acquire);
   // 没有用户手势的申请在 Safari 上更挑剔：启动时试一次，交互后再补一次。
   acquire();
   window.addEventListener('pointerdown', acquire, { passive: true });
+  // 看门狗：锁会被系统悄悄收走（真机实测拿到 4 秒后又没了，之后一直空着）。
+  // 每 8 秒补一次，后台回来 / 亮屏恢复 / 首帧前被拒都能自愈。
+  setInterval(acquire, 8000);
 }
 
 if (MOBILE) window.addEventListener('unload', () => {});
