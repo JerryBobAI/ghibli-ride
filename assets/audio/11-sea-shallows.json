@@ -1,0 +1,9 @@
+{
+  "prompt": "Fresh sunlit shallow-water fantasy score: bright felt piano and glassy marimba, airy shimmering pads, gentle harp arpeggios and celesta droplets, soft brushed shakers and light wave-like swells, no drums, wide open reverb, buoyant, clear and serene.",
+  "seed": 77431129,
+  "model": "medium + same-l",
+  "bpm": 76,
+  "duration_s": 118.5,
+  "post": "loudnorm -16 LUFS, loop xfade 1500ms, aac 96kbps, peak -1 dBFS",
+  "note": "取代 11-sea-drift：旧曲是梦幻深海（felt piano + 弱化弦乐 + 低频 drone），这段是清新的浅海日光。三条候选里按频谱质心挑的 v1(739Hz) —— v3 低频占 21.7% 太沉，v2 动态窄且整体偏轻。"
+}
