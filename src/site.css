@@ -1,4 +1,8 @@
 :root {
+  /* 整站只有一个深色世界：声明深色配色方案，iOS 主屏 Web App 的状态栏文字才会
+     走白字（默认按浅色页面给黑字，压在城堡夜景上就看不见了），
+     顺带把 WebView 自己的底板也刷成深色，露出来的边不再是白条。 */
+  color-scheme: dark;
   --bg: #08090c;
   --panel: #101218;
   --line: rgba(255, 255, 255, 0.09);
@@ -337,6 +341,9 @@ body.capture .hud { display: none !important; }
 }
 .splash-title {
   margin: 0;
+  /* 逐字「钻上来」的标题：颜色写死，别靠 .splash 的继承——这行是整页最亮的
+     一层字，压在夜空上必须是白的。 */
+  color: #fdf7ea;
   font-size: clamp(36px, 7.2vw, 78px);
   line-height: 1.12;
   font-weight: 500;

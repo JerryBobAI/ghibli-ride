@@ -6,7 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
-import { DofPass } from './dof.js?v=20261134a';
+import { DofPass } from './dof.js?v=20261169a';
 
 // Uchimura (Gran Turismo) filmic 曲线：高光滚降比 ACES 更「胶片」，
 // toe 段保留暗部层次，是这批项目共同的观感来源。
@@ -137,6 +137,11 @@ export function createPipeline(renderer, scene, camera, opts = {}) {
     film = {},
     dof = null, // { focus, aperture, maxblur }
     fxaa = true,
+    // 关掉 filmic 输出段（`?nofilm`）。不换掉 filmPass 对象、只置 enabled=false：
+    // main.js 的 applyClimate 每帧往 filmPass.uniforms 里写曝光/色阶，对象得还在；
+    // EffectComposer 每帧会把 renderToScreen 交给最后一个 enabled 的 pass，
+    // 所以禁用它之后 Bloom/FXAA 会自动接管贴屏，不用手动改。
+    filmOn = true,
     msaa = 0,
   } = opts;
 
@@ -201,6 +206,7 @@ export function createPipeline(renderer, scene, camera, opts = {}) {
   for (const [k, v] of Object.entries(film)) {
     if (filmPass.uniforms[k] !== undefined) filmPass.uniforms[k].value = v;
   }
+  filmPass.enabled = filmOn;
   filmPass.renderToScreen = true;
   composer.addPass(filmPass);
 

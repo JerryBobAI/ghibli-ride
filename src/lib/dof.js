@@ -31,12 +31,21 @@ const COC = /* glsl */ `
   uniform float uAperture;  // 每米失焦的 CoC（屏高比例）
   uniform float uMaxCoc;    // CoC 上限（屏高比例）
   uniform vec2 uRes;        // 全分辨率缓冲尺寸（设备像素）
+  uniform float uNear;
+  uniform float uFar;
 
   float maxCocPx() { return uMaxCoc * uRes.y; }
 
   float cocRadius(float invZ) {
     float z = invZ > 0.0 ? 1.0 / invZ : 1e9;
     return min(abs(z - uFocus) * uAperture, uMaxCoc) * uRes.y;
+  }
+
+  // 透视深度 → 视距离倒数（天空 = 0，等于无穷远）
+  float invZFromDepth(float d) {
+    if (d >= 0.99999) return 0.0;
+    float z = d * 2.0 - 1.0;
+    return (uFar + uNear - z * (uFar - uNear)) / (2.0 * uNear * uFar);
   }
 `;
 
@@ -45,19 +54,14 @@ const PACK_FRAG = /* glsl */ `
   varying vec2 vUv;
   uniform sampler2D tColor;
   uniform sampler2D tDepth;
-  uniform float uNear;
-  uniform float uFar;
+  ${COC}
 
   void main() {
-    float d = texture2D(tDepth, vUv).x;
-    float invZ = 0.0;
-    if (d < 0.99999) {
-      // 透视深度 → 正的视距离倒数
-      float z = d * 2.0 - 1.0;
-      invZ = (uFar + uNear - z * (uFar - uNear)) / (2.0 * uNear * uFar);
-    }
     // 天空（清空深度）存 0，等于无穷远，CoC 落在上限
-    gl_FragColor = vec4(texture2D(tColor, vUv).rgb, invZ);
+    // 注意：pack 是**半分辨率**（见 setSize 的说明），vUv 是全分辨率的归一化坐标，
+    // 采样 tColor/tDepth 时硬件自己按线性过滤缩小——这一步本来就是「缩一半」，
+    // 和 gather 半分辨率取色是同一件事，只是提前做了。
+    gl_FragColor = vec4(texture2D(tColor, vUv).rgb, invZFromDepth(texture2D(tDepth, vUv).x));
   }
 `;
 
@@ -153,8 +157,8 @@ const GATHER_FRAG = /* glsl */ `
 
   void main() {
     vec2 size = vec2(textureSize(tPack, 0));
-    // 半分辨率像素代表它覆盖的 2×2 的中心
-    vec2 uv = (min(floor(gl_FragCoord.xy) * 2.0 + 1.0, size - 1.0) + 0.5) / size;
+    // pack 与 gather 同为半分辨率，一个像素对一份，直接取中心
+    vec2 uv = (floor(gl_FragCoord.xy) + 0.5) / size;
     vec4 p0 = texture2D(tPack, uv);
     float c0 = cocRadius(p0.a);
     gl_FragColor = vec4(gather(uv, p0, c0, gl_FragCoord.xy), c0);
@@ -171,18 +175,19 @@ const GATHER_FRAG = /* glsl */ `
 const COMPOSITE_FRAG = /* glsl */ `
   precision highp float;
   varying vec2 vUv;
-  uniform sampler2D tColor;
-  uniform sampler2D tDof;  // 半分辨率：颜色 + r 通道塞当时用的 CoC
+  uniform sampler2D tColor;   // 全分辨率原图：合焦区直接用它，清晰度不受 pack 影响
+  uniform sampler2D tDof;     // 半分辨率：颜色 + r 通道塞当时用的 CoC
   uniform sampler2D tPack;
+  uniform sampler2D tDepth;
   uniform float uDpr;
   ${COC}
 
   void main() {
     float NEAR = 2.0 * uDpr;  // 以下原样返回（合焦区，鸟和羽毛）
     float FAR = 4.0 * uDpr;   // 以上全走半分辨率
-    vec4 p0 = texture2D(tPack, vUv);
-    float c0 = cocRadius(p0.a);
-    if (c0 <= NEAR) { gl_FragColor = vec4(p0.rgb, 1.0); return; }
+    vec3 base = texture2D(tColor, vUv).rgb;
+    float c0 = cocRadius(invZFromDepth(texture2D(tDepth, vUv).x));
+    if (c0 <= NEAR) { gl_FragColor = vec4(base, 1.0); return; }
     // 周围四个半分辨率 texel，按清晰度和我们的接近程度加权：
     // 糊掉的背景不会把鸟的硬边一起带进来
     ivec2 last = textureSize(tDof, 0) - 1;
@@ -198,7 +203,7 @@ const COMPOSITE_FRAG = /* glsl */ `
       soft += vec4(t.rgb, 1.0) * (b.x * b.y + 0.01) / (0.25 + d * d);
     }
     gl_FragColor = vec4(
-      mix(p0.rgb, soft.rgb / soft.a, smoothstep(NEAR, FAR, c0)), 1.0);
+      mix(base, soft.rgb / soft.a, smoothstep(NEAR, FAR, c0)), 1.0);
   }
 `;
 
@@ -260,6 +265,7 @@ export class DofPass extends Pass {
       tColor: { value: null },
       tDof: { value: this.dofRT.texture },
       tPack: { value: this.packRT.texture },
+      tDepth: { value: null },
     });
 
     this.quad = new FullScreenQuad(this.packMat);
@@ -269,16 +275,24 @@ export class DofPass extends Pass {
     this.width = width;
     this.height = height;
     const dpr = this.renderer.getPixelRatio();
-    const tile = Math.max(4, Math.round(this.tilePx * dpr));
-    this.uniforms.uTile.value = tile;
     this.uniforms.uDpr.value = dpr;
     this.uniforms.uRes.value.set(width, height);
     this.uniforms.uTexel.value.set(1 / width, 1 / height);
 
-    this.packRT.setSize(width, height);
+    // pack 以前是全分辨率，是这条链里最贵的一步：每帧往 5.8MP 的
+    // HalfFloat RGBA 写一遍（3200×1826 下 47MB/帧、60fps 就是 2.8GB/s 的
+    // 纯带宽），而它产出的东西**只在 gather 里被半分辨率地取色**，tile 也只
+    // 需要它的 invZ 范围。降到半分辨率后采样量少四分之三，观感上唯一的差别
+    // 是半分辨率点采样丢掉了全分辨率的高频细节——那部分本来就要被虚化糊掉。
+    // 合焦区不受影响：composite 的 NEAR 分支走的是 tColor 原图（见下）。
+    this.packRT.setSize(Math.ceil(width / 2), Math.ceil(height / 2));
     this.dofRT.setSize(Math.ceil(width / 2), Math.ceil(height / 2));
-    const tw = Math.max(1, Math.ceil(width / tile));
-    const th = Math.max(1, Math.ceil(height / tile));
+    // uTile 从此以 **pack 像素**为单位（= 设备像素的一半）
+    const tile = Math.max(2, Math.round(this.tilePx * dpr / 2));
+    this.uniforms.uTile.value = tile;
+    const pw = Math.ceil(width / 2), ph = Math.ceil(height / 2);
+    const tw = Math.max(1, Math.ceil(pw / tile));
+    const th = Math.max(1, Math.ceil(ph / tile));
     this.tileRT.setSize(tw, th);
     this.tileDilateRT.setSize(tw, th);
   }
@@ -296,6 +310,7 @@ export class DofPass extends Pass {
     this.packMat.uniforms.tColor.value = readBuffer.texture;
     this.packMat.uniforms.tDepth.value = readBuffer.depthTexture;
     this.compMat.uniforms.tColor.value = readBuffer.texture;
+    this.compMat.uniforms.tDepth.value = readBuffer.depthTexture;
 
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261136g';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261171a';
 // 键盘只有一个入口（见 src/lib/keybus.js）：这里只按优先级注册，不再各自监听。
 import { onKeydown, LAYER } from './src/lib/keybus.js?v=20261119b';
 import { createPause } from './src/lib/pause.js?v=20261119d';
@@ -10,10 +10,10 @@ import { watchCanvas } from './src/lib/canvas-watch.js?v=20261119b';
 // 开场模式选择 / 首次引导 / 飞行日志与护照（2026-11-19）
 import { createIntro } from './src/lib/intro.js?v=20261119b';
 import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
-import { createJournalUI } from './src/lib/journal-ui.js?v=20261119d';
+import { createJournalUI } from './src/lib/journal-ui.js?v=20261141b';
 import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119b';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261142a';
+import { buildWorld } from './world.js?v=20261175a';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -26,7 +26,7 @@ import { createWeatherFX } from './weather-fx.js?v=20261125e';
 // 飞行世界的静态图**：只有 ?sea 分支里才动态 import。转场模块仍静态——飞行
 // 世界在构建期就要查 `consumeTransition()`（上浮回来要接满屏遮罩），它只有
 // 12KB 且纯 DOM，早点加载反而省一次瀑布。
-import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261118d';
+import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261119a';
 // 琴房书桌（popup-books 书房的入口）：只要 site 坐标和交互半径，纯数据
 // 模块直接 import，不经过 world.estate（那要到构建完才有）。
 import { BOOK_DESK, SITE_CENTER } from './estate-data.js?v=20261135d';
@@ -81,14 +81,32 @@ const MOBILE = Q_OVERRIDE
   ? Q_OVERRIDE === 'mobile'
   : (matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints || 0) > 0);
 
+// 渲染像素比：手机 1.5、桌面 2，不降不升（治理器 cap === min 即锁死）。
+// 2026-11-20 真机对照改的档：393×695 的 iPhone 视口按 dpr 减半后
+//   dpr2 → 786×1390（1.09MP）  重景 57ms / 轻景 36ms
+//   dpr1 → 393×695（0.27MP）   重景 45ms / 轻景 26ms
+// 1.5 是这两点之间的折中（0.62MP）：像素砍 44%，重景区约回到 50ms。
+// 再往下 1.25 在 393pt 宽的屏上已经能看出软，而重景区仍到不了 33ms——
+// 拿观感换的那点帧率不值。
+// 录制时 pinRecQuality 钉的就是这个数，预览与成片分辨率始终是同一个。
+//
+// 桌面 2 → 1.75（2026-11-20 晚）：DPR 2 在 Retina 上要画 500 万~770 万像素，
+// 每帧还要过 DOF 五个全屏 pass + 泛光 + 调色，GPU 长时间拉在高频——用户反馈
+// 「开了一会风扇就呼呼响」。1.75 线性分辨率降 12.5%、填充率降 23%，在 Retina
+// 密度上肉眼几乎分辨不出，功率却是实打实的一档。`?dpr=2` 可回满档对照。
+const QUALITY_DPR = MOBILE ? Math.min(DPR, 1.5) : Math.min(DPR, 1.75);
+
 // ── 退出 bfcache（只挂手机）──────────────────────────────────────
 // 两个世界都是几百 MB 级的页面（天空约 440MB 堆、海底约 180MB 顶点缓冲），
 // 而 iOS Safari 会把离开的整页塞进页面缓存：出海 → 再入海时，上一份海底
 // 连同上下文还占着内存，新一页构建到一半就被系统回收——画布黑掉，而且
-// three 不会自己重建资源，只能重进。有 unload 监听的页面不进 bfcache，
-// 跳转即释放；真被恢复出来（pageshow.persisted）也只当一次干净重建。
-// 桌面不挂：内存宽裕，而且 Chrome 对 unload 有权限策略，挂了每次加载都
-// 往控制台留一条 violation。
+// three 不会自己重建资源，只能重进；真被恢复出来（pageshow.persisted）也
+// 只当一次干净重建。
+// **unload 监听已经不管用了**（2026-11-19 真机实测）：挂了这个监听，iPhone
+// 上 pagehide 的 persisted 仍然是 true——这一页照样被塞进页面缓存，连带
+// 几百 MB 的堆。真正的解法在跳转那一侧：用 location.replace 让引擎没有可
+// 缓存的历史项（见 jumpTo）。监听留着只是给还可能认它的引擎，桌面不挂：
+// 内存宽裕，而且 Chrome 对 unload 有权限策略，挂了每次加载都留一条 violation。
 // ── 真机排障口 ────────────────────────────────────────────────────
 // 预览服务器上有一个 /__probe（tools/serve.mjs 把它追加进日志），页面用
 // sendBeacon 把关键状态打过去。发布站没有这个端点，请求 404，这里静默吞掉。
@@ -103,6 +121,44 @@ const probe = (tag, extra = {}) => {
     else fetch('/__probe', { method: 'POST', body: msg, keepalive: true }).catch(() => {});
   } catch { /* 没有端点就算了 */ }
 };
+
+// ── 屏幕常亮（只挂手机）──────────────────────────────────────────
+// 飞行游戏看的就是画面，熄屏等于把一次飞行掐断——真机实测默认「自动锁定」
+// 一两分钟就锁，遥测窗口也跟着断档。iOS 16.4 起有 Screen Wake Lock，但
+// **低电量模式下系统会直接拒绝**，所以拿不到锁要在日志里留一条：它同时也是
+// 一个环境探针（机身不热却掉帧，先看这条有没有被拒）。
+// 切后台时系统强制释放锁，回前台必须重新申请。
+if (MOBILE && 'wakeLock' in navigator) {
+  let sentinel = null;
+  let toldDenied = false;
+  const acquire = async () => {
+    // 未激活的文档申请必被拒：先看可见性与焦点，别白打一趟日志。
+    if (sentinel || document.visibilityState !== 'visible' || !document.hasFocus()) return;
+    try {
+      const s = await navigator.wakeLock.request('screen');
+      sentinel = s;
+      s.addEventListener('release', () => { if (sentinel === s) sentinel = null; });
+      toldDenied = false;
+      probe('wake-lock', { on: true });
+    } catch (err) {
+      sentinel = null;
+      if (!toldDenied) {
+        toldDenied = true;
+        probe('wake-lock-denied', {
+          name: String(err?.name || err), vis: document.visibilityState,
+          focus: document.hasFocus(),
+        });
+      }
+    }
+  };
+  document.addEventListener('visibilitychange', acquire);
+  // 没有用户手势的申请在 Safari 上更挑剔：启动时试一次，交互后再补一次。
+  acquire();
+  window.addEventListener('pointerdown', acquire, { passive: true });
+  // 看门狗：锁会被系统悄悄收走（真机实测拿到 4 秒后又没了，之后一直空着）。
+  // 每 8 秒补一次，后台回来 / 亮屏恢复 / 首帧前被拒都能自愈。
+  setInterval(acquire, 8000);
+}
 
 if (MOBILE) window.addEventListener('unload', () => {});
 window.addEventListener('pageshow', (e) => {
@@ -161,22 +217,29 @@ boot(
     // 桌面：锁死像素比（cap === min 时治理器既不降也不升）。
     // 默认治理器会在帧时长临界点上「降 15% → 变快 → 150 帧后升 8% → 又慢」
     // 地来回横跳，而每次改像素比都要重建 composer 的 render target，
-    // 画面上就是一闪一闪。这景的瓶颈是着色器量，降分辨率救不回帧率，
-    // 只会把边缘锯齿抖给眼睛看——宁可帧率稍低，也要画面不抖。
+    // 画面上就是一闪一闪。宁可一档定死，也要画面不抖。
     //
-    // 手机：曾经是「从原生 3× 起跑、只降不升」。真机实测这条路两头亏——
-    // 一头是闪：3 → 2.5 → 2.1 → 1.8 → 1.5 连降四档，每档都要重建整条后处理
-    // render target，画面上就是「刚进去闪黑几下」（用户反馈原话），降完锁死
-    // 才停；另一头是白降：同一台 iPhone 上 1.5×（0.61MP）14.7fps、2×（1.34MP）
-    // 13.2fps，像素 ×2.2 帧率只掉 10%——瓶颈是场景本身和 iOS 捕获/编码通路，
-    // 不是像素填充。用一半分辨率换 10% 帧率，还赔四次闪黑，不值。
-    // 现在跟桌面同一套：锁 min(DPR, 2)，不降不升。这也正好等于录制钉的值
-    // （见 pinRecQuality），预览与成片分辨率从此永远是同一个数。
-    quality: { cap: Math.min(DPR, 2), min: Math.min(DPR, 2) },
+    // 手机：曾经是「从原生 3× 起跑、只降不升」。那条路两头亏——一头是闪：
+    // 3 → 2.5 → 2.1 → 1.8 → 1.5 连降四档，每档都要重建整条后处理 render
+    // target，画面上就是「刚进去闪黑几下」（用户反馈原话）；另一头当时量到的
+    // 是「像素减半帧率只掉 10%」，据此判定填充率不是杠杆。
+    // **2026-11-20 真机复测推翻了后半条**：同一台 iPhone、同一航线，
+    // dpr2→1 是 57→45ms（重景）/ 36→26ms（轻景），改善 20–30%，填充率是实打实的
+    // 一格杠杆。那次的数字对应旧场景与旧测法，无从复核，以这次为准。
+    // 现在跟桌面同一套：锁死 QUALITY_DPR（手机 1.5 / 桌面 2），不降不升，
+    // 也正好等于录制钉的值（见 pinRecQuality），预览与成片永远是同一个分辨率。
+    // `?dpr=` 覆盖：真机单变量对照用（`?dpr=1` 是 1/4 像素）。
+    quality: {
+      cap: Number(new URLSearchParams(location.search).get('dpr')) || QUALITY_DPR,
+      min: Number(new URLSearchParams(location.search).get('dpr')) || QUALITY_DPR,
+    },
     // 自适应锁帧（移动端）：冷机 60、热了在 15~25 之间抖。持续低帧 3 秒就把
     // 上限钉在 30——帧间隔翻倍，GPU 有了空转间隙，发热慢一档，抖动消失。
     // 桌面不传，交给 vsync。判定细节与理由见 src/lib/boot.js 的 frameCapWatch。
-    frameCap: MOBILE ? { minFps: 24, holdSec: 3, warmupSec: 4, capFps: 30 } : null,
+    // `?nocap` 关掉锁帧，只给真机单变量对照用：锁一旦生效就把 33ms 以下的
+    // 读数全挡住，分不清「真算得慢」还是「锁住了」。
+    frameCap: MOBILE && !new URLSearchParams(location.search).has('nocap')
+      ? { minFps: 24, holdSec: 3, warmupSec: 4, capFps: 30 } : null,
     pipeline: {
       // 平涂画面里 bloom 一开就糖了，只留一点点给太阳和云的高光。
       // 阈值压到 1.28、强度抬到 0.19：日盘（6.0）和云边的暖光才能晕开一圈，
@@ -195,7 +258,7 @@ boot(
       // 手机仍关着，但理由变了：新实现（src/lib/dof.js）直接吃主缓冲的深度，
       // 不再像 BokehPass 那样把整个场景重渲一遍，成本从「按场景复杂度二倍」
       // 降到 4 个全屏 pass。要不要在真机上开，等实测帧率再定。
-      dof: MOBILE ? null : { focus: 42, aperture: 3.6e-6, maxblur: 0.0038, taps: 48 },
+      dof: MOBILE || new URLSearchParams(location.search).has('nodof') ? null : { focus: 42, aperture: 3.6e-6, maxblur: 0.0038, taps: 48 },
       // 4× MSAA 试过：和 FXAA 叠在一起反而更软（FXAA 在解析后的图上再抹一遍），
       // 只开 MSAA 关 FXAA 又和原来肉眼无法区分——代价是这几张 HDR target 的
       // 带宽和显存 ×4。没有可见收益，不留。
@@ -217,7 +280,13 @@ boot(
       if (sea) u.searchParams.set('sea', '1');
       else u.searchParams.delete('sea');
       u.hash = '';
-      location.href = u.href;
+      // replace 而不是 href：href 会给这一页留一条历史项，WebKit 于是把整页
+      // 塞进页面缓存——真机实测 pagehide 的 persisted 是 true（unload 监听
+      // 那套老办法在现在的 WebKit 上已经不拦了）。被缓存的那份连同几百 MB
+      // 的堆一起留在标签里，第二次回天空时基线翻倍，进程直接被系统杀掉。
+      // 两个世界本来就是单程票，没有「返回上一页」这个操作，替换历史项
+      // 既符合语义，也让引擎没有可缓存的目标。
+      location.replace(u.href);
       // 跳转真被拦下（少见）时别把按钮永久锁死
       setTimeout(() => { jumping = false; }, 2500);
     };
@@ -272,6 +341,7 @@ boot(
       // 动态加载珊瑚海（见文件头的说明）。遮罩已经铺上了，这次 fetch 与
       // 世界构建是先后而非并行——但只在 ?sea 页面付出，飞行世界整袋不受影响。
       let sea;
+      let seaAudio = null;
       try {
         const { createSeaWorld } = await import('./underwater/index.js?v=20261118k');
         sea = createSeaWorld({
@@ -280,6 +350,11 @@ boot(
           onStage: (label, frac) => tr.setStage(label, 0.02 + frac * 0.94),
         });
         await sea.build();
+        // 珊瑚海自己的声场（见 underwater/audio.js）。天空那套配乐随整页
+        // 跳转一起结束，海底不该是静音的——这里换一张「更厚、更远」的图。
+        const { createSeaAudio } = await import('./underwater/audio.js?v=20261119d');
+        seaAudio = createSeaAudio();
+        window.__seaAudio = seaAudio;   // 真机 QA：ctx.state / muted 一眼可见
       } catch (err) {
         // 遮罩 z-index 200 会盖住 boot 的 fallback（60）：真失败时先拆掉它再抛，
         // 让 boot 的「这台设备暂时跑不动」露出按钮，而不是永远停在转场上。
@@ -333,11 +408,19 @@ boot(
         // instant 满屏接上，看到的就是「上滑到白条刚露头就卡住」。
         // 到位后跳过去，两边都是满屏静帧，接力是无缝的。
         const lead = matchMedia('(prefers-reduced-motion: reduce)').matches ? 520 : 1160;
+        // 和天空侧同一条纪律：声音跟着遮罩一起走。这里先把配乐和环境音
+        // 在 lead 毫秒内淡到 0，到点再 dispose——否则 dispose 的 0.9s 淡出
+        // 只走了 0.24s 就被跳转打断，等于没有。
+        try { seaAudio?.fadeOut?.(lead); } catch { /* 还没起播 */ }
+        // 标记「这一页是上浮回来的」：天空那侧据此把配乐淡入放长一点。
+        // sessionStorage 跨整页跳转，消费方读完即删。
+        try { sessionStorage.setItem('ghibli:return', '1'); } catch { /* 隐私模式 */ }
         setTimeout(() => {
           // 与天空侧 releaseWorld 同一理由：这一页的 178MB 顶点缓冲和上下文
           // 不能跟着 bfcache 留在内存里，否则下一次入海就是两份海底一起算。
           leaving = true;
           try { renderer.setAnimationLoop(null); } catch { /* 已停 */ }
+          try { seaAudio?.dispose(0.15); } catch { /* 已关 */ }
           try { sea.dispose(); } catch { /* 拆到一半也行 */ }
           try { renderer.forceContextLoss?.(); } catch { /* 无扩展 */ }
           try { renderer.domElement.width = 0; renderer.domElement.height = 0; } catch { /* 无所谓 */ }
@@ -366,7 +449,7 @@ boot(
       return {
         update: (t, dt) => { lastT = t; sea.update(t, dt); },
         resize: (w, h) => sea.resize(w, h),
-        dispose: () => sea.dispose(),
+        dispose: () => { try { seaAudio?.dispose(); } catch { /* 已关 */ } sea.dispose(); },
       };
     }
 
@@ -411,6 +494,10 @@ boot(
       tr.show();
       tr.setStage('正在下潜', 0.14);
       markTransition('in');
+      // 这一页的配乐/风声跟着遮罩一起走：1.1s 内淡到 0，别在跳转那一刻
+      // 被文档卸载硬切断（听感上是「咔」一声）。跳转排在 1.16s，
+      // 两者刚好对齐——淡出走完，页面才换。
+      try { window.__bgm?.fadeOut?.(1100); } catch { /* 没起播过 */ }
       // 同「浮出水面」：等遮罩滑到位（1.05s + 起跑的双 rAF）再跳，别把动画
       // 从中间切断。水下的构建比天空短，落地页这一段由它自己的遮罩接着。
       const lead = matchMedia('(prefers-reduced-motion: reduce)').matches ? 520 : 1160;
@@ -456,9 +543,30 @@ boot(
         probe('sky-hb', {
           ready: window.__ready === true, vis: document.visibilityState, heap, lost,
           win: `${innerWidth}x${innerHeight}`, scale: window.visualViewport?.scale ?? null,
+          // clientWidth 和 innerWidth 的差就是「布局视口被挤窄了」的证据
+          // （横屏信里出现 177px 白边那次）。两个数一起报才分得清是缩放还是布局。
+          client: `${document.documentElement.clientWidth}x${document.documentElement.clientHeight}`,
         });
       }, 1000);
       setTimeout(() => clearInterval(hb), 60000);
+      // 横屏的「不是全屏」只在旋转之后才看得见，而心跳窗口只有 60 秒。
+      // 旋转随时随地可能发生，这里单挂一条：横屏下 win 是 852 还是 735，
+      // 一眼就能分清是安全区把布局视口挤窄了（cover 没生效），还是别的原因。
+      addEventListener('orientationchange', () => setTimeout(() => probe('sky-orient', {
+        orient: screen.orientation?.type || '',
+        win: `${innerWidth}x${innerHeight}`,
+        client: `${document.documentElement.clientWidth}x${document.documentElement.clientHeight}`,
+        scale: window.visualViewport?.scale ?? null,
+        insets: (() => {
+          const d = document.createElement('div');
+          d.style.cssText = 'position:fixed;top:0;left:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);';
+          document.body.appendChild(d);
+          const cs = getComputedStyle(d);
+          const out = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].join(',');
+          d.remove();
+          return out;
+        })(),
+      }), 400));
       // 崩溃前的最后一句：正常的页面关闭会先发 pagehide；进程被杀不会。
       // persisted=true 就是「这一页被塞进页面缓存了」——那意味着它的整份堆
       // 还压在内存里，下一次落地要跟它一起算。
@@ -494,19 +602,15 @@ boot(
         // 构建期间上下文就被回收了：重试页已经接管，别用「已就绪」把它盖掉
         if (skyLost) return;
         probe('sky-ready', { waited: Math.round(performance.now() - tUp), byTimeout: !done });
-        // 就绪后不自动推走：这一下点击是必需的，它是唯一能把启动页的
-        // AudioContext 合法建起来的手势（风 + 琶音全在启动页的 IIFE 里）。
-        // 视觉上完全看不出启动页存在——那一页的 .splash 被 head 的
-        // splash-hold 藏了，只在背后等着被点醒。
-        up.markReady('天空已就绪 · 轻触继续');
-        up.onTap(() => {
-          probe('sky-tap');
-          window.__splash?.dismiss?.();
-          // 启动页正常情况下会自己补 started；这里先补上，HUD 才不会被
-          // `body:not(.started)` 的 opacity:0 压着等它那 1.6s 收尾动画。
-          document.body.classList.add('started');
-          up.exit();
-        });
+        // 就绪直接放行，不再用「轻触继续」把整局游戏挡在一颗按钮后面。
+        // 平台边界没变：跨页之后新文档没有用户激活，带声的 AudioContext
+        // 必须等一次手势——但那个手势不必是专门点遮罩，转头、加速、任何
+        // 一次触摸都算（配乐/环境音在 main.js 里挂的就是窗口级捕获监听）。
+        // 遮罩多挡的那一下只是延迟开玩，换不来更多声音。
+        if (window.__splash?.reveal) window.__splash.reveal();
+        else document.body.classList.add('started');
+        probe('sky-auto-reveal');
+        up.exit();
       };
       requestAnimationFrame(waitReady);
     }
@@ -518,7 +622,18 @@ boot(
     // 落在地上的影子本来就看不出来，旗帜影子掉到 4Hz 也读不出抖动。
     // `?shadowsync` 恢复逐帧（真机单变量对照用）。
     const SHADOW_EVERY = MOBILE && !new URLSearchParams(location.search).has('shadowsync') ? 3 : 1;
+    // 远处的阴影节拍：阴影相机固定罩着以世界原点为中心、±900m 的盒子。
+    // 航线在 1.6~1.9km 上绕行，鸟离盒子越远，盒里的树影在画面上越小——
+    // 1.5km 外一株二十米高的树，影子只有一两个像素，可这一刷仍要把
+    // **230 万面**完整重画进 shadow map（实测单帧 133 draw call / 2.29M 面）。
+    // 所以离盒 1.5km 外加宽到 12 帧一刷，回城立即恢复 3 帧；1200/1500 的
+    // 回差防止在边界上每帧来回切。切换那一下强制刷一次，落地不会带着旧影。
+    const SHADOW_FAR_EVERY = 12;
+    // `?shadowfar` 关掉这一档，回到固定节拍——真机上做单变量对照用。
+    const shadowFarGate = SHADOW_EVERY > 1 && !new URLSearchParams(location.search).has('shadowfar');
     let shadowTick = 0;
+    let shadowEvery = SHADOW_EVERY;
+    let shadowNear = true;
     if (SHADOW_EVERY > 1) {
       renderer.shadowMap.autoUpdate = false;
       renderer.shadowMap.needsUpdate = true;   // 首帧必须先刷一次，否则头三帧无影
@@ -559,10 +674,14 @@ boot(
     let afterRender = null;
     // 首次出图也报一句：页面初始化整段是同步的，能走到这里说明模块顶层跑完了。
     let firstFrameProbe = false;
+    // 预热期的渲染不算「首帧」：画的是半份场景，读数没有意义，
+    // 画布体检也会把「只有天空球」的那几帧当嫌疑犯。
+    let warming = false;
     const _pipeRender = ctx.pipeline.render.bind(ctx.pipeline);
     ctx.pipeline.render = (dt) => {
-      if (!firstFrameProbe) { firstFrameProbe = true; probe('sky-stage', { s: 'first-frame' }); }
-      _pipeRender(dt); afterRender?.(); skyWatch.frame();
+      if (!warming && !firstFrameProbe) { firstFrameProbe = true; probe('sky-stage', { s: 'first-frame' }); }
+      _pipeRender(dt); afterRender?.();
+      if (!warming) skyWatch.frame();
     };
     // 成片调色的入口（applyClimate 每帧往里写）
     const filmU = ctx.pipeline.uniforms;
@@ -1264,13 +1383,75 @@ boot(
       // 院子草：手机上撮数砍半——实测这一份草单帧 6.8M 三角，占整帧四成，
       // 而飞行时单根草叶不足一个像素。?nograss 是给真机测成本用的开关。
       grassClumps: MOBILE ? 225000 : undefined,
+      // 树冠细分：手机 0（20 面/瓣），桌面 1（80 面/瓣）。手机一冠不足一个
+      // 指甲盖，棱角看不见；桌面看得清剪影，用户明确要求「Mac 上树要圆」。
+      // 两边 RNG 抽取次数都是 240（crownGeo 里补位到 det=1 的顶点数），
+      // 所以世界布局逐棵一致，换的只有面数。
+      treeDet: MOBILE ? 0 : 1,
       noGrass,
       // 真机排障：整段构建是同步的，心跳插不进来；每段开始报一次，
       // 进程被杀时日志就停在最后那句（见 world.js 的 onStage 说明）。
       onStage: (s) => probe('sky-stage', { s }),
     });
     probe('sky-stage', { s: 'world-done' });
+
+    // ── 分帧预热：把「第一帧」拆成 N 帧 ────────────────────────────
+    // 真机上进程被杀的位置固定在 first-frame 之后：那一帧要同时编译全部着色器、
+    // 上传一百多 MB 顶点缓冲。冷启动扛得住，同一标签里第二次回天空就扛不住——
+    // 基线本来就高，再叠一次这样的尖峰，Safari 直接把标签杀掉。
+    // 把场景里的可见网格轮流显示、一帧只画一份：编译和上传摊到 N 帧，单帧峰值
+    // 只剩 1/N。遮罩此刻还盖着屏幕（下潜/上浮那条渐变，或启动页），看不出差别。
+    // capture（?shot 截图）不预热：截图要的是确定的一帧，不需要启动耗时。
+    if (MOBILE && !isCapture) {
+      const leaves = [];
+      scene.traverse((o) => {
+        // 只切叶子：父节点的 visible 会连子节点一起藏，切父节点分不出份数
+        if (o.visible && (o.isMesh || o.isPoints || o.isLine)) leaves.push(o);
+      });
+      // 每份至少 20 个：份数越多单帧峰值越低，代价只是每帧的固定开销
+      // （后处理整条链，手机上约 10ms）多几次。
+      const WARM_N = Math.min(8, Math.floor(leaves.length / 20));
+      if (WARM_N > 1) {
+        warming = true;
+        for (let k = 0; k < WARM_N; k++) {
+          leaves.forEach((o, i) => { o.visible = i % WARM_N === k; });
+          probe('sky-stage', { s: `warm-${k + 1}/${WARM_N}` });
+          ctx.pipeline.render(0);
+          // 让出一帧再画下一份：合成器出一次画面，GPU 命令队列也排空一次。
+          // 不然 N 次绘制的命令会攒在同一个提交里，峰值一点没摊开。
+          // 必须带上定时器兜底：页面被切到后台时 rAF 直接停派（切走那一刻
+          // 正卡在预热里，这个 await 就永远不 resolve——整段构建挂在半路，
+          // 回到前台才继续）。定时器在后台只是降频，不会停。
+          await new Promise((r) => {
+            const t = setTimeout(r, 200);
+            requestAnimationFrame(() => { clearTimeout(t); r(); });
+          });
+        }
+        leaves.forEach((o) => { o.visible = true; });
+        // 阴影图只跟着第一份刷过：整帧复算一次，reveal 那一帧才有全场的影子。
+        // 正常模式下 shadowMap.autoUpdate 是关的（见上面的降频），不补这一下
+        // 就得等到下一次 needsUpdate，头几秒的阴影是残缺的。
+        renderer.shadowMap.needsUpdate = true;
+        ctx.pipeline.render(0);
+        warming = false;
+      }
+    }
+
     const castle = world.group;
+    // `?hide=` 诊断：按构建阶段 kind 隐藏（逗号分隔、子串匹配）。
+    // 例：`?hide=trees` / `?hide=castle` / `?hide=trees,castle`。
+    // 隐藏同时生效在阴影 pass（castShadow 的对象也不画），所以量到的是
+    // 「几何 + 阴影 + 填充」的总和——正是真机上想知道的那个数。
+    {
+      const list = (new URLSearchParams(location.search).get('hide') || '')
+        .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+      if (list.length) {
+        castle.traverse((o) => {
+          const k = o.userData?.kind || '';
+          if (k && list.some((h) => k.includes(h))) o.visible = false;
+        });
+      }
+    }
     // 院子草：高空巡航时整片草都塌成退化三角形，可以直接不画。
     // 用 let：设置面板开启时才现场建（world.ensureYardGrass），要能换引用。
     let yardGrass = world.yardGrass;
@@ -1464,7 +1645,10 @@ boot(
     // 等值面把相邻的瓣**融成一条连续曲面**，轮廓才会出现积云那种
     // 「团块连着团块」的起伏和凹口。
     // MarchingCubes 输出的是归一化立方体（±0.5）里的曲面，取出来按目标尺寸缩放。
-    const MC_RES = 68;
+    // 68 → 56：面数按 res² 走，云从 0.55M 降到 ~0.37M。云的轮廓在这个尺寸下
+    // 本来就是软边色块，56 的等值面在画面里仍是圆的；再往下（48）凹口开始
+    // 变成直角块，就不像积云了。
+    const MC_RES = 56;
     const _mcMat = new THREE.MeshBasicMaterial(); // 只为满足构造签名，从不参与渲染
     let _mc = null;
     const getMC = () => {
@@ -6646,7 +6830,7 @@ boot(
       const gov = window.__demo?.governor;
       recQualitySave = gov?.dpr || renderer.getPixelRatio();
       gov?.lock?.();
-      const want = Math.min(DPR, 2);
+      const want = QUALITY_DPR;
       if (Math.abs(renderer.getPixelRatio() - want) > 1e-3) {
         renderer.setPixelRatio(want);
         renderer.__onPixelRatioChange?.();
@@ -6815,6 +6999,15 @@ boot(
         }
       };
       recorder.start(1000);
+      // 开录就把挡画面的面板收起来：不管入口是「开始录屏」按钮还是键盘 P P，
+      // 录的都是画布，面板留在上面等于把设置页录进成片。路线录制在
+      // startRouteCapture 里先收过一次，这里是同一个动作的第二道保险。
+      window.__settings?.toggle?.(false);
+      {
+        const cp = document.getElementById('climate-panel');
+        if (cp) cp.hidden = true;
+        document.getElementById('climate-btn')?.setAttribute('aria-expanded', 'false');
+      }
       recT0 = performance.now();
       recFrames = 0; recFps = 0;
       recTick();
@@ -8670,7 +8863,19 @@ boot(
       // 阴影图按节拍刷新（autoUpdate 已在建场景时关掉）。截图必须逐帧都刷：
       // 出片是「状态 = t 的纯函数」，不能带着上一帧的影子。
       if (SHADOW_EVERY > 1) {
-        renderer.shadowMap.needsUpdate = isCapture || (shadowTick++ % SHADOW_EVERY) === 0;
+        const r2 = bird.position.x * bird.position.x + bird.position.z * bird.position.z;
+        if (shadowFarGate) {
+          if (shadowNear && r2 > 1500 * 1500) {
+            shadowNear = false; shadowEvery = SHADOW_FAR_EVERY; shadowTick = 0;
+          } else if (!shadowNear && r2 < 1200 * 1200) {
+            shadowNear = true; shadowEvery = SHADOW_EVERY; shadowTick = 0;
+          }
+        }
+        // 遥测要读这两个数（见 src/lib/perf-telemetry.js）：真机日志里
+        // 直接看得到「这一窗是 3 帧一刷还是 12 帧一刷、当时飞在半径多少」。
+        const perf = window.__perf;
+        if (perf) { perf.shadowEvery = shadowEvery; perf.birdR = Math.round(Math.sqrt(r2)); }
+        renderer.shadowMap.needsUpdate = isCapture || (shadowTick++ % shadowEvery) === 0;
       }
       // 起降/落地段的速度由航线独占，这里只给环境音一个「慢下来了」的近似值；
       // 空中每帧由下面的 vDrv 覆盖。
@@ -10827,7 +11032,9 @@ boot(
     const journalUI = createJournalUI({ journal });
     const tracker = createTracker(journal, {
       places,
-      onLand: (out) => { journalUI.showLanding(out); journalUI.refresh(); },
+      // 降落不再自动弹结算卡：飞行是连续的事，卡片一弹就挡在画面前。
+      // 记录照旧跑，想回看去设置 → 存档 → 今日点那一趟（见 journal-ui.js）。
+      onLand: () => { journalUI.refresh(); },
     });
 
     // ?shot / ?nosplash / ?route / ?ring / ?pose 都是脚本与 QA 路径：
@@ -11487,6 +11694,17 @@ boot(
   // ?sea 是另一个世界，这块整个跳过：<audio> 元素是 index.html 里的公共节点，
   // 没有这一道判断，潜水下去第一次点画面就会把飞行 BGM 拉起来（want 默认 true）。
   const isSea = new URLSearchParams(location.search).has('sea');
+  // 从海底上浮回来的这一页（水下跳转前埋的标记，读完即删）：配乐的淡入
+  // 放长到 1.6s。跳转把耳朵清空过一次，回来时声音应该是「浮上来」而不是
+  // 「啪一下打开」。
+  const RETURNING = (() => {
+    try {
+      const k = 'ghibli:return';
+      const v = sessionStorage.getItem(k) === '1';
+      sessionStorage.removeItem(k);
+      return v;
+    } catch { return false; }
+  })();
 
   if (el && !isCapture && !isSea) {
     // iOS Safari 的 <audio>.volume 是只读的：赋值不报错，播放音量却不跟着变，
@@ -11581,6 +11799,7 @@ boot(
       hold: holdBgm,
       release: releaseBgm,
       get held() { return held; },
+      get returning() { return RETURNING; },   // QA：这一页是不是从海底回来的
     };
     // 每个 <audio> 一条独立的淡变：BGM 和起降 cue 会同时淡，共用一个 raf
     // 句柄时后启动的会把先启动的 cancel 掉，音量就停在半路。
@@ -11637,18 +11856,30 @@ boot(
     // 之前就已经发出去了——异步的是「等它成功」，不是调用本身。
     // floor：用户**亲手**点的「开」不该被起降ducking压成 0.025（那和没声没区别）。
     // 自动起播（进页那一次）不给 floor，让 BED 照常工作。
+    // 手势到真正出声的分段计时：play() 的 Promise 要等到「能播出第一段」
+    // 才兑现，而那之前 preload="none" 还没发过一次请求——真机上读到的就是
+    // 「点了屏幕，过一会才响」。把这几段报到 beacon 里，别靠猜。
+    let gestureAt = 0;
     const startNow = async (fadeMs = 900, floor = 0) => {
       if (live) return true;
       if (starting) return false;
       starting = true;
       el.muted = false;
       setVol(el, 0);
+      const t0 = performance.now();
       try {
         await el.play();
-      } catch {
+      } catch (e) {
         // 没有手势 / 解码失败：留着监听，下一次再试。
         // 同时把按钮刷成「轻点开声」——被拒时按钮不能毫无变化。
+        // 失败也要报一条：iPhone 上新文档没有用户激活，进页那次必然走到
+        // 这里，「点了屏幕多久才响」的分段计时得靠它和成功那条对齐。
         setLive(false);
+        probe('sky-audio', {
+          tag: 'deny', err: String(e?.name || e), play: Math.round(performance.now() - t0),
+          sinceGesture: gestureAt ? Math.round(performance.now() - gestureAt) : null,
+          rs: el.readyState, pre: el.preload,
+        });
         return false;
       } finally {
         starting = false;
@@ -11658,6 +11889,11 @@ boot(
       route(el);                 // iOS：play 成功、上下文已在同一次手势里建好
       fadeTo(Math.max(bedVol(), floor), fadeMs);
       removeGestures();
+      probe('sky-audio', {
+        tag: 'bgm', play: Math.round(performance.now() - t0),
+        sinceGesture: gestureAt ? Math.round(performance.now() - gestureAt) : null,
+        rs: el.readyState, net: el.networkState, pre: el.preload,
+      });
       return true;
     };
 
@@ -11679,7 +11915,12 @@ boot(
         audioWakeGate = true;
         setTimeout(() => { audioWakeGate = false; }, 800);
       }
-      startNow();
+      gestureAt = performance.now();
+      // 记一下手势落下那一瞬间元素手里有什么：readyState 4 = 预取已经把
+      // 数据备好，0/1 = 这一下才开始下载。真机「点了半天才响」是哪种，
+      // 看这条和随后那条 bgm/deny 的差值。
+      probe('sky-audio', { tag: 'touch', rs: el.readyState, net: el.networkState, pre: el.preload });
+      startNow(RETURNING ? 1600 : 900);
     };
     const removeGestures = () => {
       for (const ev of GESTURES) window.removeEventListener(ev, onGesture, true);
@@ -11698,6 +11939,51 @@ boot(
     setTimeout(() => {
       if (want && !live) startNow(2400);
     }, 300);
+
+    // 起播慢的主因：preload="none" 的元素直到第一次 play() 才发请求，而那个
+    // Promise 要等「能播出第一段」才兑现——1.8MB 的带子从零下载 + 解码，
+    // 落在手机上就是「点了屏幕，过一会才响」。世界一就绪就把带子预取进
+    // 网络缓存（不播放、不动音量），手势落下时基本只剩解码时间。
+    // 只在前景做，且只做一次；关掉配乐的用户不必为它花流量。
+    //
+    // 两条腿，先到的算：
+    //   ① 元素预取：preload=auto + load()，Chrome/安卓立刻开始流式下载；
+    //   ② blob 兜底：iOS 上 <audio>.preload 一直不太作数（不点就不拉数据），
+    //      但 fetch() 不要手势。整段拉下来换成 blob: URL，之后 play() 完全不
+    //      碰网络——第二下、每一次重进都直接出声。
+    // 拉到一半用户就点了的话不换源：那次 play() 正在用流式数据，换 src 会把它
+    // 打断成 AbortError，反而更慢。
+    {
+      const warm = async () => {
+        if (!want || live) return;
+        if (el.readyState < 2) {
+          el.preload = 'auto';
+          try { el.load(); } catch { /* 无所谓 */ }
+          probe('sky-audio', { tag: 'prefetch', rs: el.readyState });
+        }
+        const src = el.querySelector('source[type="audio/mp4"]')?.getAttribute('src');
+        if (!src) return;
+        try {
+          const t0 = performance.now();
+          const res = await fetch(src);
+          if (!res.ok) { probe('sky-audio', { tag: 'blob-fail', code: res.status }); return; }
+          const blob = await res.blob();
+          probe('sky-audio', { tag: 'blob', ms: Math.round(performance.now() - t0), bytes: blob.size });
+          // 已经出声或正在起播：流式那一份就够，别动它
+          if (live || starting || !want || el.currentSrc.startsWith('blob:')) return;
+          el.src = URL.createObjectURL(blob);
+          el.preload = 'auto';
+          try { el.load(); } catch { /* 无所谓 */ }
+        } catch {
+          probe('sky-audio', { tag: 'blob-fail' });
+        }
+      };
+      // 预取**不等世界建完**。之前的触发点是 body.ready，从那一下到玩家
+      // 第一次触摸通常只有一两秒，1.4MB 的带子刚下到一半——回海底再回来
+      // 还是「点了半天才响」。世界构建要 5~8 秒，这段时间网络是空的，正好
+      // 用来下音频。600ms 起步是给模块加载让个位，别抢首屏的带宽。
+      setTimeout(warm, 600);
+    }
 
     // 开声这一路要能重试：进页那一次 play() 可能还悬着（大文件在下载），
     // 此时 startNow 会因为 starting 直接返回 false——按钮看上去就「没反应」。
@@ -11847,6 +12133,40 @@ boot(
       }).catch(() => {});
     };
 
+    // 跨世界跳转：把这一页的声音交出去。遮罩滑下来的 1.1s 正好用来淡出，
+    // 落地页听到的是干净的开场而不是一声「咔」。跳转排在 1.16s，与这里
+    // 的时长对齐；万一跳转被拦下，2.5s 后再把 BGM 接回来（别让页面
+    // 停在「按钮显示开着却一声不响」的状态）。
+    // 淡出用感知曲线（(1-k)^1.8），不是线性幅度：线性淡出听起来是「一直
+    // 挺响，最后一下掉了」，而人耳对幅度是指数感知的。淡入继续走 fadeTo
+    // 的线性——那一段本来就有 setTargetAtTime 垫着，听不出台阶。
+    const fadeOutNode = (node, ms) => {
+      cancelAnimationFrame(faders.get(node));
+      const from = getVol(node);
+      const t0 = performance.now();
+      const step = (now) => {
+        const k = Math.min(1, Math.max(0, (now - t0) / ms));
+        setVol(node, from * Math.pow(1 - k, 1.8));
+        if (k < 1) faders.set(node, requestAnimationFrame(step));
+        else faders.delete(node);
+      };
+      faders.set(node, requestAnimationFrame(step));
+    };
+    const handOff = (ms = 1100) => {
+      removeGestures();                       // 正在走，别让触摸把它重新拉起来
+      try { window.__ambience?.fadeOut?.(ms); } catch { /* 没建过图 */ }
+      stopCues(ms);
+      for (const node of [el, ...Object.values(cues)]) {
+        if (node && !node.paused) fadeOutNode(node, ms);
+      }
+      setTimeout(() => {
+        if (document.visibilityState === 'hidden' || !live) return;
+        fadeTo(Math.max(bedVol(), 0.05), 900);
+      }, ms + 2500);
+      return new Promise((res) => setTimeout(res, ms));
+    };
+    window.__bgm.fadeOut = handOff;
+
     window.addEventListener('ride:phase', (e) => {
       const phase = e.detail;
       if (phase === 'descend') playCue(cues.land);
@@ -11888,6 +12208,9 @@ boot(
   let rainGain = null, snowGain = null;
   let waterBP = null, waterGain = null, waterBody = null;
   let hidden = document.hidden;
+  // 淡出接管期间，10Hz 的 tick 不能再用 setTargetAtTime 覆写 master——
+  // 它每 100ms 写一次 0.45×vol，任何 ramp 都会被抹平（等于淡不出去）。
+  let fading = false;
   // 暂停界面接管音频：held 期间不建图、不 resume、不发声；恢复后按页面
   // 可见性接回（仍隐藏着就先不响）。
   let held = false;
@@ -12111,6 +12434,7 @@ boot(
       const want = el.muted ? 0 : el.volume;
       if (Math.abs(g.gain.value - want) > 0.002) g.gain.value = want;
     }
+    if (fading) return;        // 淡出期间 master 由 fadeOut 独占
     const st = window.__demo?.controller?.state?.();
     const p = window.__climate?.params;
     const vol = st?.tuning?.ambience ?? 0.55;
@@ -12385,6 +12709,18 @@ boot(
   window.__ambience = {
     get ctx() { return ctx; },
     get held() { return held; },
+    // 交出去：跨世界跳转前把风/雨/雪一起淡到 0（见 __bgm.fadeOut 的说明）。
+    // 用 ramps 而不是 suspend：悬浮式挂起会在采样点硬切，一样是「咔」。
+    fadeOut(ms = 1100) {
+      if (!ctx || !master || fading) return;
+      fading = true;
+      try {
+        const t = ctx.currentTime;
+        master.gain.cancelScheduledValues(t);
+        master.gain.setValueAtTime(Math.max(0.0001, master.gain.value), t);
+        master.gain.exponentialRampToValueAtTime(0.0001, t + Math.max(0.05, ms / 1000));
+      } catch { /* 图已拆 */ }
+    },
     hold() {
       if (held) return;
       held = true;
