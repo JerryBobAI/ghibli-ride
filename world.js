@@ -3650,12 +3650,12 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     valleyTown: VTOWN,  // 东湖村的小镇中心（「去东湖村」地标用它找环点）
     westhill: WHILL,    // 茜色谷：丘顶白城堡（正面朝垭口）
     como: COMO,         // 北汀湖庄：湖 + 庄园别墅 + 白城堡
-    // 北湖庄的丘顶白城堡（新天鹅堡第二个实例）的**最佳观赏位**：不是丘心，
-    // 是湖心靠主世界侧的延长线上——隔整个湖面望城堡正面，前景带别墅群。
-    // 直接给成品坐标，places.js 不做插值（它的 lake 是主世界的湖，不是 COMO）。
+    // 北湖庄的丘顶白城堡（新天鹅堡第二个实例）的**落点锚位**：丘前草坡，
+    // 正面正南方（城堡 ry 朝湖即朝南）——按它找环点命中丘前段，落地仰看
+    // 正面。石造占位 r85 内的点 canDrop 会筛掉，不会落进城堡里。
     schloss: {
-      x: COMO.x + (COMO.x - CHILL.x) * 0.3,
-      z: COMO.z + (COMO.z - CHILL.z) * 0.3,
+      x: CHILL.x,
+      z: CHILL.z + 380,
     },
     heightAt,
     // 院子草：{ mesh, bound }。顶点着色器在相机距离 > bound.far 时把整根草

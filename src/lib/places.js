@@ -15,15 +15,13 @@ export function makePlaces({ lake, siteCenter, windmill, schloss, eastvale, west
   if (windmill) {
     list.push({ id: 'windmill', label: '风车田', blurb: '顺着田埂数风车，叶片一直在转', x: windmill.x, z: windmill.z, radius: 450 });
   }
-  // 北湖庄的丘顶白城堡：最佳观赏位不是山顶（会被石墙糊满脸），是湖面上——
-  // 隔着水望上去，别墅群在山脚、城堡浮在林线上方，一张画面两个地标。
-  // 坐标由 world.js 直接给成品观赏点（湖心靠主世界侧的延长线上）。
+  // 北湖庄的丘顶白城堡：落点锚在丘前草坡（world.js 给成品坐标，正面朝湖
+  // 即朝南），落地仰看城堡正面；塔楼群浮在林线上方。
   if (schloss) {
     list.push({
       id: 'schloss', label: '白城堡',
-      blurb: '退到湖面上仰望，塔楼群浮在林线上方',
+      blurb: '落在丘前草坡，仰看塔楼浮在林线上方',
       x: schloss.x, z: schloss.z, radius: 450,
-      hover: true,   // 湖面落不了地：到访 = 送到观赏环上巡游，不触发降落
     });
   }
   // 三个圈外世界：各有专属观赏环（main.js RING_SPECS 里的 far 环），跳转后

@@ -11,9 +11,9 @@ import { watchCanvas } from './src/lib/canvas-watch.js?v=20261119b';
 import { createIntro } from './src/lib/intro.js?v=20261119b';
 import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
 import { createJournalUI } from './src/lib/journal-ui.js?v=20261141b';
-import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119e';
+import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119f';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261175d';
+import { buildWorld } from './world.js?v=20261175e';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -2136,16 +2136,16 @@ boot(
         ],
       },
       {
-        // 白城堡圈：北湖庄的圈外观赏环（far）。绕最佳观赏位（湖心与城堡丘
-        // 之间的湖面上空）一小圈：全程隔水仰望丘顶白城堡，前景带庄园别墅群。
-        // far: true = 不进自动游走的候选集（pickOtherRing），只走两条路——
-        // 「去某地」跳转、玩家在圈外松手时按最近距离接环。湖面不能降落，
-        // 所以这条环只巡游：jumpToPlace 对 hover 地标不触发 beginLanding。
+        // 白城堡圈：北湖庄的圈外观赏环（far）。绕城堡丘（CHILL）一周，南半环
+        // 压着丘前草坡（城堡正面朝湖，从这段环上 canDrop 落地，起身仰看正面），
+        // 北半环掠过丘背。城堡石造占位 r85 内的点会被 canDrop 筛掉，落点只会
+        // 选草坡。far: true = 不进自动游走的候选集（pickOtherRing），只走
+        // 「去某地」跳转、玩家在圈外松手时按最近距离接环两条路。
         key: 'schloss', label: '白城堡圈', base: 150, clear: 120, wave: 0.8,
         far: true,
         pts: [
-          [829, -5284], [772, -5062], [606, -4928], [452, -4928], [286, -5062],
-          [229, -5284], [286, -5506], [452, -5640], [606, -5640], [772, -5506],
+          [1000, -6480], [889, -6211], [731, -6100], [509, -6100], [351, -6211],
+          [240, -6480], [351, -6749], [509, -6860], [731, -6860], [889, -6749],
         ],
       },
       {
@@ -6715,10 +6715,16 @@ boot(
     const asksWhere = () => restPhase === 'air'
       || (restPhase === 'ascend' && ascendOrigin === 'descend');
     landPanel?.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-pad]');
+      const b = e.target.closest('[data-pad], [data-place]');
       if (!b) return;
       closeLandPanel();
       if (!asksWhere()) return;
+      // pad（城堡/庭院）走固定进场航线；其余地标跳到它的观赏环上就地落脚。
+      if (b.dataset.place) {
+        const p = places.find((x) => x.id === b.dataset.place);
+        if (p) jumpToPlace(p);
+        return;
+      }
       beginLanding('降落', b.dataset.pad);
     });
     landBtn?.addEventListener('click', () => {
@@ -11092,6 +11098,36 @@ boot(
       westglow: world.westhill, northlake: world.como,
     });
 
+    // 「降落到」面板的选项从 places 动态渲染：城堡/庭院走起降 pad（庭院有
+    // 固定进场航线），其余地标走环上就地落脚。预览图是各落点到达后的第一眼
+    // （tools/landing-thumbs.mjs 批量生成，新地标要补拍）。
+    {
+      const padIds = new Set(['castle', 'estate']);
+      const panel = document.getElementById('land-panel');
+      panel?.querySelectorAll('.land-opt').forEach((el) => el.remove());
+      for (const p of places) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'land-opt';
+        if (padIds.has(p.id)) b.dataset.pad = p.id;
+        else b.dataset.place = p.id;
+        const img = document.createElement('img');
+        img.src = `assets/landing/${p.id}.jpg?v=${VER}`;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.onerror = () => { img.style.display = 'none'; };
+        const txt = document.createElement('span');
+        txt.className = 'land-txt';
+        const name = document.createElement('b');
+        name.textContent = p.label;
+        const blurb = document.createElement('span');
+        blurb.textContent = p.blurb;
+        txt.append(name, blurb);
+        b.append(img, txt);
+        panel?.appendChild(b);
+      }
+    }
+
     const journal = createJournal();
     const journalUI = createJournalUI({ journal });
     const tracker = createTracker(journal, {
@@ -11149,7 +11185,11 @@ boot(
     // QA 把手：不必真飞十几秒也能验结算卡与面板。
     window.__tour = {
       route: (id) => { const r = routeById(id); return r ? jumpToRoute(r) : false; },
-      place: (id) => { const p = places.find((x) => x.id === id); return p ? jumpToPlace(p) : false; },
+      place: (id, opts = null) => {
+        const p = places.find((x) => x.id === id);
+        if (p && opts && 'hover' in opts) p.hover = !!opts.hover;
+        return p ? jumpToPlace(p) : false;
+      },
       places: () => places.map((p) => ({ ...p })),
     };
     window.__journal = {
