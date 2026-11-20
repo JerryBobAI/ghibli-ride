@@ -1,7 +1,7 @@
 // 统一启动器：探测 → 渲染器 → 相机/场景 → 共享管线 → 帧循环 → 自适应降档
 // 每个 demo 只需要实现 build(ctx) 返回场景与 update。
 import * as THREE from 'three';
-import { createPipeline } from './pipeline.js?v=20261134a';
+import { createPipeline } from './pipeline.js?v=20261152a';
 import { probeWebGL, showFallback } from './probe.js';
 import { createGovernor } from './quality.js?v=20261134a';
 import { createPerfHud } from './perf.js?v=20261142a';
@@ -38,6 +38,11 @@ export async function boot(options, build) {
     shadow: !params.has('noshadow'),
     bloom: !params.has('nobloom'),
     grass: !params.has('nograss'),
+    // 后处理两条整屏 pass 的单独称重。空场景标定已证明「像素 × 近零着色成本」
+    // 是免费的，而真景每帧同一屏像素要过 4 遍（场景 + Bloom + FXAA + FILM）——
+    // 4 遍里哪几遍真值钱，只有逐个关掉才知道。不改画质决策，只做单变量对照。
+    fxaa: !params.has('nofxaa'),
+    film: !params.has('nofilm'),
   };
   // `?noblur`：关掉全站的毛玻璃（见 site.css 末尾）。窗口合成那一段不归
   // app 的帧节奏管，真机抖不抖只能靠这种单变量对照来分。
@@ -75,6 +80,8 @@ export async function boot(options, build) {
   const governor = createGovernor(renderer, options.quality || {});
   const pipeOpts = { ...(options.pipeline || {}) };
   if (!DIAG.bloom) pipeOpts.bloom = { ...(pipeOpts.bloom || {}), enabled: false };
+  pipeOpts.fxaa ??= DIAG.fxaa;
+  pipeOpts.filmOn ??= DIAG.film;
   // ?sea 是水下世界：它自带 ACES 后处理（两条 tonemap 曲线不能共用），
   // 飞行这套 HDR/bloom/DOF 建出来会被整段覆盖——不建，省下一整套全分辨率
   // HalfFloat RT（1600×1000 下约百 MB 级显存）。render / setSize 在
@@ -90,7 +97,10 @@ export async function boot(options, build) {
   // 开关。这样用户截图回传时不用再问一句「这是哪个地址打开的」。
   const buildTag = (document.querySelector('script[src*="main.js?v="]')?.getAttribute('src') || '')
     .match(/v=([0-9a-z]+)/)?.[1] || '';
-  const diagTag = [DIAG.shadow ? '' : '无阴影', DIAG.bloom ? '' : '无泛光', DIAG.grass ? '' : '无草'].filter(Boolean).join(' + ');
+  const diagTag = [
+    DIAG.shadow ? '' : '无阴影', DIAG.bloom ? '' : '无泛光', DIAG.grass ? '' : '无草',
+    DIAG.fxaa ? '' : '无FXAA', DIAG.film ? '' : '无调色',
+  ].filter(Boolean).join(' + ');
   const hudTag = [buildTag ? `build ${buildTag}` : '', diagTag].filter(Boolean).join(' · ');
   // 角标常驻创建（截图模式除外）：真机上没法改地址栏加 `?perf`，所以开关
   // 做成「点左上角标题」——`?perf` 只是让它在进场景时就亮着。
