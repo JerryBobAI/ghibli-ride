@@ -2414,6 +2414,51 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
       treeGeosNear.push(template(parts));
     }
 
+    // ── 远树简化档（r > 700m）──────────────────────────────────
+    // 700m 外一棵树在画面上只有十几像素高，一朵冠就是几个色块，却还在画
+    // 八团冠 + 六段杆。这一档只留「一根三段杆 + 两三团冠」，约七十面。
+    //
+    // 关键：这套模板用 **fork 出来的独立 RNG** 建，一次都不碰主流的抽取
+    // 次数；选哪套也按坐标算、不抽 rng。所以位置/朝向/色相逐棵不变，只有
+    // >700m 那批换了几何——变快了就是变快了，不会混进「撞上更好的构图」。
+    const treeGeosFar2 = [];
+    {
+      const frng = rng.fork(9902);
+      const leaf = [P.leafA, P.leafB, P.leafC, P.leafD, P.leafE];
+      for (let v = 0; v < 2; v++) {
+        const parts = [];
+        const trunkH = frng.range(4.4, 6.2);
+        const c = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 0, 0),
+          new THREE.Vector3(frng.range(-0.8, 0.8), trunkH * 0.55, frng.range(-0.8, 0.8)),
+          new THREE.Vector3(frng.range(-1.4, 1.4), trunkH, frng.range(-1.4, 1.4)),
+        ]);
+        parts.push({ geo: taperTube(c, frng.range(1.7, 2.3), 0.7, 3, 4, P.bark), cls: CLS.wood });
+        const crownParts = [];
+        // 冠幅要对得上远景那套（环半径 10.4 / 7.2 / 4.2），否则远树会突然变小
+        const N = v === 0 ? 3 : 2;
+        const a0 = frng.range(0, TAU);
+        for (let b = 0; b < N; b++) {
+          const a = a0 + (b / N) * TAU + frng.range(-0.4, 0.4);
+          const rr = b === 0 ? 0 : 6.6;
+          const s = frng.range(7.0, 9.2);
+          crownParts.push({
+            geo: crownGeo(s, leaf[Math.floor(frng.range(0, 5))], frng, 0),
+            cls: CLS.foliage,
+            m: xf(
+              Math.cos(a) * rr,
+              trunkH * 0.86 + frng.range(-1.0, 1.0) - rr * 0.10,
+              Math.sin(a) * rr,
+              frng.range(0, TAU), frng.range(0, TAU), frng.range(0, TAU),
+              1, 0.76, 1,
+            ),
+          });
+        }
+        parts.push({ geo: shadeCrown(template(crownParts)), cls: CLS.foliage });
+        treeGeosFar2.push(template(parts));
+      }
+    }
+
     const B = cellBatch(500);
     // 树冠单独一批（描边粗一点，剪影更清楚）
     const L = newBatch();
@@ -2434,7 +2479,13 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
       treeTint.copy(TINT_COOL).lerp(TINT_WARM, vrng.range(0, 1));
       const mul = vrng.range(0.84, 1.12);
       if (estateAt(x, z) > 0) return;
-      addGeoVC(B, g, m, mul, treeTint);
+      // 700m 外换简化几何。挑哪套按坐标算、不抽 rng——这里多抽一次就把下游
+      // 整片森林挪位了。上面那些 vrng 抽取一个不少，位置/朝向/色相逐棵不变。
+      const far2 = x * x + z * z > 700 * 700;
+      const gUse = far2
+        ? treeGeosFar2[Math.abs(Math.round(x * 13 + z * 7)) % treeGeosFar2.length]
+        : g;
+      addGeoVC(B, gUse, m, mul, treeTint);
       count++;
     };
     // 簇：往地形色里那片「林地深绿」上聚。随便撒的话，树会散在田中央，
