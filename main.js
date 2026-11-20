@@ -81,6 +81,16 @@ const MOBILE = Q_OVERRIDE
   ? Q_OVERRIDE === 'mobile'
   : (matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints || 0) > 0);
 
+// 渲染像素比：手机 1.5、桌面 2，不降不升（治理器 cap === min 即锁死）。
+// 2026-11-20 真机对照改的档：393×695 的 iPhone 视口按 dpr 减半后
+//   dpr2 → 786×1390（1.09MP）  重景 57ms / 轻景 36ms
+//   dpr1 → 393×695（0.27MP）   重景 45ms / 轻景 26ms
+// 1.5 是这两点之间的折中（0.62MP）：像素砍 44%，重景区约回到 50ms。
+// 再往下 1.25 在 393pt 宽的屏上已经能看出软，而重景区仍到不了 33ms——
+// 拿观感换的那点帧率不值。
+// 录制时 pinRecQuality 钉的就是这个数，预览与成片分辨率始终是同一个。
+const QUALITY_DPR = MOBILE ? Math.min(DPR, 1.5) : Math.min(DPR, 2);
+
 // ── 退出 bfcache（只挂手机）──────────────────────────────────────
 // 两个世界都是几百 MB 级的页面（天空约 440MB 堆、海底约 180MB 顶点缓冲），
 // 而 iOS Safari 会把离开的整页塞进页面缓存：出海 → 再入海时，上一份海底
@@ -202,22 +212,21 @@ boot(
     // 桌面：锁死像素比（cap === min 时治理器既不降也不升）。
     // 默认治理器会在帧时长临界点上「降 15% → 变快 → 150 帧后升 8% → 又慢」
     // 地来回横跳，而每次改像素比都要重建 composer 的 render target，
-    // 画面上就是一闪一闪。这景的瓶颈是着色器量，降分辨率救不回帧率，
-    // 只会把边缘锯齿抖给眼睛看——宁可帧率稍低，也要画面不抖。
+    // 画面上就是一闪一闪。宁可一档定死，也要画面不抖。
     //
-    // 手机：曾经是「从原生 3× 起跑、只降不升」。真机实测这条路两头亏——
-    // 一头是闪：3 → 2.5 → 2.1 → 1.8 → 1.5 连降四档，每档都要重建整条后处理
-    // render target，画面上就是「刚进去闪黑几下」（用户反馈原话），降完锁死
-    // 才停；另一头是白降：同一台 iPhone 上 1.5×（0.61MP）14.7fps、2×（1.34MP）
-    // 13.2fps，像素 ×2.2 帧率只掉 10%——瓶颈是场景本身和 iOS 捕获/编码通路，
-    // 不是像素填充。用一半分辨率换 10% 帧率，还赔四次闪黑，不值。
-    // 现在跟桌面同一套：锁 min(DPR, 2)，不降不升。这也正好等于录制钉的值
-    // （见 pinRecQuality），预览与成片分辨率从此永远是同一个数。
-    // `?dpr=1.5` 等：真机单变量对照用。填充率到底是不是杠杆，只有把像素量
-    // 砍掉一半来量才算数（`?dpr=1` 是 1/4 像素）。
+    // 手机：曾经是「从原生 3× 起跑、只降不升」。那条路两头亏——一头是闪：
+    // 3 → 2.5 → 2.1 → 1.8 → 1.5 连降四档，每档都要重建整条后处理 render
+    // target，画面上就是「刚进去闪黑几下」（用户反馈原话）；另一头当时量到的
+    // 是「像素减半帧率只掉 10%」，据此判定填充率不是杠杆。
+    // **2026-11-20 真机复测推翻了后半条**：同一台 iPhone、同一航线，
+    // dpr2→1 是 57→45ms（重景）/ 36→26ms（轻景），改善 20–30%，填充率是实打实的
+    // 一格杠杆。那次的数字对应旧场景与旧测法，无从复核，以这次为准。
+    // 现在跟桌面同一套：锁死 QUALITY_DPR（手机 1.5 / 桌面 2），不降不升，
+    // 也正好等于录制钉的值（见 pinRecQuality），预览与成片永远是同一个分辨率。
+    // `?dpr=` 覆盖：真机单变量对照用（`?dpr=1` 是 1/4 像素）。
     quality: {
-      cap: Number(new URLSearchParams(location.search).get('dpr')) || Math.min(DPR, 2),
-      min: Number(new URLSearchParams(location.search).get('dpr')) || Math.min(DPR, 2),
+      cap: Number(new URLSearchParams(location.search).get('dpr')) || QUALITY_DPR,
+      min: Number(new URLSearchParams(location.search).get('dpr')) || QUALITY_DPR,
     },
     // 自适应锁帧（移动端）：冷机 60、热了在 15~25 之间抖。持续低帧 3 秒就把
     // 上限钉在 30——帧间隔翻倍，GPU 有了空转间隙，发热慢一档，抖动消失。
@@ -6702,7 +6711,7 @@ boot(
       const gov = window.__demo?.governor;
       recQualitySave = gov?.dpr || renderer.getPixelRatio();
       gov?.lock?.();
-      const want = Math.min(DPR, 2);
+      const want = QUALITY_DPR;
       if (Math.abs(renderer.getPixelRatio() - want) > 1e-3) {
         renderer.setPixelRatio(want);
         renderer.__onPixelRatioChange?.();
