@@ -11,9 +11,9 @@ import { watchCanvas } from './src/lib/canvas-watch.js?v=20261119b';
 import { createIntro } from './src/lib/intro.js?v=20261119b';
 import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
 import { createJournalUI } from './src/lib/journal-ui.js?v=20261141b';
-import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119f';
+import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261121';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261175e';
+import { buildWorld } from './world.js?v=20261176d';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -5518,6 +5518,10 @@ boot(
     const _rt = new THREE.Vector3();
     const _rt2 = new THREE.Vector3();
     const _gFwd = PERCH.fwd.clone();   // 落地机位的固定朝向：面朝主堡
+    // 圈外落地的「主景点」：buildDropRoute 沿机头扫地形轮廓时记下的最高点
+    // （丘顶城堡方向）。地面相机的看点随 restW 从主世界焦点滑向它——不然
+    // _toCastle 偏置把视线拽向 6km 外的主世界，圈外落地城堡正好出画。
+    let groundLook = null;
     const _gUp = new THREE.Vector3(0, 1, 0);
     const _gRight = new THREE.Vector3();
     // 追尾机位往城堡那侧偏的最大角度（17°）。城堡在正前方时偏置归零、
@@ -5565,6 +5569,10 @@ boot(
     // 用这个权重渐入渐出，不硬切（见相机段的庄园室内机位）。
     let roomW = 0;
     const groundPos = new THREE.Vector3();     // 手动走路的脚底锚点
+    // 跳转落地的可走半径覆盖：圈外地标（东湖村镇心、丘前草坡）离落点几百米，
+    // TUNING.walkRange（默认 160m）的圆域把人挡在半路。beginLanding 的
+    // inPlace 分支置 650；任何一次普通降落（台面/庭院）都复位回设置值。
+    let walkRangeK = null;
     // ── 上鸟 / 下鸟 ────────────────────────────────────────────
     // 落地后人是能下来的：鸟原地停住，人接管上面这套走路积分（方向键/摇杆、
     // 边界、挡路物全都现成），相机跟着人走（见相机段的 _camFocus）。
@@ -6180,14 +6188,66 @@ boot(
       head.normalize();
       const drop = Math.max(1, cur.y - groundAt(cur.x, cur.z));
       const ahead = THREE.MathUtils.clamp(drop * 0.45, 12, 45);
-      const tx = cur.x + head.x * ahead, tz = cur.z + head.z * ahead;
+      let tx = cur.x + head.x * ahead, tz = cur.z + head.z * ahead;
+      // 机头前方是水面/建筑时沿左右弧扫干地：nearestRingPoint 的切线两侧
+      // 本来就「任一侧合格」（canDrop 的 ||），落点搜索也得对称——不然
+      // 机头正对湖面（北汀湖庄落地朝对岸主景）时直接翻进回机场分支。
+      if (world.heightAt(tx, tz) < -1 || castleTopAt(tx, tz) >= -1e8) {
+        const baseYaw = Math.atan2(head.x, head.z);
+        let found = false;
+        for (const off of [0.7, -0.7, 1.4, -1.4, 2.1, -2.1, Math.PI]) {
+          const hx = Math.sin(baseYaw + off), hz = Math.cos(baseYaw + off);
+          const px = cur.x + hx * ahead, pz = cur.z + hz * ahead;
+          if (world.heightAt(px, pz) >= -1 && castleTopAt(px, pz) < -1e8) {
+            // 只挪落点不扭机头：扫描方向写回 head 会把站立朝向、gEl 采样、
+            // 落地视线全部带偏（北汀湖庄实测机头被翻到 117° 背对湖和城堡，
+            // 主景采样全扫内陆缓坡）——机头保持 face，湖景位照旧朝主景
+            tx = px; tz = pz; found = true;
+            break;
+          }
+        }
+        if (!found) { tx = cur.x + head.x * ahead; tz = cur.z + head.z * ahead; }
+      }
       const y0 = groundAt(tx, tz) + STAND_OFF;
       groundAnchor.set(tx, y0, tz);
       groundBaseY = y0;
+      // 落地机位的仰角：沿机头方向扫前方地形/建筑轮廓，有丘或塔就把镜头
+      // 抬起来——圈外白城堡在丘顶（落点仰看 ~25°），平视机位把主景挤在
+      // 画框顶缘之外。_groundFwd 带 y 后 elG（asin(_gFwd.y)）自然非零，
+      // 相机混合段的 0.38rad 上限照常兜底。
+      let gEl = 0, lookX = 0, lookZ = 0, lookY = 0;
+      // 圈外世界才有「丘顶主景」可言（主世界台面靠 castle bias + 落地抬升那套），
+      // 用落点到世界原点的水平距离划界：圈外三个世界都在 4500m 开外
+      const outer = Math.hypot(tx, tz) > 3000;
+      if (outer) {
+        // 800/1200 两档远样：北汀湖庄落点机头前方全是湖面（负仰角），
+        // 真正的主景是 1200m 外的城堡丘——采样半径不够它永远不进构图
+        for (const d of [120, 220, 340, 480, 800, 1200]) {
+          const sx = tx + head.x * d, sz = tz + head.z * d;
+          const peak = Math.max(world.heightAt(sx, sz), castleTopAt(sx, sz));
+          const e = Math.atan2(peak - y0, d);
+          if (e > gEl) { gEl = e; lookX = sx; lookZ = sz; lookY = peak; }
+        }
+        gEl = Math.min(gEl, 0.45);
+      }
+      // 主景点：机头前方轮廓最高点（圈外=丘顶城堡方向）。平原上 gEl=0 不设，
+      // 地面相机看点照旧用主世界焦点。
+      // y 取落点地面到峰值高度差的 45%：塔尖绝对高度是相对量陷阱——
+      // 相机降到鸟上方 4m 后，绝对高度点会算出与采样时完全不同的仰角。
+      groundLook = outer && gEl > 0.06
+        ? { x: lookX, y: y0 + (lookY - y0) * 0.45, z: lookZ }
+        : null;
+      // QA/调试口：探针读落地决策的机头方位与仰角（orient-probe.mjs 用）
+      window.__landDbg = {
+        headAz: Math.round(Math.atan2(head.x, head.z) * 57.3),
+        gEl: +gEl.toFixed(3),
+        ahead: Math.round(ahead),
+        drop: Math.round(drop),
+      };
       // 站立朝向 = 落地那一刻的水平机头；地面段不再跟着走，免得原地打转
       groundYaw = Math.atan2(-head.x, -head.z);
       _landQ.setFromEuler(new THREE.Euler(0, groundYaw, 0, 'YXZ'));
-      _groundFwd.copy(head);
+      _groundFwd.set(head.x, gEl, head.z).normalize();
       _routePts.length = 0;
       _routePts.push(cur.clone());
       _routePts.push(new THREE.Vector3(
@@ -6387,6 +6447,7 @@ boot(
       // （圆域行走 / walkBlocked 认院墙与井），但锚点不按脚下草坡现算。
       if (target === 'estate' && ESTATE_PAD) {
         groundFree = true;
+        walkRangeK = null;             // 院子走路走环带，不吃草地覆盖值
         groundBaseY = ESTATE_PAD.stand;
         groundAnchor.copy(ESTATE_PAD.pos);
         groundYaw = Math.atan2(-ESTATE_PAD.fwd.x, -ESTATE_PAD.fwd.z);
@@ -6420,13 +6481,24 @@ boot(
           // 地面那套上（爬到 40% 时是 0.3 上下），不清掉整段进场都会带着
           // 台面的仰角和挂距。
           restW = 0;
-          setRest('descend', THREE.MathUtils.clamp(restLen / Math.max(50, TUNING.landSpeed * 0.5), 1.2, 5));
+          // 跳转落地要「有过程」：玩家从几公里外传来、离地 100~300m，
+          // 按 1.2~5s 的快落公式一两秒就砸到地上，读作「突然掉下来」。
+          // inPlace（去某地）给 4.5~11s 的缓降——像盘旋收翅滑下去；
+          // 玩家压限位按 L 的就地落脚保持快落（那是主动行为）。
+          setRest('descend', opts.inPlace
+            ? THREE.MathUtils.clamp(restLen / TUNING.landSpeed * 2.2, 4.5, 11)
+            : THREE.MathUtils.clamp(restLen / Math.max(50, TUNING.landSpeed * 0.5), 1.2, 5));
+          // 跳转落地的可走范围跟着地标走：落点离镇心/丘前几百米，
+          // walkRange 默认 160m 的圆域会把人挡在半路（读作「隐形墙」）。
+          if (opts.inPlace) walkRangeK = 650;
           toast(`${label} · 就地落脚（离地 ${Math.round(clear)}m）`);
           return;
         }
         groundFree = false;
       }
       // 回机场：把上一轮就地落地留下的锚点/朝向复位，别把草地的坐标带进院子里
+      walkRangeK = null;               // 台面/庭院走路走院子环带，可走半径回设置值
+      groundLook = null;               // 看点同理：圈外的丘顶别带进主世界台面
       groundBaseY = PAD_STAND;
       groundAnchor.copy(PAD_POS);
       _landQ.copy(_padQ);
@@ -7138,6 +7210,7 @@ boot(
       if (restPhase !== 'air') setRest('air', 1);
       restW = 0; foldW = 0; legW = 0; restK = 1; restBoost = 0;
       groundFree = false; groundBaseY = PAD_STAND;
+      groundLook = null;               // 换圈/跳转重摆：上一处的看点不带进新航线
       groundAnchor.copy(PAD_POS);
       _landQ.copy(_padQ);
       _groundFwd.copy(PERCH.fwd);
@@ -7226,9 +7299,16 @@ boot(
       routePointAt(uNow, _airPos);
       routeTangentAt(uNow, _t0);
       bird.position.copy(_airPos);
-      _fwd.copy(_t0).normalize();
-      // 镜头是绕鸟转的：把视线从前进方向（环切线）转到地标方向的偏航角。
-      applyRouteLook({ yaw: faceYaw(hit.tx, hit.tz, place.x - hit.x, place.z - hit.z), pitch: 0 });
+      // 机头改朝地标（不再沿环切线）：就地进场顺着机头往前压落点，朝地标
+      // 飞等于落点更贴近主景；落地那一下 groundYaw = 机头（见 buildDropRoute），
+      // 站定后停机位就在鸟的正后方——镜头里鸟在前景、城堡/小镇/湖在中景，
+      // 「到了就看到最好看的」。巡游切线只在 hover 分支有意义。
+      _fwd.set((place.face?.x ?? place.x) - bird.position.x, 0,
+        (place.face?.z ?? place.z) - bird.position.z);
+      if (_fwd.lengthSq() < 1e-4) _fwd.copy(_t0).normalize();
+      _fwd.normalize();
+      // 镜头是绕鸟转的：机头已朝地标，视线偏航归零（正后方机位）。
+      applyRouteLook({ yaw: 0, pitch: 0 });
       // 观赏位（hover）：湖面/深谷这类不能落脚的地方，送到上空沿环巡游就
       // 是「到访」——鸟继续绕圈，玩家随时按键接管。不触发降落。
       if (place.hover) return true;
@@ -8176,14 +8256,30 @@ boot(
       if (restPhase !== 'air' || skyRide) return false;
       if (orbit) endOrbit();
       endDebugOrbit();
+      // 悬停中心跟着所在世界走：圈外世界（东谷/西谷/北湖庄）离主世界 5km，
+      // 固定悬停在地图中央俯瞰的是主世界，脚下的谷完全在画面外——
+      // 「每个世界都能飞天」指的就是这个。取离鸟最近的世界圆心。
+      let cx = SKY.cx, cz = SKY.cz;
+      let best = Infinity;
+      const centers = [
+        { x: SKY.cx, z: SKY.cz },
+        { x: BEYOND.x, z: BEYOND.z },
+        { x: BEYOND_W.x, z: BEYOND_W.z },
+        { x: BEYOND_C.x, z: BEYOND_C.z },
+      ];
+      for (const c of centers) {
+        const d = (bird.position.x - c.x) ** 2 + (bird.position.z - c.z) ** 2;
+        if (d < best) { best = d; cx = c.x; cz = c.z; }
+      }
       skyRide = {
         phase: 'up', t: 0,
         from: bird.position.clone(),
+        cx, cz,
         // 进飞天那一刻相机的实际相对偏移：up 前 35% 从这里滑到挂点，
         // 否则第一帧机位会从「巡航后侧 43m」直接跳到「侧后 49m」。
         enterRel: camera.position.clone().sub(bird.position),
-        // 机头朝地图中心：俯视时鸟背在画面正中，朝向就是「地图的上方」
-        yaw: Math.atan2(SKY.cx - bird.position.x, SKY.cz - bird.position.z),
+        // 机头朝悬停中心：俯视时鸟背在画面正中，朝向就是「地图的上方」
+        yaw: Math.atan2(cx - bird.position.x, cz - bird.position.z),
       };
       toast('飞天 · 拉升到最高空');
       return true;
@@ -9499,9 +9595,9 @@ boot(
       if (skyRide) {
         // 两端导数为零的 smoothstep：起手不弹、收尾不磕
         const e = skyRide.t * skyRide.t * (3 - 2 * skyRide.t);
-        const sx = skyRide.phase === 'down' ? skyRide.downFrom.x : SKY.cx;
+        const sx = skyRide.phase === 'down' ? skyRide.downFrom.x : skyRide.cx;
         const sy = skyRide.phase === 'down' ? skyRide.downFrom.y : SKY.y;
-        const sz = skyRide.phase === 'down' ? skyRide.downFrom.z : SKY.cz;
+        const sz = skyRide.phase === 'down' ? skyRide.downFrom.z : skyRide.cz;
         bird.position.set(
           skyRide.from.x + (sx - skyRide.from.x) * e,
           skyRide.from.y + (sy - skyRide.from.y) * e,
@@ -9775,6 +9871,10 @@ boot(
           // 每次落地重新接：上一轮走过哪、机头朝哪，都不带进这一次。
           groundManual = false; groundWalkInit = false;
           groundStride = 0; groundStrideW = 0;
+          // 机位方位也一样：groundCamAz 挂着上一处地面（主世界台面/院子）
+          // 的罗盘方位，圈外落地时它能把镜头钉在偏离机头 97~149° 的方向上
+          //（城堡正好出画）。置 null 让 10350 按本次 azG 重新接。
+          groundCamAz = null;
           setRest('ground', 1);
           // 手机上只有左手摇杆：说「方向键」等于没说，还让人去找键盘
           toast(MOBILE
@@ -9931,9 +10031,10 @@ boot(
             if (groundFree) {
               const dx = groundPos.x - groundAnchor.x, dz = groundPos.z - groundAnchor.z;
               const d = Math.hypot(dx, dz);
-              if (d > TUNING.walkRange) {
-                groundPos.x = groundAnchor.x + (dx / d) * TUNING.walkRange;
-                groundPos.z = groundAnchor.z + (dz / d) * TUNING.walkRange;
+              const walkLim = walkRangeK ?? TUNING.walkRange;
+              if (d > walkLim) {
+                groundPos.x = groundAnchor.x + (dx / d) * walkLim;
+                groundPos.z = groundAnchor.z + (dz / d) * walkLim;
               }
               if (walkBlocked(groundPos.x, groundPos.z)) {
                 const h = wallSlide(px0, pz0, _walkDir.x, _walkDir.z, spd * dt);
@@ -10393,7 +10494,9 @@ boot(
         const back = THREE.MathUtils.lerp(
           backLift + 18 * diveW + 7 * Math.max(0, driveThr - 1), 24, tuck);
         const high = restPhase === 'ground'
-          ? 14 - 6 * restW
+          // 圈外主景落地（groundLook）机位压到鸟上方 4m：8m 挂高把鸟压到
+          // 俯角 17°，仰起的视线中心必然把它甩出画框下缘
+          ? (groundLook ? 14 - 10 * restW : 14 - 6 * restW)
           : THREE.MathUtils.lerp(14 - 6 * restW + 10 * diveW, 14, tuck);
         // 画幅补偿：three 的 fov 是**竖直**的，横屏 16:9 与竖屏 0.85 的水平
         // 视角差 1.7 倍。实测同一只鸟（翼展 22m）在横屏占画宽 20%，竖屏就占
@@ -10472,15 +10575,24 @@ boot(
           const dx = _camGoal.x - bx, dz = _camGoal.z - bz;
           const L = Math.hypot(dx, dz);
           const cy = _camGoal.y;
+          // okAt 返回 [x, y, z]：y 是「允许的机位高度」。圈外丘坡落地的理想
+          // 挂点常在上坡里（后方 24m + 抬高 8m 不够越过坡面）——原地抬到
+          // 坡面上方保住方位与挂距，视线/构图才不歪；抬 30m 都出不来才算
+          // 埋死（主世界城堡墙带，墙顶 191），那种才轮到绕圆扫方位。
           const okAt = (ang) => {
             const x = bx + Math.sin(ang) * L, z = bz + Math.cos(ang) * L;
             const r = Math.hypot(x, z);
             if (br < 136 ? r > 137 : r < 178) return null;
-            if (cy < (personNow ? walkGroundAt(x, z) : groundAt(x, z)) + 1.2) return null;
-            return [x, z];
+            const g = (personNow ? walkGroundAt(x, z) : groundAt(x, z)) + 1.6;
+            const y = Math.max(cy, g);
+            if (y - _camFocus.y >= 30) return null;
+            return [x, y, z];
           };
           const want = Math.atan2(dx, dz);
-          if (L > 0.5 && !okAt(want)) {
+          const wantHit = L > 0.5 ? okAt(want) : null;
+          if (wantHit) {
+            _camGoal.y = wantHit[1];      // 方位没动，只把埋进坡里的 y 抬出来
+          } else if (L > 0.5) {
             let hit = null;
             for (let k = 1; k <= 60 && !hit; k++) {
               for (const s of [1, -1]) {
@@ -10488,7 +10600,7 @@ boot(
                 if (p) { hit = p; break; }
               }
             }
-            if (hit) { _camGoal.x = hit[0]; _camGoal.z = hit[1]; }
+            if (hit) { _camGoal.x = hit[0]; _camGoal.y = hit[1]; _camGoal.z = hit[2]; }
           }
         }
 
@@ -10520,6 +10632,15 @@ boot(
         // 「机位在屋顶下 12m」——这一路会一路收到底。
         const camGround = personNow ? walkGroundAt : groundAt;
         if (_camGoal.y < camGround(_camGoal.x, _camGoal.z) + 1.2) {
+          // **抬高优先于收短/绕圆**：圈外丘坡落地时，机位挂在鸟后方的上坡里，
+          // 后面的绕圆扫描（墙带那套）会把它绕到侧向低地——机位一挪方位，
+          // lookAt 视线跟着歪 90°，主景（丘顶城堡）正好出画。先试原地抬到
+          // 坡面上方 1.6m：方位与挂距都保住，构图不歪。抬升超过 30m 说明
+          // 是陡崖/高墙（主世界城堡墙带，墙顶 191），那种维持原绕圆/二分。
+          const gLift = camGround(_camGoal.x, _camGoal.z) + 1.6;
+          if (gLift - _camFocus.y < 30) {
+            _camGoal.y = gLift;
+          } else {
           // lo 从 0 起：鸟站的地方一定不在实体里（walkBlocked 保证的），
           // 拿 0.12 当起点会在「墙就在鸟背后 1m」时整个二分都落在实体里，
           // 最后收到 0.12——机位贴到鸟身上，整屏是鸟自己的描边墨紫。
@@ -10532,6 +10653,7 @@ boot(
             if (y < camGround(x, z) + 1.2) hi = m; else lo = m;
           }
           _camGoal.sub(_camFocus).multiplyScalar(lo).add(_camFocus);
+          }
         }
         // ── 庄园房间：机位跟着人进出屋子 ──────────────────────────
         // 主宅 1F、琴房、游戏厅、工坊现在都是空心的（四片墙 + 门洞），人能
@@ -10619,11 +10741,30 @@ boot(
         // 看点用鸟的真实位置（不减掉上下浮动）：它该在画框里轻轻起伏，
         // 把 bob 也跟住等于把它熨平。
         _toBird.copy(_camFocus).sub(_camGoal).normalize();
-        _toCastle.subVectors(CASTLE_FOCUS, _camGoal).normalize();
+        // 看点：圈外落地后从主世界焦点滑向本地的主景（groundLook，
+        // buildDropRoute 记录的丘顶方向）——restW 0.25→0.75 渐入，
+        // descend 期照旧用主世界焦点，触地摆正那段平滑转过去。
+        const gw = groundLook ? _s01((restW - 0.25) / 0.5) : 0;
+        _toCastle.subVectors(CASTLE_FOCUS, _camGoal);
+        if (gw > 0) {
+          _toCastle.x += (groundLook.x - CASTLE_FOCUS.x) * gw;
+          _toCastle.y += (groundLook.y - CASTLE_FOCUS.y) * gw;
+          _toCastle.z += (groundLook.z - CASTLE_FOCUS.z) * gw;
+        }
+        _toCastle.normalize();
         const dCastle = Math.hypot(_camFocus.x, _camFocus.z);
         const bias = 12 * THREE.MathUtils.clamp((dCastle - 260) / 380, 0, 1);
         _look.copy(_camGoal).addScaledVector(_toBird, 100).addScaledVector(_toCastle, bias);
         _look.y -= 2.0;
+        // 圈外落地：看点直接滑向主景（groundLook = buildDropRoute 记的丘顶
+        // 方向）。只靠上面 12 单位的 castle bias，在 340m 外抬不动 pitch，
+        // 城堡会被近处坡线整个挡住；把看点钉到主景上，前景鸟、中景草坡、
+        // 远景城堡同框。gw 与上面 _toCastle 的渐入共用一条 restW 斜坡。
+        if (gw > 0 && groundLook) {
+          _look.x += (groundLook.x - _look.x) * gw;
+          _look.y += (groundLook.y - _look.y) * gw;
+          _look.z += (groundLook.z - _look.z) * gw;
+        }
         // 侧飞时视线往弯内偏 ≤6°：机位被城堡锁住、鸟又钉在正中，
         // 横移在画面上就只剩压坡一条线。偏这么一点，鸟会滑到画框一侧，
         // 「往哪边飞」才读得出来。符号实测：绕 +Y 正转 = 视线偏左 = 鸟偏右。
@@ -10655,7 +10796,7 @@ boot(
         // 抬 7m 让它陪着主堡和天空一起入画
         // 抬视点同样是给「落地那只 22m 的鸟」定的：人在地上时按同一比例缩，
         // 否则镜头一直仰着看人头顶上方 12m 的天空，人被压到画框最下沿。
-        _look.y += 12.0 * restW * footK;
+        _look.y += 12.0 * restW * footK * (1 - gw);
 
         // ── 抬头一拍 ────────────────────────────────────────────
         // 整圈只有一次：镜头抬到接近水平，太阳和云隙光扇才真正进画。
@@ -11094,8 +11235,11 @@ boot(
       lake: world.lake, siteCenter: SITE_CENTER, windmill: windmillPos,
       // 东湖村地标用镇中心不用谷心：谷心离小湖太近，按它找环点必命中
       // 湖缘过渡带，机头前方挑不出干地（restLen 5402 的回机场就是这么来的）。
+      // northlake/westglow 同理用南岸/丘东正面锚，不用湖心/丘心（会落在
+      // 丘顶平台、坡背面，看不到主景——见 world.js 的落点锚注释）。
       schloss: world.schloss, eastvale: world.valleyTown || world.valley,
-      westglow: world.westhill, northlake: world.como,
+      westglow: world.westFront || world.westhill,
+      northlake: world.northShore || world.como,
     });
 
     // 「降落到」面板的选项从 places 动态渲染：城堡/庭院走起降 pad（庭院有

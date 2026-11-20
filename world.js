@@ -3407,6 +3407,8 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
         for (let k = 0; k < nT; k++) {
           const gx = cx + vrngW.range(-150, 150) + vrngW.range(-80, 80);
           const gz = cz + vrngW.range(-150, 150) + vrngW.range(-80, 80);
+          // 城堡→东脚落点带的视线走廊不撒树（簇中心排除圈外仍会散进树，落地镜头要见堡）
+          if (gx > -5260 && gx < -4600 && Math.abs(gz - WHILL.z) < 240) continue;
           putTree(gx, gz, vrngW.range(0.95, 1.45), vrngW, AUTUMN_POOLS, AUTUMN_TINTS);
         }
         placedC++;
@@ -3433,6 +3435,15 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
         for (let k = 0; k < nT; k++) {
           const gx = cx + vrngC.range(-150, 150) + vrngC.range(-80, 80);
           const gz = cz + vrngC.range(-150, 150) + vrngC.range(-80, 80);
+          // 城堡→湖畔落点带的视线走廊不撒树（同西谷粒度，落地镜头要见堡）
+          if (gz > -6540 && gz < -6020 && Math.abs(gx - CHILL.x) < 240) continue;
+          // 北岸落地机位（2026-11 探针实测落点 1014,-5346，侧扫产物）→ 城堡丘
+          // 的视线带不撒树：鸟前景—湖中景—堡远景的构图带，不清则树冠挡死
+          {
+            const bdx = CHILL.x - 1014, bdz = CHILL.z + 5346;
+            const bt = Math.max(0, Math.min(1, ((gx - 1014) * bdx + (gz + 5346) * bdz) / (bdx * bdx + bdz * bdz)));
+            if (Math.hypot(gx - (1014 + bdx * bt), gz - (-5346 + bdz * bt)) < 250) continue;
+          }
           putTree(gx, gz, vrngC.range(0.9, 1.4), vrngC, COMO_POOLS, DEEP_TINTS);
         }
         placedC++;
@@ -3650,12 +3661,27 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     valleyTown: VTOWN,  // 东湖村的小镇中心（「去东湖村」地标用它找环点）
     westhill: WHILL,    // 茜色谷：丘顶白城堡（正面朝垭口）
     como: COMO,         // 北汀湖庄：湖 + 庄园别墅 + 白城堡
+    // 圈外地标的**落点锚**：nearestRingPoint 按锚点找最近能站人的环点，
+    // 锚在哪一侧决定落在哪一侧——湖心/丘心当锚会落在丘顶背面或建筑占位边。
+    // 北汀湖庄：南岸（主世界侧）——落地镜头朝湖，别墅群与白城堡在湖对岸；
+    // 茜色谷：丘东 500m（垭口侧）——城堡正面朝东，落地仰看的是正面不是坡背。
+    // face：落地机头的朝向目标（jumpToPlace 用）——锚点只管「落在哪一侧」，
+    // 机头朝向由 face 定。圈外三个地标的 face 都指向丘心主景：环上挑出的
+    // 环点可能在锚点的任一侧（westglow 环西端比锚更靠丘），不设 face 时
+    // 机头朝锚=可能背对城堡，gEl 采样也跟着采反方向。
+    // 北汀湖庄锚放北岸东北段干草坡（COMO.x+394, COMO.z+700）：锚在湖心正北
+    // 时环点前方 12-45m 压水线，buildDropRoute 侧扫会把机头翻到背对主景的
+    // 方向（headAz 117° 背湖背堡）——锚即 2026-11 探针实测落点，环点落在
+    // 岸上干地，face 方向不触水，侧扫不触发，机头保持朝城堡丘。
+    northShore: { x: COMO.x + 394, z: COMO.z + 700, face: { x: CHILL.x, z: CHILL.z } },
+    westFront: { x: WHILL.x + 500, z: WHILL.z, face: { x: WHILL.x, z: WHILL.z } },
     // 北湖庄的丘顶白城堡（新天鹅堡第二个实例）的**落点锚位**：丘前草坡，
     // 正面正南方（城堡 ry 朝湖即朝南）——按它找环点命中丘前段，落地仰看
     // 正面。石造占位 r85 内的点 canDrop 会筛掉，不会落进城堡里。
     schloss: {
       x: CHILL.x,
       z: CHILL.z + 380,
+      face: { x: CHILL.x, z: CHILL.z },
     },
     heightAt,
     // 院子草：{ mesh, bound }。顶点着色器在相机距离 > bound.far 时把整根草

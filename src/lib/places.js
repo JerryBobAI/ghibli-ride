@@ -17,11 +17,16 @@ export function makePlaces({ lake, siteCenter, windmill, schloss, eastvale, west
   }
   // 北湖庄的丘顶白城堡：落点锚在丘前草坡（world.js 给成品坐标，正面朝湖
   // 即朝南），落地仰看城堡正面；塔楼群浮在林线上方。
+  // 落地机头的朝向目标（world.js 各锚点的 face 透传）：锚点只管「落在哪
+  // 一侧」，机头朝主景才让停机位（鸟后方）看到城堡/湖。world 不给 face 时
+  // jumpToPlace 退回锚点方向。
+  const withFace = (anchor) => (anchor?.face ? { face: anchor.face } : {});
   if (schloss) {
     list.push({
       id: 'schloss', label: '白城堡',
       blurb: '落在丘前草坡，仰看塔楼浮在林线上方',
       x: schloss.x, z: schloss.z, radius: 450,
+      ...withFace(schloss),
     });
   }
   // 三个圈外世界：各有专属观赏环（main.js RING_SPECS 里的 far 环），跳转后
@@ -40,6 +45,7 @@ export function makePlaces({ lake, siteCenter, windmill, schloss, eastvale, west
       id: 'westglow', label: '茜色谷',
       blurb: '落在丘前草坡上，仰看白城堡的正面',
       x: westglow.x, z: westglow.z, radius: 500,
+      ...withFace(westglow),
     });
   }
   if (northlake) {
@@ -47,6 +53,7 @@ export function makePlaces({ lake, siteCenter, windmill, schloss, eastvale, west
       id: 'northlake', label: '北汀湖庄',
       blurb: '绕湖一圈，别墅群与白城堡同框',
       x: northlake.x, z: northlake.z, radius: 700,
+      ...withFace(northlake),
     });
   }
   return list;
