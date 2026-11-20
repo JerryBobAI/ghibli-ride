@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261159a';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261162a';
 // 键盘只有一个入口（见 src/lib/keybus.js）：这里只按优先级注册，不再各自监听。
 import { onKeydown, LAYER } from './src/lib/keybus.js?v=20261119b';
 import { createPause } from './src/lib/pause.js?v=20261119d';
@@ -253,7 +253,7 @@ boot(
       // 手机仍关着，但理由变了：新实现（src/lib/dof.js）直接吃主缓冲的深度，
       // 不再像 BokehPass 那样把整个场景重渲一遍，成本从「按场景复杂度二倍」
       // 降到 4 个全屏 pass。要不要在真机上开，等实测帧率再定。
-      dof: MOBILE ? null : { focus: 42, aperture: 3.6e-6, maxblur: 0.0038, taps: 48 },
+      dof: MOBILE || new URLSearchParams(location.search).has('nodof') ? null : { focus: 42, aperture: 3.6e-6, maxblur: 0.0038, taps: 48 },
       // 4× MSAA 试过：和 FXAA 叠在一起反而更软（FXAA 在解析后的图上再抹一遍），
       // 只开 MSAA 关 FXAA 又和原来肉眼无法区分——代价是这几张 HDR target 的
       // 带宽和显存 ×4。没有可见收益，不留。

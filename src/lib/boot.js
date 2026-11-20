@@ -90,7 +90,14 @@ export async function boot(options, build) {
   const governor = createGovernor(renderer, options.quality || {});
   const pipeOpts = { ...(options.pipeline || {}) };
   if (!DIAG.bloom) pipeOpts.bloom = { ...(pipeOpts.bloom || {}), enabled: false };
-  pipeOpts.fxaa ??= DIAG.fxaa;
+  // FXAA 只在像素密度撑不起锯齿时才值。DPR≥1.75 时物理像素是逻辑尺寸的
+  // 3 倍以上，锯齿肉眼不可见；而这一遍全屏 pass 在 5.84MP（3200×1826）上
+  // 实测吃掉整整一档帧率：关掉它 p50 33.3→16.7、p95 50→16.8，bloom 和
+  // 调色都还开着。手机上 DPR 1.5，该开还是开；非 Retina 外接屏（DPR 1）
+  // 同理。`?fxaa` 可强制打开做对照。
+  const highDPI = renderer.getPixelRatio() >= 1.75;
+  pipeOpts.fxaa ??= DIAG.fxaa && !highDPI;
+  if (params.has('fxaa')) pipeOpts.fxaa = true;
   pipeOpts.filmOn ??= DIAG.film;
   // ?sea 是水下世界：它自带 ACES 后处理（两条 tonemap 曲线不能共用），
   // 飞行这套 HDR/bloom/DOF 建出来会被整段覆盖——不建，省下一整套全分辨率
@@ -110,7 +117,7 @@ export async function boot(options, build) {
   const hideQ = (params.get('hide') || '').trim();
   const diagTag = [
     DIAG.shadow ? '' : '无阴影', DIAG.bloom ? '' : '无泛光', DIAG.grass ? '' : '无草',
-    DIAG.fxaa ? '' : '无FXAA', DIAG.film ? '' : '无调色',
+    pipeOpts.fxaa ? '' : (DIAG.fxaa ? '高分屏免FXAA' : '无FXAA'), DIAG.film ? '' : '无调色',
     DIAG.basicShadow ? 'Basic阴影' : '',
     hideQ ? `隐藏 ${hideQ}` : '',
   ].filter(Boolean).join(' + ');
