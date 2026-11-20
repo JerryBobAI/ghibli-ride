@@ -9898,10 +9898,12 @@ boot(
         // 方向键 = 走路。第一次按下的那一帧从当前站位接住（自动碎步走到哪
         // 就从哪起步），此后按 dt 积分；松手停在原地，不会再跳回椭圆上。
         // 键盘给 ±1；左拇指的摇杆给模拟量（竖 = 前后、横 = 左右），两路相加再夹住。
-        const mv = THREE.MathUtils.clamp(
-          (keys.has('fwd') ? 1 : 0) - (keys.has('back') ? 1 : 0) + touchLift, -1, 1);
-        const ms = THREE.MathUtils.clamp(
-          (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0) + touchSteer, -1, 1);
+        // 自由视野不吃：同一套键在自由机位那支开的是**镜头**，人鸟钉在原地
+        // 呼吸——「自由视角只控制我自己的观察空间」，不该顺带拖着地上的人鸟走。
+        const mv = followCam ? THREE.MathUtils.clamp(
+          (keys.has('fwd') ? 1 : 0) - (keys.has('back') ? 1 : 0) + touchLift, -1, 1) : 0;
+        const ms = followCam ? THREE.MathUtils.clamp(
+          (keys.has('right') ? 1 : 0) - (keys.has('left') ? 1 : 0) + touchSteer, -1, 1) : 0;
         if ((mv || ms) && !groundWalkInit) {
           groundWalkInit = true;
           // 起点要取「上一帧站的位置」，不能读 bird.position：飞行块的积分每帧
