@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261152a';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261153a';
 // 键盘只有一个入口（见 src/lib/keybus.js）：这里只按优先级注册，不再各自监听。
 import { onKeydown, LAYER } from './src/lib/keybus.js?v=20261119b';
 import { createPause } from './src/lib/pause.js?v=20261119d';
@@ -13,7 +13,7 @@ import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
 import { createJournalUI } from './src/lib/journal-ui.js?v=20261141b';
 import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119b';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261136i';
+import { buildWorld } from './world.js?v=20261153a';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -1400,6 +1400,20 @@ boot(
     }
 
     const castle = world.group;
+    // `?hide=` 诊断：按构建阶段 kind 隐藏（逗号分隔、子串匹配）。
+    // 例：`?hide=trees` / `?hide=castle` / `?hide=trees,castle`。
+    // 隐藏同时生效在阴影 pass（castShadow 的对象也不画），所以量到的是
+    // 「几何 + 阴影 + 填充」的总和——正是真机上想知道的那个数。
+    {
+      const list = (new URLSearchParams(location.search).get('hide') || '')
+        .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+      if (list.length) {
+        castle.traverse((o) => {
+          const k = o.userData?.kind || '';
+          if (k && list.some((h) => k.includes(h))) o.visible = false;
+        });
+      }
+    }
     // 院子草：高空巡航时整片草都塌成退化三角形，可以直接不画。
     // 用 let：设置面板开启时才现场建（world.ensureYardGrass），要能换引用。
     let yardGrass = world.yardGrass;
