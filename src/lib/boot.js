@@ -452,7 +452,10 @@ export async function boot(options, build) {
   // 砍到底还超，才把倍数加一档（120→40fps / 25ms 预算，再不行 →30fps）。
   // 干净的窗口连续 ~45s 才退一档，避免在临界点来回摆。
   const PACE_BUDGET_MS = 12.5;
-  const noPace = params.has('nopace'); // 真机 A/B：隔帧 / 不隔帧
+  // 真机 A/B：隔帧 / 不隔帧。`?nocap` 一并关掉——那是「关掉所有自行降帧
+  // 机制」的开关（见 main.js 的 frameCap），不连隔帧一起关，量出来还是被
+  // 配平挡过的数。
+  const noPace = params.has('nopace') || params.has('nocap');
   let paceDiv = 1;
   let paceSkip = 0;
   let paceHz = 0;

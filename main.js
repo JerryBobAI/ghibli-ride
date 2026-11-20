@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261145a';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261146a';
 // 键盘只有一个入口（见 src/lib/keybus.js）：这里只按优先级注册，不再各自监听。
 import { onKeydown, LAYER } from './src/lib/keybus.js?v=20261119b';
 import { createPause } from './src/lib/pause.js?v=20261119d';
@@ -179,7 +179,10 @@ boot(
     // 自适应锁帧（移动端）：冷机 60、热了在 15~25 之间抖。持续低帧 3 秒就把
     // 上限钉在 30——帧间隔翻倍，GPU 有了空转间隙，发热慢一档，抖动消失。
     // 桌面不传，交给 vsync。判定细节与理由见 src/lib/boot.js 的 frameCapWatch。
-    frameCap: MOBILE ? { minFps: 24, holdSec: 3, warmupSec: 4, capFps: 30 } : null,
+    // `?nocap` 关掉锁帧，只给真机单变量对照用：锁一旦生效就把 33ms 以下的
+    // 读数全挡住，分不清「真算得慢」还是「锁住了」。
+    frameCap: MOBILE && !new URLSearchParams(location.search).has('nocap')
+      ? { minFps: 24, holdSec: 3, warmupSec: 4, capFps: 30 } : null,
     pipeline: {
       // 平涂画面里 bloom 一开就糖了，只留一点点给太阳和云的高光。
       // 阈值压到 1.28、强度抬到 0.19：日盘（6.0）和云边的暖光才能晕开一圈，
