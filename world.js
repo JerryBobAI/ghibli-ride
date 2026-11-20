@@ -2251,6 +2251,11 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
         c.setHex(hex).multiplyScalar(rr.range(0.93, 1.07));
         col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
       }
+      // RNG 补位：全场只有这一条流，而顶点数随 det 变（det=0 60 个 / det=1
+      // 240 个 / det=2 540 个），rr 的抽取次数也就跟着变——整片森林会重掷，
+      // 布局一变，「换了 det 所以变快」就分不清是不是撞上了更好的构图。
+      // 补到 240 次（det=1 的顶点数），换档时下游序列一格不挪。
+      for (let i = p.count; i < 240; i++) rr.range(0.93, 1.07);
       g.setAttribute('color', new THREE.BufferAttribute(col, 3));
       return g;
     };
@@ -2328,7 +2333,11 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
           // 树冠做大：吉卜力的树是要「压过房子」的，冠幅小于屋顶就读成灌木。
           const s = rad * vrng.range(0.64, 0.88);
           crownParts.push({
-            geo: crownGeo(s, leaf[Math.floor(vrng.range(0, 5))], vrng),
+            // det=0（20 面/瓣）：远景树占全场三角 85%（r 340~1500m 那圈
+            // 1.71M），而 r<340 的近景树另用 det=2 那套——中间这段既没近到
+            // 要看棱角，又远到一冠只有十几像素。先降这一档，看能不能真的
+            // 换出帧时间。
+            geo: crownGeo(s, leaf[Math.floor(vrng.range(0, 5))], vrng, 0),
             cls: CLS.foliage,
             m: xf(
               Math.cos(a) * rr,
