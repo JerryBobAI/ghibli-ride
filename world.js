@@ -2496,9 +2496,11 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
       treeTint.copy(TINT_COOL).lerp(TINT_WARM, vrng.range(0, 1));
       const mul = vrng.range(0.84, 1.12);
       if (estateAt(x, z) > 0) return;
-      // 700m 外换简化几何。挑哪套按坐标算、不抽 rng——这里多抽一次就把下游
-      // 整片森林挪位了。上面那些 vrng 抽取一个不少，位置/朝向/色相逐棵不变。
-      const far2 = x * x + z * z > 700 * 700;
+      // 340m 外换简化几何（原来门槛是 700m，340–700 这段还挂着 8 团冠，
+      // 一冠在画面上只有二十来像素）。挑哪套按坐标算、不抽 rng——这里多抽
+      // 一次就把下游整片森林挪位了；上面那些 vrng 抽取一个不少，位置/朝向/
+      // 色相逐棵不变。
+      const far2 = x * x + z * z > 340 * 340;
       const gUse = far2
         ? treeGeosFar2[Math.abs(Math.round(x * 13 + z * 7)) % treeGeosFar2.length]
         : g;
