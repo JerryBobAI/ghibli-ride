@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261162a';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261171a';
 // 键盘只有一个入口（见 src/lib/keybus.js）：这里只按优先级注册，不再各自监听。
 import { onKeydown, LAYER } from './src/lib/keybus.js?v=20261119b';
 import { createPause } from './src/lib/pause.js?v=20261119d';
@@ -13,7 +13,7 @@ import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
 import { createJournalUI } from './src/lib/journal-ui.js?v=20261141b';
 import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119b';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261161a';
+import { buildWorld } from './world.js?v=20261167a';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -89,7 +89,12 @@ const MOBILE = Q_OVERRIDE
 // 再往下 1.25 在 393pt 宽的屏上已经能看出软，而重景区仍到不了 33ms——
 // 拿观感换的那点帧率不值。
 // 录制时 pinRecQuality 钉的就是这个数，预览与成片分辨率始终是同一个。
-const QUALITY_DPR = MOBILE ? Math.min(DPR, 1.5) : Math.min(DPR, 2);
+//
+// 桌面 2 → 1.75（2026-11-20 晚）：DPR 2 在 Retina 上要画 500 万~770 万像素，
+// 每帧还要过 DOF 五个全屏 pass + 泛光 + 调色，GPU 长时间拉在高频——用户反馈
+// 「开了一会风扇就呼呼响」。1.75 线性分辨率降 12.5%、填充率降 23%，在 Retina
+// 密度上肉眼几乎分辨不出，功率却是实打实的一档。`?dpr=2` 可回满档对照。
+const QUALITY_DPR = MOBILE ? Math.min(DPR, 1.5) : Math.min(DPR, 1.75);
 
 // ── 退出 bfcache（只挂手机）──────────────────────────────────────
 // 两个世界都是几百 MB 级的页面（天空约 440MB 堆、海底约 180MB 顶点缓冲），
