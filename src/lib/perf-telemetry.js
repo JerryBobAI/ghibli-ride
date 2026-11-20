@@ -21,7 +21,7 @@ const CAP = 1024;
 const diagTag = (() => {
   const q = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
   const parts = [];
-  for (const k of ['noshadow', 'nobloom', 'nograss', 'nofxaa', 'nofilm']) {
+  for (const k of ['noshadow', 'nobloom', 'nograss', 'nofxaa', 'nofilm', 'basicshadow']) {
     if (q.has(k)) parts.push(k);
   }
   for (const k of ['dpr', 'hide']) {

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261155a';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261159a';
 // 键盘只有一个入口（见 src/lib/keybus.js）：这里只按优先级注册，不再各自监听。
 import { onKeydown, LAYER } from './src/lib/keybus.js?v=20261119b';
 import { createPause } from './src/lib/pause.js?v=20261119d';
@@ -13,7 +13,7 @@ import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
 import { createJournalUI } from './src/lib/journal-ui.js?v=20261141b';
 import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119b';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261157a';
+import { buildWorld } from './world.js?v=20261158a';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
