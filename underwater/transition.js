@@ -342,6 +342,14 @@ export function createDiveTransition(dir = 'in', opts = {}) {
       if (gone) return Promise.resolve();
       gone = true;
       return new Promise((res) => {
+        // is-instant 的本意只是「落地页别再播一遍入场」，但它连 transform 的
+        // 过渡一起关掉了——退场于是变成硬切：满屏渐变「啪」地消失，读起来
+        // 就是转场末尾闪一下。摘掉类、同步回流一次，让 1.05s 的滑动重新生效，
+        // 两个方向都以「推走」收尾。
+        if (el.classList.contains('is-instant')) {
+          el.classList.remove('is-instant');
+          void el.offsetHeight;
+        }
         el.classList.add('is-gone');
         setTimeout(() => {
           el.remove();

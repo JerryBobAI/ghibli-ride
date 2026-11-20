@@ -3,7 +3,7 @@
 // 用法：node tools/serve-https.mjs [port]
 import { createServer } from 'node:https';
 import { createReadStream } from 'node:fs';
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { appendFile, readFile, realpath, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -16,6 +16,7 @@ const PORT = Number(process.argv[2] || 8894);
 const CERT = join(CERTS_DIR, 'server.pem');
 const KEY = join(CERTS_DIR, 'server-key.pem');
 const CA_PEM = join(CERTS_DIR, 'ca.pem');
+const PROBE_LOG = process.env.PROBE_LOG || '/tmp/ghibli-probe.log';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -50,6 +51,18 @@ const server = createServer({
     const url = new URL(req.url, 'https://local');
     let pathname = decodeURIComponent(url.pathname);
     if (pathname === '/') pathname = '/index.html';
+    // 真机排障口，和 tools/serve.mjs 的同款：页面 sendBeacon 把状态 POST 过来，
+    // 按行追加进日志（PROBE_LOG，默认 /tmp/ghibli-probe.log）。主屏 Web App 走的是
+    // 这个 https 服务，所以这条在这里也必须有——否则手机上什么都上报不出来。
+    if (pathname === '/__probe') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = Buffer.concat(chunks).toString('utf8').slice(0, 900) || url.search.slice(1, 900);
+      const ip = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+      appendFile(PROBE_LOG, `${new Date().toISOString()} ${ip} ${body}\n`).catch(() => {});
+      res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+      return;
+    }
     // 只给 iPhone 装根证书留一个公钥下载口；certs/ 里的 server-key.pem 和
     // ca-key.pem 绝不能通过静态服务出去。点开头的路径（.git / .claude）也一并拒绝。
     if (pathname === '/ca.crt') {
