@@ -11,9 +11,9 @@ import { watchCanvas } from './src/lib/canvas-watch.js?v=20261119b';
 import { createIntro } from './src/lib/intro.js?v=20261119b';
 import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
 import { createJournalUI } from './src/lib/journal-ui.js?v=20261141b';
-import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119b';
+import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119c';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261175a';
+import { buildWorld } from './world.js?v=20261175b';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -2133,6 +2133,19 @@ boot(
           [-2400, 560], [-1790, 1760], [-580, 2320], [720, 2290], [1940, 1760],
           [2580, 570], [2420, -730], [1790, -1820], [760, -2640], [-610, -2660],
           [-1710, -1880], [-2330, -750],
+        ],
+      },
+      {
+        // 白城堡圈：北湖庄的圈外观赏环（far）。绕最佳观赏位（湖心与城堡丘
+        // 之间的湖面上空）一小圈：全程隔水仰望丘顶白城堡，前景带庄园别墅群。
+        // far: true = 不进自动游走的候选集（pickOtherRing），只走两条路——
+        // 「去某地」跳转、玩家在圈外松手时按最近距离接环。湖面不能降落，
+        // 所以这条环只巡游：jumpToPlace 对 hover 地标不触发 beginLanding。
+        key: 'schloss', label: '白城堡圈', base: 150, clear: 120, wave: 0.8,
+        far: true,
+        pts: [
+          [829, -5284], [772, -5062], [606, -4928], [452, -4928], [286, -5062],
+          [229, -5284], [286, -5506], [452, -5640], [606, -5640], [772, -5506],
         ],
       },
     ];
@@ -4572,9 +4585,15 @@ boot(
       return RING_COUNT - 1;
     };
     // 均匀地「换到其它任意一条」，而不是固定 A→B→A：环多了才像随机游走。
+    // 圈外观赏环（far）不进候选集——均匀随机选到它等于把巡游中的玩家一把
+    // 拽去 5.5km 外；它们只走「去某地」跳转和圈外松手就近接环两条路。
+    // 只抽一次 routeRng，抽取次数与旧实现一致。
     const pickOtherRing = () => {
-      const k = Math.floor(routeRng.next() * (RING_COUNT - 1));
-      return k >= routeRing ? k + 1 : k;
+      const cand = [];
+      for (let i = 0; i < RING_COUNT; i++) {
+        if (i !== routeRing && !RING_SPECS[i].far) cand.push(i);
+      }
+      return cand[Math.floor(routeRng.next() * cand.length)];
     };
     // 开始一段换圈。时长按两环的实际间距给：间距 300m → 约 18s（和原来的
     // 内→外一样），湖圈↔大圈 800m → 约 26s，最远一对（3.1km）→ 45s。夹在
@@ -7169,6 +7188,9 @@ boot(
       _fwd.copy(_t0).normalize();
       // 镜头是绕鸟转的：把视线从前进方向（环切线）转到地标方向的偏航角。
       applyRouteLook({ yaw: faceYaw(hit.tx, hit.tz, place.x - hit.x, place.z - hit.z), pitch: 0 });
+      // 观赏位（hover）：湖面/深谷这类不能落脚的地方，送到上空沿环巡游就
+      // 是「到访」——鸟继续绕圈，玩家随时按键接管。不触发降落。
+      if (place.hover) return true;
       // 庄园有固定庭院落点，走它自己的进场；其余就地落脚。
       if (place.id === 'estate') beginLanding('降落', 'estate');
       else beginLanding('降落', 'castle', { inPlace: true });
@@ -10911,6 +10933,7 @@ boot(
     };
     const ringShort = {
       castle: '城堡圈', lake: '湖圈', outer: '大圈', estate: '庭院圈', huge: '超大圈',
+      schloss: '白城堡圈',
     };
     window.__rings = {
       list: RING_SPECS.map((s, i) => ({ i, key: s.key, label: s.label })),
@@ -11026,7 +11049,7 @@ boot(
       hub.getWorldPosition(v);
       return { x: v.x, z: v.z };
     })();
-    const places = makePlaces({ lake: world.lake, siteCenter: SITE_CENTER, windmill: windmillPos });
+    const places = makePlaces({ lake: world.lake, siteCenter: SITE_CENTER, windmill: windmillPos, schloss: world.schloss });
 
     const journal = createJournal();
     const journalUI = createJournalUI({ journal });
