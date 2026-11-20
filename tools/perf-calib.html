@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>性能标定 · 空场景基线</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b0f14;overflow:hidden}
+  canvas{display:block}
+  #hud{position:fixed;left:12px;top:12px;color:#cfe3ff;font:13px/1.5 ui-monospace,Menlo,monospace;
+       background:rgba(0,0,0,.45);padding:8px 10px;border-radius:8px;white-space:pre}
+</style>
+<script type="importmap">
+{"imports":{"three":"../vendor/three/build/three.module.js"}}
+</script>
+</head>
+<body>
+<div id="hud">加载中…</div>
+<script type="module">
+// 真机标定页：不加载世界、不跑后处理，只画 N 个方块。
+//
+// 存在的理由：ghibli-ride 在 iPhone 上 `?nocap&dpr=1` 的轻景段仍有 26ms，
+// 而按像素数和三角数手算只需要个位数毫秒。在那个 20ms 之前，先证明
+// 「这台手机 + 这版 Safari 画一个空场景要多久」——如果空场景本身就是
+// 30ms，那前面所有关于场景成本的推断都建在沙子上。
+//
+// 参数：
+//   ?dpr=1.5     渲染像素比（默认 min(devicePixelRatio, 2)）
+//   ?boxes=2000  方块个数（默认 200，用来量几何/绘制开销）
+//   ?big=1       方块铺满屏幕（用来量纯填充率）
+import * as THREE from 'three';
+
+const q = new URLSearchParams(location.search);
+const DPR = Number(q.get('dpr')) || Math.min(devicePixelRatio || 1, 2);
+const BOXES = Number(q.get('boxes') ?? 200);
+const BIG = q.has('big');
+
+const hud = document.getElementById('hud');
+const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, stencil: false });
+renderer.setPixelRatio(DPR);
+renderer.setSize(innerWidth, innerHeight, false);
+renderer.info.autoReset = false;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x7fa6c9);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.5, 4000);
+camera.position.set(0, 0, 6);
+
+const geo = new THREE.BoxGeometry(BIG ? 40 : 1, BIG ? 40 : 1, BIG ? 40 : 1);
+const mat = new THREE.MeshBasicMaterial({ color: 0xffcf7a });
+const boxes = [];
+for (let i = 0; i < BOXES; i++) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6);
+  scene.add(m);
+  boxes.push(m);
+}
+
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+});
+
+const CAP = 1024;
+const ring = new Float32Array(CAP);
+const scratch = new Float32Array(CAP);
+let n = 0; let at = 0; let since = 0; let last = performance.now();
+
+const pct = (p) => {
+  if (!n) return 0;
+  scratch.set(ring.subarray(0, n));
+  const a = n === CAP ? scratch : scratch.subarray(0, n);
+  a.sort();
+  return +a[Math.min(n - 1, Math.floor(p * n))].toFixed(1);
+};
+
+const send = (obj) => {
+  try {
+    const msg = JSON.stringify(obj);
+    if (navigator.sendBeacon) navigator.sendBeacon('/__probe', new Blob([msg], { type: 'text/plain' }));
+    else fetch('/__probe', { method: 'POST', body: msg, keepalive: true }).catch(() => {});
+  } catch { /* 没端点就算了 */ }
+};
+
+function frame(now) {
+  const dt = now - last;
+  last = now;
+  if (dt > 0 && dt < 400) {
+    ring[at] = dt; at = (at + 1) % CAP; if (n < CAP) n++;
+    since += dt;
+  }
+  const k = now * 0.001;
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    b.rotation.set(k * (0.3 + i * 0.001), k * (0.5 + i * 0.001), 0);
+  }
+  renderer.info.reset();
+  renderer.render(scene, camera);
+  if (since >= 5000 && n) {
+    since = 0;
+    const p50 = pct(0.5); const p95 = pct(0.95);
+    send({
+      k: 'perf', v: 'calib1', scene: 'calib',
+      p50, p95, max: pct(1),
+      calls: renderer.info.render.calls, tris: renderer.info.render.triangles,
+      dpr: +renderer.getPixelRatio().toFixed(2), devicePixelRatio: devicePixelRatio,
+      boxes: BOXES, big: BIG ? 1 : 0,
+      px: renderer.domElement.width * renderer.domElement.height,
+      vis: document.visibilityState, ts: Date.now(),
+    });
+    n = 0; at = 0;
+    hud.textContent = `dpr ${DPR}  boxes ${BOXES}\np50 ${p50}ms  p95 ${p95}ms`;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
