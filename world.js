@@ -103,6 +103,10 @@ const CHILL = { x: 620, z: -6480 };
 const CGAP_A = Math.atan2(COMO.z, COMO.x);   // 垭口方位（原点→北心）
 // 垭口方位（以谷心为原点、朝主世界方向）：atan2(650, -5450) ≈ 3.02
 const VGAP_A = 3.02;
+// 谷地小镇中心（湖西北岸 800m）。9.5 盖房以它为圆心撒点，「去东湖村」的
+// 地标也用它——谷心离湖太近，按谷心找环点会命中湖缘过渡带（见 main.js
+// eastvale 环注释）。
+const VTOWN = { x: VLAKE.x + Math.cos(VGAP_A) * 800, z: VLAKE.z + Math.sin(VGAP_A) * 800 };
 const RIVER = [
   [2350, -1750], [1550, -900], [1180, -100], [820, 900],
   [-100, 1560], [-950, 1400], [-1500, 1050],
@@ -2200,8 +2204,8 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     const vrngV = vrng.fork(5102);   // 谷地子流：不动主世界的随机序列
     const B = newBatch();
     const roofs = [P.roof, P.roofAlt, P.roofBlue];
-    const VCX = VLAKE.x + Math.cos(VGAP_A) * 800;   // 湖西北岸
-    const VCZ = VLAKE.z + Math.sin(VGAP_A) * 800;
+    const VCX = VTOWN.x;   // 湖西北岸（顶层 VTOWN，与「去东湖村」地标同源）
+    const VCZ = VTOWN.z;
     let placed = 0;
     for (let i = 0; i < 240 && placed < 56; i++) {
       const a = vrngV.range(0, TAU);
@@ -3639,6 +3643,13 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     waterY: WATER_Y,
     // 湖心坐标：开场「去某地」与飞行日志的地标表要它，别在别处抄一份。
     lake: LAKE,
+    // 三个圈外世界的圆心：「去某地」的观赏环绕它们铺开，地标 x/z 就用圆心
+    // （nearestRingPoint 的 canDrop 会自动筛掉湖面/丘顶建筑上空的点，
+    //  把鸟落在环上那一段能站人的草地）。
+    valley: VALLEY,     // 东湖村：谷地小镇 + 小湖
+    valleyTown: VTOWN,  // 东湖村的小镇中心（「去东湖村」地标用它找环点）
+    westhill: WHILL,    // 茜色谷：丘顶白城堡（正面朝垭口）
+    como: COMO,         // 北汀湖庄：湖 + 庄园别墅 + 白城堡
     // 北湖庄的丘顶白城堡（新天鹅堡第二个实例）的**最佳观赏位**：不是丘心，
     // 是湖心靠主世界侧的延长线上——隔整个湖面望城堡正面，前景带别墅群。
     // 直接给成品坐标，places.js 不做插值（它的 lake 是主世界的湖，不是 COMO）。

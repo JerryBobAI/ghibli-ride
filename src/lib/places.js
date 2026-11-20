@@ -6,7 +6,7 @@
 
 // 半径 = 邮戳判定圈：鸟的水平距离进圈就算「到过」。城堡山体大、湖面宽，
 // 所以这两个给的圈明显更宽。
-export function makePlaces({ lake, siteCenter, windmill, schloss }) {
+export function makePlaces({ lake, siteCenter, windmill, schloss, eastvale, westglow, northlake }) {
   const list = [
     { id: 'castle', label: '城堡', blurb: '绕回塔尖，看晨光落在石墙上', x: 0, z: 0, radius: 600 },
     { id: 'estate', label: '庄园', blurb: '贴着院墙转一圈，看新修的石造庭院', x: siteCenter.x, z: siteCenter.z, radius: 450 },
@@ -24,6 +24,31 @@ export function makePlaces({ lake, siteCenter, windmill, schloss }) {
       blurb: '退到湖面上仰望，塔楼群浮在林线上方',
       x: schloss.x, z: schloss.z, radius: 450,
       hover: true,   // 湖面落不了地：到访 = 送到观赏环上巡游，不触发降落
+    });
+  }
+  // 三个圈外世界：各有专属观赏环（main.js RING_SPECS 里的 far 环），跳转后
+  // 环上 canDrop 自动挑能站人的那段草地就地降落——湖面/丘顶建筑上空的点
+  // 会被筛掉，落下来一定踩在草地/田埂上。
+  if (eastvale) {
+    list.push({
+      id: 'eastvale', label: '东湖村',
+      blurb: '翻进谷地，落在村口的田埂上看小镇',
+      // 谷心到村口田埂落点段 ~530m，圈窄了邮戳盖不住落点
+      x: eastvale.x, z: eastvale.z, radius: 700,
+    });
+  }
+  if (westglow) {
+    list.push({
+      id: 'westglow', label: '茜色谷',
+      blurb: '落在丘前草坡上，仰看白城堡的正面',
+      x: westglow.x, z: westglow.z, radius: 500,
+    });
+  }
+  if (northlake) {
+    list.push({
+      id: 'northlake', label: '北汀湖庄',
+      blurb: '绕湖一圈，别墅群与白城堡同框',
+      x: northlake.x, z: northlake.z, radius: 700,
     });
   }
   return list;
