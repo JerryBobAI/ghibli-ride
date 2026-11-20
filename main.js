@@ -13,7 +13,7 @@ import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
 import { createJournalUI } from './src/lib/journal-ui.js?v=20261141b';
 import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119b';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261167a';
+import { buildWorld } from './world.js?v=20261173a';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -1355,6 +1355,11 @@ boot(
       // 院子草：手机上撮数砍半——实测这一份草单帧 6.8M 三角，占整帧四成，
       // 而飞行时单根草叶不足一个像素。?nograss 是给真机测成本用的开关。
       grassClumps: MOBILE ? 225000 : undefined,
+      // 树冠细分：手机 0（20 面/瓣），桌面 1（80 面/瓣）。手机一冠不足一个
+      // 指甲盖，棱角看不见；桌面看得清剪影，用户明确要求「Mac 上树要圆」。
+      // 两边 RNG 抽取次数都是 240（crownGeo 里补位到 det=1 的顶点数），
+      // 所以世界布局逐棵一致，换的只有面数。
+      treeDet: MOBILE ? 0 : 1,
       noGrass,
       // 真机排障：整段构建是同步的，心跳插不进来；每段开始报一次，
       // 进程被杀时日志就停在最后那句（见 world.js 的 onStage 说明）。
