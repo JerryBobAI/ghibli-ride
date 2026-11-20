@@ -2328,8 +2328,10 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     group.add(finish(B, MAT.v, 0, null));
     // 净空占位：一个保守圆柱罩住全部建筑（顶取高塔尖 + 杆）。castleTopAt
     // 是「脚下最高实体面」的唯一口径，飞行净空/俯冲限位/落点判定都读它。
+    // walkR 是**步行**阻挡半径（建筑实际包络 + 几米）：r95 的边缘到墙根
+    // 隔着几十米裸草坡，walkBlocked 读它会把人拦在半坡上（隐形墙）。
     castleVolumes.push({
-      x: WHILL.x, z: WHILL.z, r: 95,
+      x: WHILL.x, z: WHILL.z, r: 95, walkR: 68,
       top: y0 + 68 + 10.5 * 0.35 + 25 + 68 * 0.11 + 2,
     });
   }
@@ -2489,9 +2491,10 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     cypress(-44, 18, 22, 2.4);
     group.add(finish(B, MAT.v, 0, null));
     // 净空占位：一个保守圆柱罩住别墅群（顶取角塔尖 + 杆）。同 9.6，
-    // castleTopAt 是「脚下最高实体面」的唯一口径。
+    // castleTopAt 是「脚下最高实体面」的唯一口径。walkR = 步行阻挡半径
+    // （别墅包络 + 几米，平台花园的柏树列不挡路）。
     castleVolumes.push({
-      x: CVILLA.x, z: CVILLA.z, r: 80,
+      x: CVILLA.x, z: CVILLA.z, r: 80, walkR: 55,
       top: y0 - 2 + 32 + 5.6 * 0.35 + 13 + 32 * 0.11 + 2,
     });
   }
@@ -2586,8 +2589,9 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     }
     group.add(finish(B, MAT.v, 0, null));
     // 净空占位：一个保守圆柱罩住城堡群（顶取高塔尖 + 杆）。同 9.6/9.7。
+    // walkR = 步行阻挡半径（0.8 倍城堡的实际包络 + 几米）。
     castleVolumes.push({
-      x: CHILL.x, z: CHILL.z, r: 85,
+      x: CHILL.x, z: CHILL.z, r: 85, walkR: 56,
       top: y0 - 2.5 + 54 + 8.4 * 0.35 + 20 + 54 * 0.11 + 2,
     });
   }
@@ -3598,6 +3602,26 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     return e > top ? e : top;
   };
 
+  // 步行口径的城堡占位（main.js 的 walkBlocked / groundAt 读它）：圆柱类
+  // 占位用 walkR（建筑实际包络 + 几米），没填的（主世界塔/环/主堡）退回
+  // 净空 r——主世界的「被挡处」就是墙根，视觉成立，行为不变。ring（主世界
+  // 院墙带）原样保留：那道墙本来就该挡人。estate 室内地坪不并进来：室内
+  // 放行走的是 walkBlocked 里 estate.contains 那一条，与净空占位无关。
+  const castleWalkAt = (x, z) => {
+    let top = -1e9;
+    for (const v of castleVolumes) {
+      if (v.ring) {
+        const d = Math.hypot(x, z);
+        if (d >= v.ring[0] && d <= v.ring[1] && v.top > top) top = v.top;
+      } else {
+        const r = v.walkR ?? v.r;
+        const dx = x - v.x, dz = z - v.z;
+        if (dx * dx + dz * dz <= r * r && v.top > top) top = v.top;
+      }
+    }
+    return top;
+  };
+
   // ── 地面反照率（只给「主角脚下的反射色」用）───────────────────
   // 不参与渲染，也不追求精确：只回答「鸟底下这一片大概是什么颜色」。
   // 主角朝下的那一半吃到的是这层反光——飞过湖面偏青、掠过城堡偏沙、
@@ -3697,6 +3721,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     // heightAt 只管地形，这两层山是独立的网格，地形函数里查不到。
     ridgePeaks: nearPeaks,
     castleTopAt,
+    castleWalkAt,
     estate,
     bounceAt,
     // 看点：既要在城堡塔尖，也要把山脚的镇子带进画面

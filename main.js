@@ -13,7 +13,7 @@ import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
 import { createJournalUI } from './src/lib/journal-ui.js?v=20261141b';
 import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261121';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261176d';
+import { buildWorld } from './world.js?v=20261176e';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -1500,6 +1500,10 @@ boot(
     // 城堡占位：脚下一带最高的建筑上表面（不在建筑上返回 -1e9）。
     // 和 ridgeAt 是同一类东西——「脚下这一列有多高的实体」，只是那座是山、这座是房。
     const castleTopAt = world.castleTopAt;
+    // 步行口径的城堡占位（圈外三座填了 walkR = 建筑实际包络 + 几米）：
+    // 净空圆柱 r 是给飞行净空的保守罩，比墙根大出几十米裸坡——walkBlocked /
+    // groundAt 直接读它会把人拦在半坡草地上、顶到屋顶高度（隐形墙）。
+    const castleWalkAt = world.castleWalkAt;
     const ridgePeaks = world.ridgePeaks;
     const RIDGE_BASE = -40;      // 圆锥底缘的高度（和 world.js 的摆放一致）
     // 贴地飞行的余量（m）。民居、树、风车都不到这个高度，靠地形这一层一起兜住。
@@ -5621,7 +5625,9 @@ boot(
       if (world.heightAt(x, z) < -1.2) return true;
       // 城堡顶/庄园建筑顶都算「脚下实体」。但庄园里的房间是空心的：庄园
       // 自己说这点能走（室内、门洞）就放过去，墙带仍由 estate.blocked 拦。
-      if (castleTopAt(x, z) > -1e8) {
+      // 读**步行口径**：净空圆柱的 r95/r85 比墙根大出几十米裸坡，读它会
+      // 把人拦在离城墙几十米的半坡上——用户实拍「一堵隐形墙」。
+      if (castleWalkAt(x, z) > -1e8) {
         const estate = world.estate;
         const open = estate?.contains(x, z, 0) && !estate.blocked(x, z);
         if (!open) return true;
@@ -5719,11 +5725,13 @@ boot(
     const _groundFwd = new THREE.Vector3().copy(PERCH.fwd);
     const _landQ = new THREE.Quaternion().copy(_padQ);
     // 地面高度取三层较高者：地形 / 山体 / 城堡顶。只查 heightAt 会落进山腰
-    // 或主堡屋顶，落地那一下直接穿模。
+    // 或主堡屋顶，落地那一下直接穿模。城堡层读**步行口径**（castleWalkAt）：
+    // walkBlocked 放人进净空圆柱的环带后，这里若还读 r95 口径会把人顶到
+    // 「屋顶高度」（300m 级）——两个口径必须一起换。
     const groundAt = (x, z) => Math.max(
       world.heightAt(x, z),
       ridgeAt(x, z),
-      castleTopAt(x, z),
+      castleWalkAt(x, z),
     );
     // 人走的「地面」：进了庄园的房间，脚下是抬起来的室内地坪（台基顶），
     // 屋顶不能算——castleTopAt 在建筑轮廓内返回屋顶，照 groundAt 走人会被
