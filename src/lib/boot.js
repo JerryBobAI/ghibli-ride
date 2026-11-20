@@ -144,20 +144,30 @@ export async function boot(options, build) {
   };
   syncSky();
 
+  // 视口比物理屏矮多少（见下面的 viewportChin）：声明在 resize 之前，具体实现
+  // 在视口诊断那一块接管，避免 resize 依赖后面才初始化的 const（TDZ）。
+  let chinOf = () => 0;
+
   function resize() {
     const w = window.innerWidth;
-    const h = window.innerHeight;
+    // iOS 主屏 App 缩视口时（852 → 793），布局视口只到 793，但**屏幕**仍是 852：
+    // 固定层不会被布局视口裁掉，所以把画布按物理高度补齐，多出来的那一条正好
+    // 画在屏幕最下面，盖住那条白边；贴底 HUD 靠 CSS 的 --chin 一起下移。
+    const chin = chinOf();
+    const h = window.innerHeight + chin;
+    if (chin) renderer.domElement.style.height = `${h}px`;
+    else renderer.domElement.style.height = '';
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    // 同上：只改缓冲区，不写 inline 样式
+    // 同上：只改缓冲区，不写 inline 样式（高度例外，见上）
     renderer.setSize(w, h, false);
     pipeline.setSize(w, h);
     controller.resize?.(w, h);
   }
 
   renderer.__onPixelRatioChange = () => {
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
-    pipeline.setSize(window.innerWidth, window.innerHeight);
+    // 走 resize()，别在这里另写一遍尺寸——视口的 chin 补偿只在那一处
+    resize();
   };
 
   let resizeTimer = 0;
@@ -177,35 +187,143 @@ export async function boot(options, build) {
 
   // iOS 主屏 App 的视口收缩 bug（iOS 17 ~ 26 都在）：横竖屏切换、从后台回来、
   // 或某些冷启动路径下，innerHeight / visualViewport / 100dvh 会**一起**少掉
-  // 一条状态栏的高度（实测 iPhone 15 Pro：852 → 793），底部永久露出一条 59px
-  // 的页面底色，固定底栏也随之整体浮高同样的距离。
+  // 一条状态栏的高度（实测 iPhone 15 Pro：852 → 793），底部永久露出一条白边，
+  // 贴底 HUD 也随之浮高同样的距离。
   // 这个差额在 CSS 里量不出来（100% 跟着错的视口走），只能拿 screen 的物理
-  // 尺寸对照；一旦对不上，就「隐藏一个整屏元素 → 同步回流 → 恢复」，逼
-  // WebKit 重新量一次窗口——通常这一下就把视口拉回真实高度。
+  // 尺寸对照。两条腿：
+  //   ① resize() 里按物理高度补画布 + CSS 的 --chin 下移贴底元素（一定能盖住）；
+  //   ② 顺手试着让 WebKit 自己把视口拉回来（成功的话 ① 自然归零）。
+  // ② 的旧写法是切换一个 position:fixed 探针的 display——固定元素根本不在
+  // 布局树里，文档尺寸一点没变，WebKit 不会重新量窗口，等于空转（真机白边
+  // 一直没消）。现在改成让**文档根**真的换一次高度，再重塞一遍 viewport meta，
+  // 这两下都会逼它重算布局视口；补不回来就交给 ①，不再反复抖。
   const standalone = navigator.standalone === true
     || matchMedia('(display-mode: standalone)').matches;
   const screenLong = Math.max(screen.width, screen.height);
   const screenShort = Math.min(screen.width, screen.height);
-  const viewportChin = () => {
-    if (!standalone) return 0;
-    const physical = window.innerHeight >= window.innerWidth ? screenLong : screenShort;
-    const short = physical - window.innerHeight;
-    return short > 8 ? short : 0;
+  // 量一条 CSS 长度实际是多少 px（100lvh / 100dvh 这类视口单位各报各的）
+  const cssLen = (len) => {
+    if (!document.body) return 0;
+    const d = document.createElement('div');
+    d.style.cssText = `position:fixed;top:0;left:0;width:1px;height:${len};visibility:hidden;pointer-events:none`;
+    document.body.appendChild(d);
+    const h = Math.round(d.getBoundingClientRect().height);
+    d.remove();
+    return h;
   };
-  const healProbe = document.createElement('div');
-  healProbe.setAttribute('aria-hidden', 'true');
-  healProbe.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1';
-  document.body.appendChild(healProbe);
+  // 物理高度不只有一个信源，而且它们会**一起错**：这个 bug 的形态就是
+  // innerHeight / visualViewport / 100dvh 同时少掉一条状态栏，screen 在某些
+  // 版本上也跟着缩。所以这里把能问的都问一遍取最大值——多量的部分只是让画布
+  // 长出屏幕被裁掉，不会画错；少算就会留一条边。
+  // 每次探测要量两个 CSS 长度（各逼一次布局），而 resize 是高频回调——
+  // 250ms 内复用上一次的结果，避免滑动/旋转时反复整页重排。
+  let probeCache = { t: -1e9, v: null };
+  const viewportProbe = () => {
+    if (probeCache.v && performance.now() - probeCache.t < 250) return probeCache.v;
+    const inner = window.innerHeight;
+    const portrait = window.innerHeight >= window.innerWidth;
+    const cands = {
+      inner,
+      vv: Math.round(window.visualViewport?.height || 0),
+      screen: portrait ? screenLong : screenShort,
+      avail: portrait ? Math.max(screen.availWidth, screen.availHeight) : Math.min(screen.availWidth, screen.availHeight),
+      lvh: cssLen('100lvh'),
+      dvh: cssLen('100dvh'),
+    };
+    let target = inner;
+    for (const v of Object.values(cands)) if (v > target) target = v;
+    const out = { inner, target, gap: target - inner > 8 ? target - inner : 0, cands };
+    probeCache = { t: performance.now(), v: out };
+    return out;
+  };
+  // 这条差额只在 black-translucent 下是「bug」：那是视口被顶上去、底边画不到。
+  // 换成 black / default 后状态栏是不透明独立条，视口比 screen 矮一截本来就对，
+  // 再按差额撑画布反而是错的（画布超出视口被裁、贴底元素被推出屏幕）。
+  const statusBarStyle = document
+    .querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')
+    ?.getAttribute('content')?.trim().toLowerCase();
+  const translucent = statusBarStyle === 'black-translucent';
+  const viewportChin = () => (standalone && translucent ? viewportProbe().gap : 0);
+  chinOf = viewportChin;
+
+  // 真机取证：主屏 App 里这些数字到底是多少，本地服务收得到（/__probe →
+  // /tmp/ghibli-probe.log）。只发数字、只发两次，端点不存在就静默失败。
+  const reportViewport = (tag) => {
+    if (!standalone) return;
+    try {
+      const p = viewportProbe();
+      const el = renderer.domElement;
+      const msg = JSON.stringify({
+        v: 'boot', tag, t: Math.round(performance.now()),
+        inner: [Math.round(innerWidth), Math.round(innerHeight)],
+        screen: [screen.width, screen.height],
+        avail: [screen.availWidth, screen.availHeight],
+        vv: window.visualViewport
+          ? [Math.round(visualViewport.width), Math.round(visualViewport.height), +visualViewport.scale.toFixed(3)]
+          : null,
+        client: [document.documentElement.clientWidth, document.documentElement.clientHeight],
+        gap: p.gap, cands: p.cands,
+        mode: [navigator.standalone === true, matchMedia('(display-mode: standalone)').matches],
+        meta: document.querySelector('meta[name="viewport"]')?.getAttribute('content'),
+        vvTop: window.visualViewport ? +visualViewport.offsetTop.toFixed(2) : null,
+        scroll: [scrollX, scrollY, document.documentElement.scrollHeight],
+        chin: document.documentElement.style.getPropertyValue('--chin'),
+        sb: statusBarStyle, heal: healStat,
+        canvas: el ? [el.width, el.height, getComputedStyle(el).height] : null,
+        dpr: devicePixelRatio,
+        ua: navigator.userAgent,
+      });
+      if (navigator.sendBeacon) navigator.sendBeacon('/__probe', new Blob([msg], { type: 'text/plain' }));
+      else fetch('/__probe', { method: 'POST', body: msg, keepalive: true }).catch(() => {});
+    } catch { /* 没端点就算了 */ }
+  };
+  [2500, 7000].forEach((ms, i) => setTimeout(() => reportViewport(i ? 'late' : 'boot'), ms));
+  const metaViewport = document.querySelector('meta[name="viewport"]');
+  // 视口重排探针：iOS 只在**文档尺寸变化**时才重新量一次窗口。position:fixed 的
+  // 元素不在布局树里，翻它的 display 文档纹丝不动——早先那版就是这么空转的，
+  // 而且引用的 healProbe 根本没定义，一触发就 ReferenceError。
+  // 现在改成临时塞一个**在正常文档流里**的 100vh 块：文档瞬间比布局视口高一截，
+  // 翻转 display + 同步回流逼它重算，量到结果就把它拿走，不留可滚动面积。
+  const nudgeViewport = () => {
+    if (!document.body) return window.innerHeight;
+    const el = document.createElement('div');
+    el.setAttribute('aria-hidden', 'true');
+    el.style.cssText = 'width:1px;height:100vh;margin:0;padding:0;opacity:0;pointer-events:none;';
+    document.body.appendChild(el);
+    void el.offsetHeight;                        // 文档先长到 100vh
+    el.style.display = 'none';
+    void document.documentElement.offsetHeight;  // 同步回流：中间不插绘制
+    el.style.display = '';
+    void document.documentElement.offsetHeight;
+    const after = window.innerHeight;
+    window.scrollTo(0, 0);
+    el.remove();
+    return after;
+  };
+  let healStat = null;
+  let lastNudge = -1e9;
   const healViewport = () => {
-    if (!viewportChin()) return;
-    healProbe.style.display = 'none';
-    void healProbe.offsetHeight;   // 同步回流：中间不插绘制，不闪帧
-    healProbe.style.display = '';
+    const before = window.innerHeight;
+    let after = before;
+    // 只有 black-translucent 才该是满屏；量出来矮一条状态栏就先抢一次。
+    // 每次重排要逼三次布局，所以 1.5s 内只做一次，避免 resize 抖动时连环重排。
+    if (standalone && translucent && performance.now() - lastNudge > 1500 && viewportProbe().gap > 8) {
+      lastNudge = performance.now();
+      after = nudgeViewport();
+      probeCache.v = null;   // 重排过，缓存作废
+    }
+    healStat = [before, after];
+    const chin = viewportChin();
+    // --chin 是布局侧的唯一开关：画布补偿和贴底元素的位移都读它
+    document.documentElement.style.setProperty('--chin', chin ? `${chin}px` : '0px');
     resize();
   };
-  [0, 300, 1200].forEach((ms) => setTimeout(healViewport, ms + 60));
+  // 冷启动时视口可能要两三秒才定下来（首帧、安全区落定、从后台回来各一次），
+  // 采样点拉到 9s；补不回来就只会重复设置同样的 --chin，不会闪。
+  [0, 300, 1200, 2400, 4000, 6500, 9000].forEach((ms) => setTimeout(healViewport, ms + 60));
   addEventListener('pageshow', () => setTimeout(healViewport, 60));
   addEventListener('orientationchange', () => setTimeout(healViewport, 260));
+  addEventListener('resize', () => setTimeout(healViewport, 220));
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) setTimeout(healViewport, 120);
   });
@@ -230,9 +348,7 @@ export async function boot(options, build) {
     if (!layoutStale()) return;
     window.scrollTo(0, 0);
     if (!layoutStale()) { resize(); return; }
-    healProbe.style.display = 'none';
-    void healProbe.offsetHeight;   // 同步回流：中间不插绘制，不闪帧
-    healProbe.style.display = '';
+    nudgeViewport();
     resize();
   };
   [0, 260, 700].forEach((ms) => setTimeout(healLayout, ms));

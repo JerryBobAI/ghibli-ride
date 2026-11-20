@@ -1,5 +1,6 @@
-// 飞行日志的两张脸：落地结算卡（自动弹一次）与嵌在设置「存档」页里的
-// 今日流水 / 旅行护照。
+// 飞行日志的两张脸：落地结算卡与嵌在设置「存档」页里的今日流水 / 旅行护照。
+// 结算卡**不再随降落自动弹**（降落本来就是连续的事，卡片打断驾驶），入口
+// 只有两个：存档页里点某一趟飞行，或 QA 的 __journal.simulateLanding。
 //
 // 数据全在 journal.js，这里只负责画。样式骨架在 index.html：结算卡在
 // #journal-pop，流水与护照分别写进 #j-today / #j-pass（页签与显示由
@@ -46,6 +47,14 @@ export function createJournalUI({ journal } = {}) {
     document.getElementById('jp-sec').textContent = fmtDurShort(entry.sec);
     document.getElementById('jp-alt').textContent = `${Math.round(entry.maxAlt)} m`;
     document.getElementById('jp-cli').textContent = CLIMATE(entry.climate);
+    // 这一趟进过圈的地标（城堡 / 庄园 / 湖畔 / 风车田）。老记录没有这个字段，
+    // 空着就整行藏掉，不留一条横线。
+    const pl = document.getElementById('jp-places');
+    if (pl) {
+      const names = (entry.places || []).map((id) => STAMP_BY_ID.get(id)?.label).filter(Boolean);
+      pl.textContent = names.length ? `去过：${names.join(' · ')}` : '';
+      pl.hidden = !names.length;
+    }
     const st = document.getElementById('jp-stamps');
     const names = (entry.stamps || []).map((id) => STAMP_BY_ID.get(id)?.label).filter(Boolean);
     if (names.length) {
@@ -70,16 +79,18 @@ export function createJournalUI({ journal } = {}) {
     if (!todayPane) return;
     const sum = journal.todaySummary();
     const head = sum.count
-      ? `${sum.date} · ${sum.count} 趟 · ${fmtDist(sum.dist)} · ${fmtDur(sum.sec)}`
+      ? `${sum.date} · ${sum.count} 趟 · ${fmtDist(sum.dist)} · ${fmtDur(sum.sec)} · 点一趟看结算卡`
       : `${sum.date} · 今天还没有飞行`;
-    const rows = sum.entries.slice().reverse().map((e) => {
+    // data-i 存的是 entries 里的原始下标（渲染是倒序的，不能拿行号当索引）
+    const rows = sum.entries.map((e, i) => {
       const places = (e.places || []).map((id) => STAMP_BY_ID.get(id)?.label).filter(Boolean);
-      return `<li>
+      return `<li class="is-tappable"><button class="j-row" type="button" data-i="${i}"
+          aria-label="看这一趟的结算卡：${esc(e.t)}">
         <b>${esc(e.t)}</b>
         <span>${fmtDist(e.dist)} · ${fmtDurShort(e.sec)} · 最高 ${Math.round(e.maxAlt)} m</span>
         <i>${esc([CLIMATE(e.climate), places.join(' · ')].filter(Boolean).join(' · '))}</i>
-      </li>`;
-    }).join('');
+      </button></li>`;
+    }).reverse().join('');
     todayPane.innerHTML = `<p class="j-sum">${esc(head)}</p>`
       + (rows ? `<ul class="j-list">${rows}</ul>` : '');
   };
@@ -108,6 +119,16 @@ export function createJournalUI({ journal } = {}) {
 
   const refresh = () => { renderToday(); renderPassport(); };
   refresh();   // 先画出空态：设置面板一打开就有一整页，不闪白
+
+  // 结算卡的唯一入口：存档页「今日」里点某一趟。降落不再自动弹卡，
+  // 但记录照旧——想回看就去设置里点。
+  todayPane?.addEventListener('click', (e) => {
+    const row = e.target.closest?.('.j-row');
+    if (!row || !todayPane.contains(row)) return;
+    const sum = journal.todaySummary();
+    const entry = sum.entries[Number(row.dataset.i)];
+    if (entry) showLanding({ entry, today: sum });
+  });
 
   // 结算卡上的「查看日志」：打开设置 → 存档页 → 今日。设置可能还没初始化，
   // 用 window 把手（main.js 里那套 __settings 在模块末尾挂上）。
