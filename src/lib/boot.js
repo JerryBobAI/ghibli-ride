@@ -5,7 +5,7 @@ import { createPipeline } from './pipeline.js?v=20261152a';
 import { probeWebGL, showFallback } from './probe.js';
 import { createGovernor } from './quality.js?v=20261134a';
 import { createPerfHud } from './perf.js?v=20261142a';
-import { createPerfTelemetry } from './perf-telemetry.js?v=20261155a';
+import { createPerfTelemetry } from './perf-telemetry.js?v=20261159a';
 import { RNG } from './rng.js';
 import { createNoise } from './noise.js';
 
@@ -43,6 +43,12 @@ export async function boot(options, build) {
     // 4 遍里哪几遍真值钱，只有逐个关掉才知道。不改画质决策，只做单变量对照。
     fxaa: !params.has('nofxaa'),
     film: !params.has('nofilm'),
+    // `?basicshadow`：阴影取样降到 Basic（每像素 1 次，硬边）。
+    // 这条是为「阴影到底还值多少钱」准备的：本项目固定的是 PCFShadowMap，
+    // 已经是最便宜的软边档——vendor 里的 three 把 PCFSoftShadowMap 删了，
+    // 传进去会自己降级成 PCF 并 warn（所以「PCFSoft 贵」这条假设不成立，
+    // 别再去调它）。
+    basicShadow: params.has('basicshadow'),
   };
   // `?noblur`：关掉全站的毛玻璃（见 site.css 末尾）。窗口合成那一段不归
   // app 的帧节奏管，真机抖不抖只能靠这种单变量对照来分。
@@ -64,7 +70,11 @@ export async function boot(options, build) {
   // 的「竖屏底部黑边」）。缓冲区尺寸仍然由 resize 校正，只是不再钉住显示尺寸。
   renderer.setSize(width, height, false);
   renderer.shadowMap.enabled = options.shadows !== false && DIAG.shadow;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // 只能是 PCF 或 Basic：vendor 里的 three 已经删掉 PCFSoftShadowMap，传进去
+  // 会自己降级成 PCF 并 warn 一行（这一幕以前没人注意，`?basicshadow` 才照出来）。
+  renderer.shadowMap.type = DIAG.basicShadow
+    ? THREE.BasicShadowMap
+    : THREE.PCFShadowMap;
   document.body.prepend(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -101,6 +111,7 @@ export async function boot(options, build) {
   const diagTag = [
     DIAG.shadow ? '' : '无阴影', DIAG.bloom ? '' : '无泛光', DIAG.grass ? '' : '无草',
     DIAG.fxaa ? '' : '无FXAA', DIAG.film ? '' : '无调色',
+    DIAG.basicShadow ? 'Basic阴影' : '',
     hideQ ? `隐藏 ${hideQ}` : '',
   ].filter(Boolean).join(' + ');
   const hudTag = [buildTag ? `build ${buildTag}` : '', diagTag].filter(Boolean).join(' · ');
