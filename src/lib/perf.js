@@ -80,7 +80,7 @@ export function createPerfHud(opts = {}) {
     stats.drops = governor?.drops ?? 0;
     // 隐藏时只更新数字不动 DOM：`?perf` 关掉之后角标还要给脚本读
     if (el.hidden) return;
-    textEl.textContent = `${String(stats.fps).padStart(2, ' ')} fps · ${stats.avgMs.toFixed(1)}ms (worst ${worst.toFixed(1)}) · dpr ${stats.dpr}\n${stats.buf} · 降档 ${stats.drops}${note ? ' · ' + note : ''}${tag ? '\n' + tag : ''}`;
+    textEl.textContent = `${String(stats.fps).padStart(2, ' ')} fps · ${stats.avgMs.toFixed(1)}ms (worst ${worst.toFixed(1)}) · dpr ${stats.dpr}\n${stats.buf} · ${stats.calls ?? '—'} calls · ${Math.round((stats.tris || 0) / 1000)}k tris · 降档 ${stats.drops}${note ? ' · ' + note : ''}${tag ? '\n' + tag : ''}`;
   }
 
   // 打开的那一下不要等 500ms 的刷新窗：拿上一帧的引用立刻画一次
