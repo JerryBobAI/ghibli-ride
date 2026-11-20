@@ -107,6 +107,34 @@ const probe = (tag, extra = {}) => {
   } catch { /* 没有端点就算了 */ }
 };
 
+// ── 屏幕常亮（只挂手机）──────────────────────────────────────────
+// 飞行游戏看的就是画面，熄屏等于把一次飞行掐断——真机实测默认「自动锁定」
+// 一两分钟就锁，遥测窗口也跟着断档。iOS 16.4 起有 Screen Wake Lock，但
+// **低电量模式下系统会直接拒绝**，所以拿不到锁要在日志里留一条：它同时也是
+// 一个环境探针（机身不热却掉帧，先看这条有没有被拒）。
+// 切后台时系统强制释放锁，回前台必须重新申请。
+if (MOBILE && 'wakeLock' in navigator) {
+  let sentinel = null;
+  let toldDenied = false;
+  const acquire = async () => {
+    if (sentinel || document.visibilityState !== 'visible') return;
+    try {
+      sentinel = await navigator.wakeLock.request('screen');
+      sentinel.addEventListener('release', () => { sentinel = null; });
+      probe('wake-lock', { on: true });
+    } catch (err) {
+      sentinel = null;
+      if (!toldDenied) { toldDenied = true; probe('wake-lock-denied', { name: String(err?.name || err) }); }
+    }
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') acquire();
+  });
+  // 没有用户手势的申请在 Safari 上更挑剔：启动时试一次，交互后再补一次。
+  acquire();
+  window.addEventListener('pointerdown', acquire, { passive: true });
+}
+
 if (MOBILE) window.addEventListener('unload', () => {});
 window.addEventListener('pageshow', (e) => {
   if (!e.persisted) return;
