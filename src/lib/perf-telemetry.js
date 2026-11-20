@@ -111,7 +111,7 @@ export function createPerfTelemetry({
       lock: stats.lock ?? null, div: stats.paceDiv ?? null,
       // 诊断开关自报：哪一轮是哪一档，日志里必须能自证。
       // 之前靠 tris 反推「这轮是不是真的 hide=trees」，一轮白跑。
-      diag: diagTag(),
+      diag: diagTag,
       vis: document.visibilityState,
       ts: Date.now(),
     });
