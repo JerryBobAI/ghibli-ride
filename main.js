@@ -213,7 +213,12 @@ boot(
     // 不是像素填充。用一半分辨率换 10% 帧率，还赔四次闪黑，不值。
     // 现在跟桌面同一套：锁 min(DPR, 2)，不降不升。这也正好等于录制钉的值
     // （见 pinRecQuality），预览与成片分辨率从此永远是同一个数。
-    quality: { cap: Math.min(DPR, 2), min: Math.min(DPR, 2) },
+    // `?dpr=1.5` 等：真机单变量对照用。填充率到底是不是杠杆，只有把像素量
+    // 砍掉一半来量才算数（`?dpr=1` 是 1/4 像素）。
+    quality: {
+      cap: Number(new URLSearchParams(location.search).get('dpr')) || Math.min(DPR, 2),
+      min: Number(new URLSearchParams(location.search).get('dpr')) || Math.min(DPR, 2),
+    },
     // 自适应锁帧（移动端）：冷机 60、热了在 15~25 之间抖。持续低帧 3 秒就把
     // 上限钉在 30——帧间隔翻倍，GPU 有了空转间隙，发热慢一档，抖动消失。
     // 桌面不传，交给 vsync。判定细节与理由见 src/lib/boot.js 的 frameCapWatch。
