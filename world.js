@@ -2252,9 +2252,12 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
   {
     const crownGeo = (s, hex, rr, det = 1) => {
       const g = new THREE.IcosahedronGeometry(s, det);
-      const p = g.attributes.position;
+      const p = g.attributes.position, nrm = g.attributes.normal;
       const col = new Float32Array(p.count * 3);
       const c = new THREE.Color();
+      // det=0（20 面/瓣）时顶点太少，同样的 ±17% 半径扰动会撑出尖角多面体；
+      // 噪幅收到 0.24，剪影才回得去「球」。det≥1 顶点密，原幅度照样是鼓包。
+      const amp = det === 0 ? 0.24 : 0.34;
       for (let i = 0; i < p.count; i++) {
         const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
         const l = Math.hypot(x, y, z) || 1;
@@ -2263,8 +2266,16 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
         // 吉卜力的冠是「几个大团」。
         const n = fbm(x / s * 1.1 + 21.3, z / s * 1.1 - 8.1, 2) * 0.62
                 + fbm(y / s * 1.2 - 5.7, x / s * 1.2 + 13.9, 2) * 0.38;
-        const k = s * (1 + (n - 0.5) * 0.34);
-        p.setXYZ(i, (x / l) * k, (y / l) * k * 0.94, (z / l) * k);
+        const k = s * (1 + (n - 0.5) * amp);
+        const px = (x / l) * k, py = (y / l) * k * 0.94, pz = (z / l) * k;
+        p.setXYZ(i, px, py, pz);
+        // 平滑法线：二十面体是非索引几何，原生法线是**面法线**（flat），
+        // 一瓣冠就是二十块各朝一边的平片——低面数时棱角特别硬，这也是
+        // 「树变不圆了」的一半。改成径向法线后每瓣是一个光滑球，明暗随
+        // 鼓包起伏，面数一点没多。y 轴压扁 0.94，法线按椭球的取法除回来。
+        const nx = px, ny = py / 0.8836, nz = pz;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        nrm.setXYZ(i, nx / nl, ny / nl, nz / nl);
         c.setHex(hex).multiplyScalar(rr.range(0.93, 1.07));
         col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
       }
@@ -2496,11 +2507,12 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
       treeTint.copy(TINT_COOL).lerp(TINT_WARM, vrng.range(0, 1));
       const mul = vrng.range(0.84, 1.12);
       if (estateAt(x, z) > 0) return;
-      // 340m 外换简化几何（原来门槛是 700m，340–700 这段还挂着 8 团冠，
-      // 一冠在画面上只有二十来像素）。挑哪套按坐标算、不抽 rng——这里多抽
-      // 一次就把下游整片森林挪位了；上面那些 vrng 抽取一个不少，位置/朝向/
-      // 色相逐棵不变。
-      const far2 = x * x + z * z > 340 * 340;
+      // 700m 外换简化几何。之前门槛压到过 340m，省 101k 面（≈0.65ms），但
+      // 340–700m 是航线中景：那批树从 8 团冠缩成 2–3 团，剪影一眼就从圆墩
+      // 变成了「一两颗球插根棍」。用户原话「树都砍成不是圆圆的了」，门槛回滚，
+      // 这笔帧时间不要了。挑哪套按坐标算、不抽 rng——这里多抽一次就把下游
+      // 整片森林挪位了；上面那些 vrng 抽取一个不少，位置/朝向/色相逐棵不变。
+      const far2 = x * x + z * z > 700 * 700;
       const gUse = far2
         ? treeGeosFar2[Math.abs(Math.round(x * 13 + z * 7)) % treeGeosFar2.length]
         : g;

@@ -1,7 +1,7 @@
 // 统一启动器：探测 → 渲染器 → 相机/场景 → 共享管线 → 帧循环 → 自适应降档
 // 每个 demo 只需要实现 build(ctx) 返回场景与 update。
 import * as THREE from 'three';
-import { createPipeline } from './pipeline.js?v=20261152a';
+import { createPipeline } from './pipeline.js?v=20261170a';
 import { probeWebGL, showFallback } from './probe.js';
 import { createGovernor } from './quality.js?v=20261134a';
 import { createPerfHud } from './perf.js?v=20261142a';
