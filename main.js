@@ -562,7 +562,18 @@ boot(
     // 落在地上的影子本来就看不出来，旗帜影子掉到 4Hz 也读不出抖动。
     // `?shadowsync` 恢复逐帧（真机单变量对照用）。
     const SHADOW_EVERY = MOBILE && !new URLSearchParams(location.search).has('shadowsync') ? 3 : 1;
+    // 远处的阴影节拍：阴影相机固定罩着以世界原点为中心、±900m 的盒子。
+    // 航线在 1.6~1.9km 上绕行，鸟离盒子越远，盒里的树影在画面上越小——
+    // 1.5km 外一株二十米高的树，影子只有一两个像素，可这一刷仍要把
+    // **230 万面**完整重画进 shadow map（实测单帧 133 draw call / 2.29M 面）。
+    // 所以离盒 1.5km 外加宽到 12 帧一刷，回城立即恢复 3 帧；1200/1500 的
+    // 回差防止在边界上每帧来回切。切换那一下强制刷一次，落地不会带着旧影。
+    const SHADOW_FAR_EVERY = 12;
+    // `?shadowfar` 关掉这一档，回到固定节拍——真机上做单变量对照用。
+    const shadowFarGate = SHADOW_EVERY > 1 && !new URLSearchParams(location.search).has('shadowfar');
     let shadowTick = 0;
+    let shadowEvery = SHADOW_EVERY;
+    let shadowNear = true;
     if (SHADOW_EVERY > 1) {
       renderer.shadowMap.autoUpdate = false;
       renderer.shadowMap.needsUpdate = true;   // 首帧必须先刷一次，否则头三帧无影
@@ -8675,7 +8686,15 @@ boot(
       // 阴影图按节拍刷新（autoUpdate 已在建场景时关掉）。截图必须逐帧都刷：
       // 出片是「状态 = t 的纯函数」，不能带着上一帧的影子。
       if (SHADOW_EVERY > 1) {
-        renderer.shadowMap.needsUpdate = isCapture || (shadowTick++ % SHADOW_EVERY) === 0;
+        if (shadowFarGate) {
+          const r2 = bird.position.x * bird.position.x + bird.position.z * bird.position.z;
+          if (shadowNear && r2 > 1500 * 1500) {
+            shadowNear = false; shadowEvery = SHADOW_FAR_EVERY; shadowTick = 0;
+          } else if (!shadowNear && r2 < 1200 * 1200) {
+            shadowNear = true; shadowEvery = SHADOW_EVERY; shadowTick = 0;
+          }
+        }
+        renderer.shadowMap.needsUpdate = isCapture || (shadowTick++ % shadowEvery) === 0;
       }
       // 起降/落地段的速度由航线独占，这里只给环境音一个「慢下来了」的近似值；
       // 空中每帧由下面的 vDrv 覆盖。
