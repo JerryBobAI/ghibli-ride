@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { createPipeline } from './pipeline.js?v=20261134a';
 import { probeWebGL, showFallback } from './probe.js';
 import { createGovernor } from './quality.js?v=20261134a';
-import { createPerfHud } from './perf.js?v=20261134p';
+import { createPerfHud } from './perf.js?v=20261142a';
+import { createPerfTelemetry } from './perf-telemetry.js?v=20261142a';
 import { RNG } from './rng.js';
 import { createNoise } from './noise.js';
 
@@ -99,6 +100,18 @@ export async function boot(options, build) {
     window.__perf = perfHud.stats;
     if (params.has('perf')) perfHud.setVisible(true);
   }
+  // 每 5s 上报一窗 p50/p95 + 渲染开销（/__probe）。composer 每个 pass 都会
+  // 调一次 renderer.render，开着 autoReset 的话 info 只会留下最后一个全屏
+  // quad 的账——必须关掉、每帧自己 reset。
+  renderer.info.autoReset = false;
+  const telemetry = isCapture
+    ? null
+    : createPerfTelemetry({
+      renderer,
+      stats: perfHud?.stats || {},
+      scene: params.has('sea') ? 'sea' : 'sky',
+      build: buildTag,
+    });
 
   const ctx = {
     THREE,
@@ -597,6 +610,7 @@ export async function boot(options, build) {
     elapsed += dt;
     controller.update?.(elapsed, dt, ctx);
     syncSky();
+    renderer.info.reset();   // 一帧一账（见上面的 autoReset = false）
     pipeline.render(dt);
     // 出帧之后的钩子：CSS3D 这类「DOM 层跟随同一个相机」的渲染器要在
     // WebGL 画完之后再画一遍，否则相机矩阵晚一帧、走动时会抖。
@@ -604,6 +618,7 @@ export async function boot(options, build) {
     reveal();
     governor.tick(raw);
     perfHud?.tick(raw, renderer, governor);
+    telemetry?.tick(raw);
   }
 
   // 兜底：首帧要是因为上下文丢失永远不来，也别让加载环转到天荒地老
