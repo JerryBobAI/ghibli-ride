@@ -110,18 +110,21 @@ function latLongSphere(seg, rows) {
 }
 
 // 近景按半径给分辨率，保持顶点间距 ≈5–6cm（孔才解得出来）；远景降到最低档
-function moundRes(b) {
+function moundRes(b, lowMem = false) {
   // 远景也要够分辨率：完全不带孔的大光球在 20m 处一眼假，只做一级大孔即可
   if (b.lod === 'far') return { seg: 44, rows: 26 };
-  const seg = clamp(Math.round(b.r * 112), 56, 208);
+  // 手机档：礁丘是 87MB 的大头之一，分辨率按 0.62 线性降（面积约 0.38）；
+  // 孔洞还在，只是边缘不再那么细。
+  const k = lowMem ? 0.62 : 1;
+  const seg = clamp(Math.round(b.r * 112 * k), 36, 208);
   return { seg, rows: Math.round(seg * 0.64) };
 }
 
-export function buildBommies(scene, layout = bommieLayout()) {
+export function buildBommies(scene, layout = bommieLayout(), { lowMem = false } = {}) {
   const rng = mulberry32(SEED);
   let total = 0;
   const res = layout.map((b) => {
-    const r = moundRes(b);
+    const r = moundRes(b, lowMem);
     total += r.seg * (r.rows - 1) + 2;
     return r;
   });

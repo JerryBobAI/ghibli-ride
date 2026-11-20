@@ -253,7 +253,7 @@ function growColony(B, x, z, scale, rotY, pal, o) {
       SIDES);
 
     // 侧枝密度是「密网」而非「放射束」的关键：短侧枝填满丛内的空隙
-    if (level >= 1 && level < o.levels - 1 && rb > 0.0060 && o.rnd() < 0.40) {
+    if (level >= 1 && level < o.levels - 1 && rb > 0.0060 && o.rnd() < (o.twigProb ?? 0.40)) {
       const tt = 0.3 + o.rnd() * 0.35;
       twig([p[0] + (q[0] - p[0]) * tt, p[1] + (q[1] - p[1]) * tt, p[2] + (q[2] - p[2]) * tt],
         [dx, dy, dz], radius * 0.45, hLocal + len * tt);
@@ -520,7 +520,7 @@ const FORM = {
 };
 
 // 距离 LOD：远处丛枝梢在画面上只有几像素，照满复杂度建几何会把构建时间吃穿
-function addColony(B, x, z, scale, rotY, palKey, formKey, rng, light = 1.0, lod = null, baseY = null, tilt = 0, ox = 1, oz = 0) {
+function addColony(B, x, z, scale, rotY, palKey, formKey, rng, light = 1.0, lod = null, baseY = null, tilt = 0, ox = 1, oz = 0, lowMem = false) {
   // 团块状不是枝状分化出来的形态，走独立构建器（也不吃枝状 LOD 降档：
   // 它本来就便宜，砍掉 rows 只会让瘤块变棱角）
   if (formKey === 'lumpy') {
@@ -554,10 +554,21 @@ function addColony(B, x, z, scale, rotY, palKey, formKey, rng, light = 1.0, lod 
     // 枝径降到 1cm 量级后 5 边管壁足够：6 边只会把顶点预算从别处偷走
     o.sides = 5;
   }
+  // 手机档：Safari 单标签内存上限约 1GB，默认档 4100 万顶点 ≈ 900MB 缓冲，
+  // 真机上转场走完就崩/永远进不去。这里把顶点砍到约 1/8：枝更少、层更浅、
+  // 管壁 4 边、侧枝减半。轮廓与配色不变，只是近看不再有密网级别的细枝。
+  if (lowMem) {
+    o.nBase = Math.max(5, Math.round(o.nBase * 0.50));
+    o.levels = Math.max(3, o.levels - 2);
+    o.branchProb *= 0.65;
+    o.segLen *= 1.16;
+    o.sides = 4;
+    o.twigProb = 0.10;
+  }
   growColony(B, x, z, scale, rotY, PAL[palKey], o);
 }
 
-export function buildReef(scene) {
+export function buildReef(scene, { lowMem = false } = {}) {
   const B = makeBuilder();
   const rng = mulberry32(SEED + 99);
 
@@ -567,7 +578,7 @@ export function buildReef(scene) {
   for (const c of colonyLayout()) {
     const n0 = stats ? B.tri : 0;
     addColony(B, c.x, c.z, c.scale, c.rotY, c.pal, c.form, rng, c.light, c.lod, c.y ?? null,
-              c.tilt ?? 0, c.ox ?? 1, c.oz ?? 0);
+              c.tilt ?? 0, c.ox ?? 1, c.oz ?? 0, lowMem);
     if (stats) {
       const k = `${c.lod ?? 'core'}:${c.form}`;
       stats[k] = (stats[k] || 0) + (B.tri - n0);
