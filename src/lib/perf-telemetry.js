@@ -79,6 +79,9 @@ export function createPerfTelemetry({
       dpr: +renderer.getPixelRatio().toFixed(2),
       devicePixelRatio: window.devicePixelRatio,
       heapMB: heap, lost: lostCount,
+      // 阴影节拍与鸟离世界原点的水平距离：日志里直接看得到门控有没有生效，
+      // 不用再从 calls/tris 的跳动反推（那是单帧快照，噪声大）。
+      shadow: stats.shadowEvery ?? null, r: stats.birdR ?? null,
       vis: document.visibilityState,
       ts: Date.now(),
     });

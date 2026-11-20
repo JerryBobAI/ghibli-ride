@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261142a';
+import { boot, isCapture, DIAG } from './src/lib/boot.js?v=20261144a';
 // 键盘只有一个入口（见 src/lib/keybus.js）：这里只按优先级注册，不再各自监听。
 import { onKeydown, LAYER } from './src/lib/keybus.js?v=20261119b';
 import { createPause } from './src/lib/pause.js?v=20261119d';
@@ -8686,14 +8686,18 @@ boot(
       // 阴影图按节拍刷新（autoUpdate 已在建场景时关掉）。截图必须逐帧都刷：
       // 出片是「状态 = t 的纯函数」，不能带着上一帧的影子。
       if (SHADOW_EVERY > 1) {
+        const r2 = bird.position.x * bird.position.x + bird.position.z * bird.position.z;
         if (shadowFarGate) {
-          const r2 = bird.position.x * bird.position.x + bird.position.z * bird.position.z;
           if (shadowNear && r2 > 1500 * 1500) {
             shadowNear = false; shadowEvery = SHADOW_FAR_EVERY; shadowTick = 0;
           } else if (!shadowNear && r2 < 1200 * 1200) {
             shadowNear = true; shadowEvery = SHADOW_EVERY; shadowTick = 0;
           }
         }
+        // 遥测要读这两个数（见 src/lib/perf-telemetry.js）：真机日志里
+        // 直接看得到「这一窗是 3 帧一刷还是 12 帧一刷、当时飞在半径多少」。
+        const perf = window.__perf;
+        if (perf) { perf.shadowEvery = shadowEvery; perf.birdR = Math.round(Math.sqrt(r2)); }
         renderer.shadowMap.needsUpdate = isCapture || (shadowTick++ % shadowEvery) === 0;
       }
       // 起降/落地段的速度由航线独占，这里只给环境音一个「慢下来了」的近似值；
