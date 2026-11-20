@@ -545,7 +545,7 @@ function template(parts) {
   return g;
 }
 
-export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassClumps, noGrass = false, onStage }) {
+export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, grassClumps, treeDet = 1, noGrass = false, onStage }) {
   // onStage(label)：每进一个构建段报一次。真机排障用——整段构建是同步的，
   // 定时器一次都插不进来；页面的「心跳」停在哪个阶段之间，就只能靠这些
   // 同步发出的 beacon 判断（见 main.js 的 sky-stage）。传 null 时零开销。
@@ -2283,6 +2283,8 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
       // 240 个 / det=2 540 个），rr 的抽取次数也就跟着变——整片森林会重掷，
       // 布局一变，「换了 det 所以变快」就分不清是不是撞上了更好的构图。
       // 补到 240 次（det=1 的顶点数），换档时下游序列一格不挪。
+      // 现在桌面 det=1（抽 240）、手机 det=0（抽 60 + 补 180）——两边抽数
+      // 相同，所以「Mac 树更圆」不是换了一套森林，而是同一座森林换了冠瓣。
       for (let i = p.count; i < 240; i++) rr.range(0.93, 1.07);
       g.setAttribute('color', new THREE.BufferAttribute(col, 3));
       return g;
@@ -2361,11 +2363,12 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
           // 树冠做大：吉卜力的树是要「压过房子」的，冠幅小于屋顶就读成灌木。
           const s = rad * vrng.range(0.64, 0.88);
           crownParts.push({
-            // det=0（20 面/瓣）：远景树占全场三角 85%（r 340~1500m 那圈
-            // 1.71M），而 r<340 的近景树另用 det=2 那套——中间这段既没近到
-            // 要看棱角，又远到一冠只有十几像素。先降这一档，看能不能真的
-            // 换出帧时间。
-            geo: crownGeo(s, leaf[Math.floor(vrng.range(0, 5))], vrng, 0),
+            // 冠瓣细分按设备给（buildWorld 的 treeDet）：桌面 1、手机 0。
+            // 这一档树占全场三角的大头，20 面/瓣（det=0）省下的 1.24M 面在
+            // 手机上是 8ms，但桌面上三角本来就不是瓶颈——用户原话「Mac 上
+            // 树还是不圆呀，手机可以不圆」：桌面分辨率高、看得清剪影，手机
+            // 一冠不足一个指甲盖，棱角根本不可见。
+            geo: crownGeo(s, leaf[Math.floor(vrng.range(0, 5))], vrng, treeDet),
             cls: CLS.foliage,
             m: xf(
               Math.cos(a) * rr,
@@ -2471,7 +2474,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
           const rr = b === 0 ? 0 : 6.6;
           const s = frng.range(7.0, 9.2);
           crownParts.push({
-            geo: crownGeo(s, leaf[Math.floor(frng.range(0, 5))], frng, 0),
+            geo: crownGeo(s, leaf[Math.floor(frng.range(0, 5))], frng, treeDet),
             cls: CLS.foliage,
             m: xf(
               Math.cos(a) * rr,
