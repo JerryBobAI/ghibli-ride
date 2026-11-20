@@ -13,7 +13,7 @@ import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
 import { createJournalUI } from './src/lib/journal-ui.js?v=20261141b';
 import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261119b';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261160a';
+import { buildWorld } from './world.js?v=20261161a';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -1607,7 +1607,10 @@ boot(
     // 等值面把相邻的瓣**融成一条连续曲面**，轮廓才会出现积云那种
     // 「团块连着团块」的起伏和凹口。
     // MarchingCubes 输出的是归一化立方体（±0.5）里的曲面，取出来按目标尺寸缩放。
-    const MC_RES = 68;
+    // 68 → 56：面数按 res² 走，云从 0.55M 降到 ~0.37M。云的轮廓在这个尺寸下
+    // 本来就是软边色块，56 的等值面在画面里仍是圆的；再往下（48）凹口开始
+    // 变成直角块，就不像积云了。
+    const MC_RES = 56;
     const _mcMat = new THREE.MeshBasicMaterial(); // 只为满足构造签名，从不参与渲染
     let _mc = null;
     const getMC = () => {
