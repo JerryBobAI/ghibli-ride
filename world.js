@@ -96,6 +96,10 @@ const WGAP_A = Math.atan2(WEST.z, WEST.x);   // 垭口方位（原点→西心�
 // 就是「对岸山坡上的别墅正面」，与科莫湖经典的隔湖望别墅同一读法。
 const COMO = { x: 550, z: -5560 };    // 湖心：北圈外世界的圆心
 const CVILLA = { x: 620, z: -5960 };  // 庄园丘：湖北岸，正面朝湖朝垭口
+// 城堡丘：庄园丘正后方 520m 的更高山头。新天鹅堡与 Alpsee 的真实关系——
+// 湖畔别墅群背后，白墙塔楼群浮在林线上方；正面朝湖，隔湖望别墅的人抬眼
+// 就能看到山脊上那一排锥顶。
+const CHILL = { x: 620, z: -6480 };
 const CGAP_A = Math.atan2(COMO.z, COMO.x);   // 垭口方位（原点→北心）
 // 垭口方位（以谷心为原点、朝主世界方向）：atan2(650, -5450) ≈ 3.02
 const VGAP_A = 3.02;
@@ -197,6 +201,13 @@ export function heightAt(x, z) {
     const vtop = 96 + (fbm(x * 0.02 + 5.5, z * 0.02 - 4.4, 2) - 0.5) * 4;
     const vhw = 1 - smoothstep(vdd, 90, 300);
     ch = ch * (1 - vhw) + vtop * vhw;
+    // 城堡丘：庄园丘后方更高的山头（150m），顶 85m 内压平放白城堡群。
+    // 崖线噪声与庄园丘不同频，两座丘的剪影才不会读成同一个模子。
+    const hdd = Math.hypot(x - CHILL.x, z - CHILL.z)
+      * (0.90 + 0.20 * fbm(x * 0.0034 - 5.2, z * 0.0034 + 3.7, 3));
+    const htop = 150 + (fbm(x * 0.02 - 1.1, z * 0.02 + 2.9, 2) - 0.5) * 4;
+    const hwv = 1 - smoothstep(hdd, 85, 300);
+    ch = ch * (1 - hwv) + htop * hwv;
     const cw = 1 - smoothstep(cd, 1250, 1650);
     h = h * (1 - cw) + ch * cw;
   }
@@ -2481,6 +2492,102 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     });
   }
 
+  await markStage("9.8 丘顶白城堡");
+  // ══ 9.8 丘顶白城堡 ═════════════════════════════════════════════
+  // 新天鹅堡的第二个实例：庄园丘正后方的更高山头上，白墙塔楼群立在林线
+  // 之上（城堡在山上、湖在山下——新天鹅堡与 Alpsee 的真实关系）。几何是
+  // 9.6 西谷白城堡的 0.8 倍复刻（同一座城堡，两个世界各立一座），配色
+  // 同本尊：石灰白墙 + 蓝灰锥顶。正面朝湖：从湖面、码头、别墅平台抬头，
+  // 看到的都是城堡的正面。
+  {
+    const B = newBatch();
+    const groundH = heightAt(CHILL.x, CHILL.z);
+    // 正面朝湖心：从丘心指向 COMO
+    const ry = Math.atan2(COMO.z - CHILL.z, COMO.x - CHILL.x);
+    const fx = Math.cos(ry), fz = Math.sin(ry);
+    const rx = -fz, rz = fx;
+    const at = (f, r) => ({
+      x: CHILL.x + fx * f + rx * r,
+      z: CHILL.z + fz * f + rz * r,
+    });
+    // 白墙固定色（同 9.6：无 jit、不占随机序列）
+    const wallC = P.trim;
+    const roofC = P.roofBlue;
+    // 坡顶 / 圆塔：与 9.6 同配方
+    const gable = (x, y, z, w, d, rh, rc) => {
+      const rh0 = rh;
+      const half = w * 0.55;
+      const slabL = Math.hypot(half, rh0);
+      const tilt = Math.atan2(rh0, half);
+      const th = Math.max(1.8, w * 0.045);
+      setClass(CLS.roof);
+      for (const s of [-1, 1]) {
+        addGeo(B, UNIT_BOX, xf(
+          x + fx * (half * 0.5) * s, y + rh0 * 0.5, z + fz * (half * 0.5) * s,
+          0, ry, -s * tilt, slabL, th, d * 1.12,
+        ), rc);
+      }
+      box(B, w * 0.06, w * 0.05, d * 1.16, x, y + rh0 + w * 0.025, z, ry,
+        new THREE.Color(rc).multiplyScalar(0.84).getHex());
+    };
+    const tower = (x, y, z, r, h, coneH) => {
+      setClass(CLS.stone);
+      addGeo(B, cylGeo(r, r * 1.08, h, 12), xf(x, y + h / 2, z), wallC);
+      box(B, r * 2.6, r * 0.35, r * 2.6, x, y + h + r * 0.175, z, ry, P.stoneCool);
+      setClass(CLS.roof);
+      addGeo(B, coneGeo(r * 1.28, coneH, 12), xf(x, y + h + r * 0.35 + coneH / 2, z),
+        new THREE.Color(roofC).multiplyScalar(0.94).getHex());
+      box(B, r * 0.08, h * 0.11, r * 0.08, x, y + h + r * 0.35 + coneH + h * 0.055, z, ry, P.barkDark);
+    };
+    // 台基：两层石座（比西谷小一档，标高照 9.7 的 13m）
+    setClass(CLS.stone);
+    {
+      const p = at(6, 0);
+      box(B, 114, 7, 70, p.x, groundH + 3.5, p.z, ry, P.stone);
+      box(B, 95, 6, 57, p.x, groundH + 10, p.z, ry, P.stoneCool);
+    }
+    const y0 = groundH + 13;   // 一层台面标高
+    // 主楼（后排中央，Palas）+ 双坡顶
+    {
+      const p = at(-16, 0);
+      setClass(CLS.stone);
+      box(B, 54, 30, 27, p.x, y0 + 15, p.z, ry, wallC);
+      gable(p.x, y0 + 30, p.z, 54, 27, 10.2, roofC);
+    }
+    // 高塔（主楼左侧角上，全城堡最高点——北塔）
+    {
+      const p = at(-22, -31);
+      tower(p.x, y0 - 2.5, p.z, 8.4, 54, 20);
+    }
+    // 副塔（主楼右侧角上，矮一截——南塔）
+    {
+      const p = at(-11, 30);
+      tower(p.x, y0 - 2, p.z, 6.2, 37, 15);
+    }
+    // 中翼（向前伸出）
+    {
+      const p = at(19, 6);
+      setClass(CLS.stone);
+      box(B, 35, 19, 19, p.x, y0 + 9.5, p.z, ry, wallC);
+      gable(p.x, y0 + 19, p.z, 35, 19, 7.4, roofC);
+    }
+    // 前楼（最靠湖的一排）+ 门楼塔
+    {
+      const p = at(43, -2);
+      setClass(CLS.stone);
+      box(B, 30, 15, 16, p.x, y0 - 4 + 7.5, p.z, ry, wallC);
+      gable(p.x, y0 - 4 + 15, p.z, 30, 16, 6.8, roofC);
+      const q = at(43, -16);
+      tower(q.x, y0 - 6, q.z, 4.9, 25, 12);
+    }
+    group.add(finish(B, MAT.v, 0, null));
+    // 净空占位：一个保守圆柱罩住城堡群（顶取高塔尖 + 杆）。同 9.6/9.7。
+    castleVolumes.push({
+      x: CHILL.x, z: CHILL.z, r: 85,
+      top: y0 - 2.5 + 54 + 8.4 * 0.35 + 20 + 54 * 0.11 + 2,
+    });
+  }
+
   await markStage("10. 田埂与树篱");
   // ══ 10. 田埂与树篱 ══════════════════════════════════════════════
   // 田块的颜色已经写进地形顶点色（见 fieldAt），这里只补「有厚度」的那一层：
@@ -3317,6 +3424,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
         const crd = vrngC.range(380, 1250);
         const cx = COMO.x + Math.cos(ca) * crd, cz = COMO.z + Math.sin(ca) * crd;
         if (Math.hypot(cx - CVILLA.x, cz - CVILLA.z) < 180) continue;   // 庄园丘不撒（柏树归丘），湖畔可以有树
+        if (Math.hypot(cx - CHILL.x, cz - CHILL.z) < 150) continue;   // 城堡平台不撒（同 9.6 西谷粒度），丘坡可以有树
         const nT = vrngC.int(40, 64);
         for (let k = 0; k < nT; k++) {
           const gx = cx + vrngC.range(-150, 150) + vrngC.range(-80, 80);
@@ -3531,6 +3639,13 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     waterY: WATER_Y,
     // 湖心坐标：开场「去某地」与飞行日志的地标表要它，别在别处抄一份。
     lake: LAKE,
+    // 北湖庄的丘顶白城堡（新天鹅堡第二个实例）的**最佳观赏位**：不是丘心，
+    // 是湖心靠主世界侧的延长线上——隔整个湖面望城堡正面，前景带别墅群。
+    // 直接给成品坐标，places.js 不做插值（它的 lake 是主世界的湖，不是 COMO）。
+    schloss: {
+      x: COMO.x + (COMO.x - CHILL.x) * 0.3,
+      z: COMO.z + (COMO.z - CHILL.z) * 0.3,
+    },
     heightAt,
     // 院子草：{ mesh, bound }。顶点着色器在相机距离 > bound.far 时把整根草
     // 塌成退化三角形（画面上早就一个像素都不剩），但实例照样要过顶点着色器；

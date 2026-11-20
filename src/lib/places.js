@@ -6,7 +6,7 @@
 
 // 半径 = 邮戳判定圈：鸟的水平距离进圈就算「到过」。城堡山体大、湖面宽，
 // 所以这两个给的圈明显更宽。
-export function makePlaces({ lake, siteCenter, windmill }) {
+export function makePlaces({ lake, siteCenter, windmill, schloss }) {
   const list = [
     { id: 'castle', label: '城堡', blurb: '绕回塔尖，看晨光落在石墙上', x: 0, z: 0, radius: 600 },
     { id: 'estate', label: '庄园', blurb: '贴着院墙转一圈，看新修的石造庭院', x: siteCenter.x, z: siteCenter.z, radius: 450 },
@@ -14,6 +14,17 @@ export function makePlaces({ lake, siteCenter, windmill }) {
   ];
   if (windmill) {
     list.push({ id: 'windmill', label: '风车田', blurb: '顺着田埂数风车，叶片一直在转', x: windmill.x, z: windmill.z, radius: 450 });
+  }
+  // 北湖庄的丘顶白城堡：最佳观赏位不是山顶（会被石墙糊满脸），是湖面上——
+  // 隔着水望上去，别墅群在山脚、城堡浮在林线上方，一张画面两个地标。
+  // 坐标由 world.js 直接给成品观赏点（湖心靠主世界侧的延长线上）。
+  if (schloss) {
+    list.push({
+      id: 'schloss', label: '白城堡',
+      blurb: '退到湖面上仰望，塔楼群浮在林线上方',
+      x: schloss.x, z: schloss.z, radius: 450,
+      hover: true,   // 湖面落不了地：到访 = 送到观赏环上巡游，不触发降落
+    });
   }
   return list;
 }
