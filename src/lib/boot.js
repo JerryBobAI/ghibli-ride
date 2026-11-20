@@ -5,7 +5,7 @@ import { createPipeline } from './pipeline.js?v=20261134a';
 import { probeWebGL, showFallback } from './probe.js';
 import { createGovernor } from './quality.js?v=20261134a';
 import { createPerfHud } from './perf.js?v=20261142a';
-import { createPerfTelemetry } from './perf-telemetry.js?v=20261144a';
+import { createPerfTelemetry } from './perf-telemetry.js?v=20261145a';
 import { RNG } from './rng.js';
 import { createNoise } from './noise.js';
 
@@ -606,6 +606,9 @@ export async function boot(options, build) {
     if (!noPace && !fcap && !paceFrozen && raw > 0 && raw < 200) paceSpace.push(raw);
     last = now;
     if (fcap && !fcLocked) frameCapWatch(now, raw);
+    // 主线程忙时：从积分到提交完 draw 的耗时。真机上 p50 被锁帧钳在 33.3，
+    // 单看间隔分不清「真的算 33ms」还是「算 5ms、剩下在等 vsync」。
+    const tWork = performance.now();
     const dt = Math.min(raw / 1000, 0.05);
     elapsed += dt;
     controller.update?.(elapsed, dt, ctx);
@@ -618,7 +621,10 @@ export async function boot(options, build) {
     reveal();
     governor.tick(raw);
     perfHud?.tick(raw, renderer, governor);
-    telemetry?.tick(raw);
+    const workMs = performance.now() - tWork;
+    const pstats = perfHud?.stats;
+    if (pstats) { pstats.lock = fcLocked; pstats.paceDiv = paceDiv; }
+    telemetry?.tick(raw, workMs);
   }
 
   // 兜底：首帧要是因为上下文丢失永远不来，也别让加载环转到天荒地老
