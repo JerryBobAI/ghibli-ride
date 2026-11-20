@@ -607,14 +607,19 @@ boot(
     // 的只有主角和旗帜。移动端改成 3 帧一刷：13fps 下 ≈ 4Hz，鸟在高空时
     // 落在地上的影子本来就看不出来，旗帜影子掉到 4Hz 也读不出抖动。
     // `?shadowsync` 恢复逐帧（真机单变量对照用）。
-    const SHADOW_EVERY = MOBILE && !new URLSearchParams(location.search).has('shadowsync') ? 3 : 1;
+    // 2026-11-20 真机复测把节拍从 3 放到 6：当时定 3 是拿 13fps 估的（≈4Hz），
+    // 而真机实测落在这景上的稳定状态是 30fps 上下，3 帧一刷就成了 10Hz——比
+    // 设计意图密一倍半，深度 pass 白跑。6 帧在 30fps 下是 5Hz，仍高于「看不出抖动」
+    // 的门槛，深度 pass 的每秒工作量却降到原来一半。
+    const SHADOW_EVERY = MOBILE && !new URLSearchParams(location.search).has('shadowsync') ? 6 : 1;
     // 远处的阴影节拍：阴影相机固定罩着以世界原点为中心、±900m 的盒子。
     // 航线在 1.6~1.9km 上绕行，鸟离盒子越远，盒里的树影在画面上越小——
     // 1.5km 外一株二十米高的树，影子只有一两个像素，可这一刷仍要把
     // **230 万面**完整重画进 shadow map（实测单帧 133 draw call / 2.29M 面）。
     // 所以离盒 1.5km 外加宽到 12 帧一刷，回城立即恢复 3 帧；1200/1500 的
     // 回差防止在边界上每帧来回切。切换那一下强制刷一次，落地不会带着旧影。
-    const SHADOW_FAR_EVERY = 12;
+    // 近处 3→6 之后远处同步 12→24，保持「远 ≈ 近的 4 倍」的比例。
+    const SHADOW_FAR_EVERY = 24;
     // `?shadowfar` 关掉这一档，回到固定节拍——真机上做单变量对照用。
     const shadowFarGate = SHADOW_EVERY > 1 && !new URLSearchParams(location.search).has('shadowfar');
     let shadowTick = 0;
@@ -1281,10 +1286,20 @@ boot(
     // 这块直接决定帧间隔：城堡带 26% 的帧超 21ms，其余航段 0.8%。
     // 从 ±1300 收到 ±900：森林在阴影相机里的面积降到 48%，同时 texel 从
     // 0.63m 细到 0.44m。900m 外的树影在画面上只有几个像素，收掉看不出来。
-    sun.shadow.camera.left = -900;
-    sun.shadow.camera.right = 900;
-    sun.shadow.camera.top = 900;
-    sun.shadow.camera.bottom = -900;
+    // 手机把框收到 ±650：真机四配置对照（基线 / 关阴影 / 关泛光 / dpr1，全程
+    // `?nocap`）里阴影值 4~10ms，其中「远处节拍 12 帧」的航段只掉 4ms——那一段
+    // 深度 pass 基本不跑，掉的几乎全是逐帧 PCF 采样；近处 3 帧一刷的航段掉 9ms，
+    // 说明深度 pass 与 PCF 大致各占一半。深度 pass 的几何按框的面积走，1800m→1300m
+    // 砍掉约 48% 的投影体，而 650m 外的树影从巡航高度看只有一两个像素。
+    // 城堡（r<141）与镇子（r<500）全在框内，落地走路看不出差别。
+    // `?shadowbox=900` 退回桌面框，真机单变量对照用。
+    const SHADOW_BOX = MOBILE
+      ? (Number(new URLSearchParams(location.search).get('shadowbox')) || 650)
+      : 900;
+    sun.shadow.camera.left = -SHADOW_BOX;
+    sun.shadow.camera.right = SHADOW_BOX;
+    sun.shadow.camera.top = SHADOW_BOX;
+    sun.shadow.camera.bottom = -SHADOW_BOX;
     // 只改 left/right 等属性不重算投影矩阵的话，shadow camera 还是
     // DirectionalLightShadow 构造时的默认 ±5m 细缝——全城建筑都不进
     // shadow map，城堡只剩原点附近那点巧合影子
