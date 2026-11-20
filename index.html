@@ -10,8 +10,18 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
+<!-- 状态栏用 black-translucent：画面铺到状态栏底下，状态栏文字走白色。
+     iOS 26 主屏 Web App 有个已知毛病——视口会「粘」在比屏幕矮一条状态栏的尺寸上
+     （iPhone 实测 852 → 793），底部露一条页面画不到的死区。这不是 CSS 能补的
+     （fixed 元素被钳在视口内），只能在运行时逼 WebKit 重新量一次窗口：
+     见 src/lib/boot.js 的 nudgeViewport / healViewport。
+     真补不回来的话，退路是把这里换成 black（不透明黑条、底部满屏、顶部 59pt 非画面）。
+     ⚠️ iOS 只在「添加到主屏幕」那一刻读取这个值，改完必须删图标重加。 -->
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="天空骑行">
+<!-- theme-color 跟启动页同一个夜空navy，状态栏黑条与页面底色不打架。 -->
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b1020">
 <!-- iOS 12+ 按 180×180 取主屏图标。带 ?v= 是为了换图时能绕开 iOS 对这个
      图标 URL 的长期缓存（曾经取失败过一次，就会一直显示「首字」占位图）。 -->
 <link rel="apple-touch-icon" sizes="180x180" href="./assets/icon-180.png?v=20261121">
@@ -23,6 +33,11 @@
      写在 head 里是为了让 .splash 在第一帧之前就 display:none，别截进图里。 */
   (function () {
     var s = location.search;
+    // ?sea 页先铺深海底色：main.js 的转场遮罩上来之前页面只有 body 的深色底，
+    // 慢网或构建卡住时那段空窗读作「黑屏」。见下面的 html.sea-target 规则。
+    if (/(?:^|[?&])sea(?:[=&]|$)/.test(s)) {
+      document.documentElement.classList.add('sea-target');
+    }
     // ?sea 也跳过：水下有自己的垂直深潜转场兼加载页（underwater/transition.js），
     // 吉卜力那张黎明城堡启动页在水下是错的世界。
     if (/(?:^|[?&])(shot|nosplash|sea)(?:[=&]|$)/.test(s)) {
@@ -46,13 +61,24 @@
   html.splash-hold .splash { display: none !important; }
   /* main.js 执行前（模块还在下载）页面只有 body 的深色底，从上一页满屏的
      深海渐变切过来会闪一下黑。先用同一个渐变把底铺上，遮罩上来后同色无缝。 */
+  html.splash-hold,
   html.splash-hold body {
     background: linear-gradient(0deg,
       #ffe9c2 0%, #f7dcae 9%, #cfe2d6 20%, #7dc6d0 36%,
       #2f93b4 56%, #12556f 77%, #061e2c 100%) fixed;
   }
+  /* 下水方向同理：?sea 页在 main.js 建出遮罩之前只有 html/body 的深色底（#08090c），
+     这段空窗会被读成「黑屏」。先铺同一套深海渐变，遮罩上来后同色接住。
+     必须同时写 html：此刻 body 还没有内容、高度是 0，只给 body 上的渐变
+     根本铺不满视口，实测截图仍是全黑。 */
+  html.sea-target,
+  html.sea-target body {
+    background: linear-gradient(180deg,
+      #ffe9c2 0%, #f7dcae 9%, #cfe2d6 20%, #7dc6d0 36%,
+      #2f93b4 56%, #12556f 77%, #061e2c 100%) fixed;
+  }
 </style>
-<link rel="stylesheet" href="./src/site.css?v=20261121g">
+<link rel="stylesheet" href="./src/site.css?v=20261120a">
 </head>
 <body>
 <!-- 琴房里的 2D 钢琴：CSS3D 渲染层，由 piano-room.js 挂进去（见下方样式） -->
@@ -177,7 +203,8 @@
 </div>
 <!-- 首次引导：三行操作提示，10 秒或第一下操作就收起，之后不再出现。 -->
 <div class="intro-guide" id="intro-guide" hidden aria-live="polite"></div>
-<!-- 落地结算卡：有效飞行落地后自动弹一次，7 秒收起。 -->
+<!-- 落地结算卡：不再随降落自动弹，入口是设置 → 存档 → 今日里点某一趟。
+     打开后 7 秒自动收起，Esc 也能关。 -->
 <div class="journal-pop" id="journal-pop" hidden aria-live="polite">
   <p class="jp-k">今日飞行 · 第 <b id="jp-n">1</b> 趟</p>
   <div class="jp-grid">
@@ -186,6 +213,7 @@
     <span><i>最高</i><b id="jp-alt">—</b></span>
   </div>
   <p class="jp-cli" id="jp-cli"></p>
+  <p class="jp-places" id="jp-places" hidden></p>
   <p class="jp-stamps" id="jp-stamps" hidden></p>
   <button class="jp-open" id="jp-open" type="button">查看日志</button>
 </div>
@@ -221,18 +249,25 @@
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.41 3.45L13.59 3.45L13.55 6.2L15 6.8L16.93 4.83L19.17 7.07L17.2 9L17.8 10.45L20.55 10.41L20.55 13.59L17.8 13.55L17.2 15L19.17 16.93L16.93 19.17L15 17.2L13.55 17.8L13.59 20.55L10.41 20.55L10.45 17.8L9 17.2L7.07 19.17L4.83 16.93L6.8 15L6.2 13.55L3.45 13.59L3.45 10.41L6.2 10.45L6.8 9L4.83 7.07L7.07 4.83L9 6.8L10.45 6.2Z"/><circle cx="12" cy="12" r="3.05"/></svg></span><span class="lbl">设置</span>
   </button>
 </div>
+<!-- 音频带 ?v= 版本号：预览服务器对媒体放行长缓存（见 tools/serve.mjs），
+     文件名本身不带内容指纹，换素材时必须递增这个数，否则手机一直吃旧带子。 -->
 <audio id="bgm" loop preload="none">
-  <source src="./assets/audio/11-sky-ride.m4a" type="audio/mp4">
-  <source src="./assets/audio/11-sky-ride.ogg" type="audio/ogg">
+  <source src="./assets/audio/11-sky-ride.m4a?v=1" type="audio/mp4">
+  <source src="./assets/audio/11-sky-ride.ogg?v=1" type="audio/ogg">
 </audio>
 <!-- 起降各一段短 cue：巡航 BGM 不中断，只压低让位 -->
 <audio id="cue-land" preload="none">
-  <source src="./assets/audio/11-landing-cue.m4a" type="audio/mp4">
-  <source src="./assets/audio/11-landing-cue.ogg" type="audio/ogg">
+  <source src="./assets/audio/11-landing-cue.m4a?v=1" type="audio/mp4">
+  <source src="./assets/audio/11-landing-cue.ogg?v=1" type="audio/ogg">
 </audio>
 <audio id="cue-takeoff" preload="none">
-  <source src="./assets/audio/11-takeoff-cue.m4a" type="audio/mp4">
-  <source src="./assets/audio/11-takeoff-cue.ogg" type="audio/ogg">
+  <source src="./assets/audio/11-takeoff-cue.m4a?v=1" type="audio/mp4">
+  <source src="./assets/audio/11-takeoff-cue.ogg?v=1" type="audio/ogg">
+</audio>
+<!-- 海底世界的配乐：只由 underwater/audio.js 接管（天空页整块跳过），
+     两页共用同一个 index.html，所以元素放在这里。 -->
+<audio id="bgm-sea" loop preload="none">
+  <source src="./assets/audio/11-sea-shallows.m4a?v=1" type="audio/mp4">
 </audio>
 <div class="hud hud-title">
   <div class="idx">GHIBLI RIDE OVER THE CASTLE</div>
@@ -556,7 +591,11 @@
    viewport-fit=cover 已在 <meta viewport> 里——没有它这些 env() 全是 0。 */
 :root {
   --sat: env(safe-area-inset-top, 0px);
-  --sab: env(safe-area-inset-bottom, 0px);
+  /* --chin：iOS 主屏 App 的视口比物理屏矮掉的那一条（852 → 793，见 boot.js）。
+     布局视口短了，贴底元素就整体浮高同样的距离——把 --chin 减进 --sab 里，
+     15 处贴底布局一起回到屏幕真正的底边；没有缺口时它是 0px，等于没写。 */
+  --chin: 0px;
+  --sab: calc(env(safe-area-inset-bottom, 0px) - var(--chin));
   --sal: env(safe-area-inset-left, 0px);
   --sar: env(safe-area-inset-right, 0px);
 }
@@ -1800,6 +1839,9 @@ body.is-underwater .climate-panel { display: none !important; }
 .jp-grid i { font-style: normal; font-size: 9px; letter-spacing: 0.08em; opacity: 0.45; }
 .jp-grid b { font-family: var(--mono); font-size: 15px; font-weight: 500; }
 .jp-cli { margin: 0 0 8px; font-size: 10px; letter-spacing: 0.06em; opacity: 0.55; }
+/* 这一趟进过哪些地标：和「新邮戳」同排面，冷色和暖金的邮戳区分开 */
+.jp-places { margin: 0 0 8px; font-size: 10px; letter-spacing: 0.04em; color: #b9d6c6; }
+.jp-places[hidden] { display: none; }
 .jp-stamps { margin: 0 0 8px; font-size: 10px; letter-spacing: 0.04em; color: #f0dcb0; }
 .jp-open {
   padding: 5px 16px;
@@ -1838,6 +1880,28 @@ body.is-underwater .climate-panel { display: none !important; }
   border-radius: 10px;
   background: rgba(255,255,255,0.04);
 }
+/* 每一趟飞行都能点开看结算卡（降落不再自动弹，这里是唯一的入口）。
+   按钮铺满整张卡，内边距仍由 li 给，视觉上和纯文本行没差别。 */
+.j-list li.is-tappable { padding: 0; }
+.j-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  touch-action: manipulation;
+}
+.j-row:active { background: rgba(255,255,255,0.06); }
 .j-list b { font-size: 12px; font-weight: 500; }
 .j-list span { font-size: 10px; opacity: 0.66; }
 .j-list i { font-style: normal; font-size: 9px; opacity: 0.45; }
@@ -2107,6 +2171,17 @@ body.is-underwater .climate-panel { display: none !important; }
     get done() { return finished; },
     get audio() { return sound.state; },
     dismiss() { engage(); },
+    /* 从海底回来时用：那一页的浏览器不给自动出声，手势得留给玩家第一次
+       真正触摸画面。这里只做视觉放行 + 记账事件，全程不碰音频——攒下来的
+       「轻触继续」还挡在游戏前面是没有意义的。 */
+    reveal() {
+      if (finished) return;
+      finished = true;
+      tapped = true;
+      window.removeEventListener('keydown', onKey, true);
+      body.classList.add('started');
+      window.dispatchEvent(new Event('ride:splash-done'));
+    },
   };
 })();
 </script>
@@ -2115,7 +2190,7 @@ body.is-underwater .climate-panel { display: none !important; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261136z2"></script>
+<script type="module" src="./main.js?v=20261141d"></script>
 <script type="module">
 // 实验用：带 ?pose=music（或 estate-cam.js 里的其它机位）打开就直接站到那儿。
 // 世界是异步搭出来的，所以要等 __world.estate 就位再把机位脚本拉进来。
