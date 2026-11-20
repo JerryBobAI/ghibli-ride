@@ -17,6 +17,20 @@
 const WINDOW_MS = 5000;
 const CAP = 1024;
 
+// 诊断开关串：进 payload 的 diag 字段。一次算好，每窗只拼一次。
+const diagTag = (() => {
+  const q = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
+  const parts = [];
+  for (const k of ['noshadow', 'nobloom', 'nograss', 'nofxaa', 'nofilm']) {
+    if (q.has(k)) parts.push(k);
+  }
+  for (const k of ['dpr', 'hide']) {
+    const v = q.get(k);
+    if (v) parts.push(`${k}=${v}`);
+  }
+  return parts.join(',');
+})();
+
 export function createPerfTelemetry({
   renderer, stats = {}, scene = 'sky', build = '', on = true,
 } = {}) {
@@ -95,6 +109,9 @@ export function createPerfTelemetry({
       w95: pctIn(workRing, wn, workScratch, 0.95),
       // 锁帧与隔帧状态：p50 被锁在 33.3 时，锁没锁、倍数多少必须一起看。
       lock: stats.lock ?? null, div: stats.paceDiv ?? null,
+      // 诊断开关自报：哪一轮是哪一档，日志里必须能自证。
+      // 之前靠 tris 反推「这轮是不是真的 hide=trees」，一轮白跑。
+      diag: diagTag(),
       vis: document.visibilityState,
       ts: Date.now(),
     });

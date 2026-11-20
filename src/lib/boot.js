@@ -5,7 +5,7 @@ import { createPipeline } from './pipeline.js?v=20261152a';
 import { probeWebGL, showFallback } from './probe.js';
 import { createGovernor } from './quality.js?v=20261134a';
 import { createPerfHud } from './perf.js?v=20261142a';
-import { createPerfTelemetry } from './perf-telemetry.js?v=20261145a';
+import { createPerfTelemetry } from './perf-telemetry.js?v=20261154a';
 import { RNG } from './rng.js';
 import { createNoise } from './noise.js';
 
