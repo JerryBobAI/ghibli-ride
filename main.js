@@ -6375,6 +6375,21 @@ boot(
       return _path.len;
     };
 
+    // 外圈世界「升空俯瞰」的垂直拉起：头顶两点一线，不走汇入切线——
+    // 那套「末段铺在切线上」的约束是给「并回航线」用的，这里没有航线可并。
+    // 途中那一点让 smoothpath 的中段不至于把直线抖出弧度。
+    const buildVerticalTakeoff = () => {
+      _routePts.length = 0;
+      const from = bird.position.clone();
+      _routePts.push(from.clone());
+      _routePts.push(new THREE.Vector3(from.x, from.y + 90, from.z));
+      _routePts.push(_airPos.clone());
+      _route.points = _routePts;
+      _route.updateArcLengths();
+      _path = _smoothPath(_route, 24);
+      return _path.len;
+    };
+
     const setRest = (phase, dur) => {
       restPhase = phase;
       restK = 0;
@@ -6547,6 +6562,20 @@ boot(
         return;
       }
       takeoffPending = false;
+      // 「升空俯瞰」在外圈世界不并线：三条航线环都绕主世界（最远 2.6km），
+      // 圈外世界（东谷/西谷/北湖庄，距原点 5.2km+）上空没有航线点——照搬
+      // 回航线那套搜汇入点，最近点也在一两公里外的主世界环段上，鸟会先横跨
+      // 拉向主世界、交接进飞天再折回脚下世界俯瞰（读作「拉到主世界再跑回来」）。
+      // 目标点就地取头顶 200m，近乎垂直拉起；交接进 startSkyRide 后悬停圆心
+      // 本来就按最近世界选，脚下世界直接到顶。
+      if (skyAfterTakeoff && inOuterWorld()) {
+        _airPos.set(bird.position.x, bird.position.y + 200, bird.position.z);
+        restLen = buildVerticalTakeoff();
+        ascendOrigin = 'ground';
+        setRest('ascend', THREE.MathUtils.clamp(restLen / (TUNING.takeoffSpeed * 0.4), 5.5, 26));
+        toast('起飞');
+        return;
+      }
       // 把航线时钟拨到「离落脚点最近」的那一段：起飞是往上飞回航线，
       // 不是倒着飞回几百米外它落地时的那一点。世界时钟不动，天不会跳。
       // 就地落地的落脚点在草地上，用 groundAnchor 才对得上。
@@ -8322,7 +8351,12 @@ boot(
     // ── 飞天 ───────────────────────────────────────────────────
     // 只从空中起：地面的起飞航线是编排好的，中途插一段垂直拉升起不到作用。
     // 与盘旋互斥（位置由谁接管只能有一个），开的时候先把盘旋收掉。
-    const startSkyRide = () => {
+    // 鸟此刻在不在外圈世界（东谷/西谷/北湖庄）：它们距原点 5.2km 起，
+    // 主世界全部环 + 湖都在 2.6km 内，2500 一刀分清。外圈没有航线可并
+    // （见 startTakeoff 的升空俯瞰分支），收天也不能交还航线。
+    const inOuterWorld = () => Math.hypot(bird.position.x, bird.position.z) > 2500;
+
+    const startSkyRide = (noRing = false) => {
       if (restPhase !== 'air' || skyRide) return false;
       if (orbit) endOrbit();
       endDebugOrbit();
@@ -8345,6 +8379,9 @@ boot(
         phase: 'up', t: 0,
         from: bird.position.clone(),
         cx, cz,
+        // 起飞没并过线（外圈世界升空俯瞰）：收天交还时没有「原来那一格
+        // 航线」可回，改走就地缓降（见交还点）。
+        noRing,
         // 进飞天那一刻相机的实际相对偏移：up 前 35% 从这里滑到挂点，
         // 否则第一帧机位会从「巡航后侧 43m」直接跳到「侧后 49m」。
         enterRel: camera.position.clone().sub(bird.position),
@@ -9705,7 +9742,13 @@ boot(
           skyExitRel.copy(camera.position).sub(bird.position);
           skyExitHeld = true;
           camAzSnap = true;
+          const noRing = skyRide.noRing;
           skyRide = null;
+          // 外圈世界升空俯瞰没并过线（起飞没碰航线时钟）：交还航线等于把
+          // 鸟瞬移到一两公里外的主世界环上。「回到原位」改走就地缓降，
+          // 落回起飞前的原位。悬停中已经按了降落/切视野的（相位不是 air）
+          // 只交还，不重开一段。
+          if (noRing && restPhase === 'air') beginLanding('收天', 'castle', { inPlace: true });
         }
       }
       // 光柱是**远景**现象（见构造那段注释）：从正上方俯视时它们变成满屏
@@ -10256,7 +10299,9 @@ boot(
           restW = 0; legW = 0; foldW = 0;
           // 「升空俯瞰」在交接这一帧转投飞天：此刻在航线汇入点上空，
           // startSkyRide 从这里继续拉到最高空悬停（悬停中心按最近世界圆心）。
-          if (skyAfterTakeoff) { skyAfterTakeoff = false; startSkyRide(); }
+          // 外圈世界起飞没并线（见 startTakeoff），记进 noRing——收天没有
+          // 航线可回，交还时改走就地缓降。
+          if (skyAfterTakeoff) { skyAfterTakeoff = false; startSkyRide(inOuterWorld()); }
           // 离地了就清掉就地落地那一套：下一次降落重新判定落点，
           // 别把上一处草地的坐标和机位朝向带进巡航。
           groundFree = false;
@@ -10686,7 +10731,11 @@ boot(
         // 一进这层壳，整屏就是墨紫，这就是「起飞蓝屏、卡顿闪烁」。
         // 收法：起飞段把「超出院子的那截半径」压到 12%，爬到塔尖之上
         // （y 240→285）再整个放开；压缩量按 restK 渐入，起飞第一帧不位移。
-        if (restPhase === 'ascend') {
+        if (restPhase === 'ascend' && !inOuterWorld()) {
+          // 圈外世界不收:院墙(150)是主世界台面的坐标,外圈世界距原点
+          // 5.2km+,整台收法会把机位从 4870 一把拽到 716——读作「起飞镜头
+          // 先飞到主世界再跑回来」。外圈升空俯瞰是原地垂直拉起,机位本就
+          // 贴着鸟,没有墙可穿。
           const rad = Math.hypot(_camGoal.x, _camGoal.z);
           if (rad > YARD_R) {
             const open = _s01((_camGoal.y - 240) / 45);
