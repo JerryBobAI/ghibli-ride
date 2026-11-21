@@ -10,9 +10,9 @@ import { CLS } from './climate.js?v=20261122c';
 import { buildYardGrass } from './yardGrass.js?v=20261130e';
 import {
   estateGroundAt, estateAt, estateSkirtAt, SKIRT,
-  estateContains, terraceHeightAt,
-} from './estate-data.js?v=20261135d';
-import { buildEstate } from './estate.js?v=20261135e';
+  estateContains, terraceHeightAt, DOGHOUSE,
+} from './estate-data.js?v=20261185';
+import { buildEstate } from './estate.js?v=20261185';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -47,6 +47,11 @@ const P = {
   // 北侧湖庄色板：暖白墙 / 赤陶瓦 / 深绿柏树 / 花园树篱——湖畔庄园的一套
   // 固定装饰色（jit 不抽序列，见 9.6 的白墙注释）。
   villaWall: 0xf3e9d4, terra: 0xb8603c, cyp: 0x3e6e50, lau: 0x6d9464,
+  // 半岛现代别墅（como-villa 移植）：建筑语言原样保留，颜色按主世界
+  // 固定色批处理翻译——锈红钢柱 / 深蓝灰玻璃带 / 近黑池水 / 暖灰铺装。
+  // 不另起照片级材质：吉卜力光照会把精确 roughness 读成脏污，风格区分
+  // 靠建筑语言与半岛剪影。
+  corten: 0x8a4a35, glassDark: 0x2e4756, poolDark: 0x22333b, deckStone: 0x8a8578,
   water: 0x8fc0d6, waterEdge: 0xc9e3ea,
   road: 0xc9b28c, roadEdge: 0xb09a78,
   mist: 0xf2f8fc, flag: 0xd8563f,
@@ -96,6 +101,18 @@ const WGAP_A = Math.atan2(WEST.z, WEST.x);   // 垭口方位（原点→西心�
 // 就是「对岸山坡上的别墅正面」，与科莫湖经典的隔湖望别墅同一读法。
 const COMO = { x: 550, z: -5560 };    // 湖心：北圈外世界的圆心
 const CVILLA = { x: 620, z: -5960 };  // 庄园丘：湖北岸，正面朝湖朝垭口
+// 半岛参照系：脊线从庄园丘指向湖心（9.7 现代别墅群与 heightAt 礁石项
+// 共用同一套 s/t 投影，两处坐标才严丝合缝）。s=沿脊进度（朝湖心为正），
+// t=横向。湖庄的礁石半岛：como-villa 的「半岛从湖中立起、崖壁直落」。
+const PD_U = (() => {
+  const dx = COMO.x - CVILLA.x, dz = COMO.z - CVILLA.z;
+  const l = Math.hypot(dx, dz);
+  return { ux: dx / l, uz: dz / l };
+})();
+function penST(x, z) {
+  const px = x - CVILLA.x, pz = z - CVILLA.z;
+  return [px * PD_U.ux + pz * PD_U.uz, px * PD_U.uz - pz * PD_U.ux];
+}
 // 城堡丘：庄园丘正后方 520m 的更高山头。新天鹅堡与 Alpsee 的真实关系——
 // 湖畔别墅群背后，白墙塔楼群浮在林线上方；正面朝湖，隔湖望别墅的人抬眼
 // 就能看到山脊上那一排锥顶。
@@ -205,6 +222,40 @@ export function heightAt(x, z) {
     const vtop = 96 + (fbm(x * 0.02 + 5.5, z * 0.02 - 4.4, 2) - 0.5) * 4;
     const vhw = 1 - smoothstep(vdd, 90, 300);
     ch = ch * (1 - vhw) + vtop * vhw;
+    // 礁石半岛：como-villa 的现代别墅台地——从庄园丘朝湖心的岸线水里
+    // 立起一块平顶礁石（台面顶 20m），端头崖壁直落湖盆（参考 como-villa：
+    // 池台南缘就是崖头）。混合写法不是 max：cap=0 处完全保持原地形；
+    // 根部 smoothstep 渐入，丘坡原值不被削。崖壁的岩色由地形 shader 按
+    // 陡坡自动露岩（vWNrm.y 门），台面平顶走草色、由 9.7 的铺装板盖。
+    // 湖面水深顶点色按 heightAt 逐顶点现算，裙边自动带出浅水色环。
+    {
+      const [ps, pt] = penST(x, z);
+      if (ps > -150 && ps < 280 && Math.abs(pt) < 200) {
+        // 宽度：根部宽（接坡）→ 崖头段收窄（tipTaper 语义）；侧裙 exp 衰减
+        // 尺度 22m 决定崖壁坡度。台面 cap 抬到 20m 后不再退场，由 cliff 段
+        // 接管——崖头（s=124）正好压在庄园丘罩的回升带上（vdd≥90 起回抬，
+        // 不压住的话崖头会长回一个 60m 圆丘包，探针实锤）
+        const halfW = 44 + 26 * (1 - smoothstep(ps, 10, 130));
+        const lat = Math.exp(-Math.pow(Math.max(0, Math.abs(pt) - halfW) / 22, 2));
+        const grow = smoothstep(ps, -140, -60);
+        const cap = lat * grow;
+        if (cap > 0.004) ch = ch + (20 - ch) * cap;
+        // 崖壁+落水段：s=124 起 90m 内把台面 20m 压到水下 −34。解析值是
+        // 54m/90m≈31° 陡崖，但渲染网格在 r≈6000 处角向格距 ~65m、径向 30m，
+        // 过渡带必须 ≥1.5 个格距才不被插值抹成缓坡（26m 窗实锤糊平）
+        const cliff = smoothstep(ps, 124, 214) * lat * grow;
+        if (cliff > 0.004) ch = ch + (-34 - ch) * cliff;
+        // 侧海：台面段横向窗外挖到水下 −32——礁石半岛四周临水、从湖面
+        // 立起，而不是被两岸草坡夹住的谷地（v11 机位实锤：侧裙不挖水时
+        // 半岛读成「岸边凹口里的建筑群」）。skirt 用台面宽做 26m 硬过渡
+        // （叠乘 lat 软衰减会被丘坡 64m 高的草坡稀释成缓坡），台面 20m →
+        // 水下约 38° 侧崖；s=30~60 渐入（根部连岸），s>200 渐出接回自然
+        // 湖盆。
+        const sea = smoothstep(ps, 30, 60) * (1 - smoothstep(ps, 200, 280));
+        const skirt = smoothstep(Math.abs(pt), halfW - 8, halfW + 18);
+        if (sea * skirt > 0.004) ch = ch + (-32 - ch) * sea * skirt;
+      }
+    }
     // 城堡丘：庄园丘后方更高的山头（150m），顶 85m 内压平放白城堡群。
     // 崖线噪声与庄园丘不同频，两座丘的剪影才不会读成同一个模子。
     const hdd = Math.hypot(x - CHILL.x, z - CHILL.z)
@@ -2338,165 +2389,126 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
 
   await markStage("9.7 北侧湖庄");
   // ══ 9.7 北侧湖庄 ═══════════════════════════════════════════════
-  // 科莫湖别墅的吉卜力化：暖白别墅群立在湖南岸的庄园丘上，赤陶坡顶，
-  // 朝湖一侧是平台花园——树篱花坛、石阶下到湖畔，木栈道码头伸进水里，
-  // 一排深绿柏树沿坡点缀。正面朝北垭口：翻过山的人隔湖看到的就是这排
-  // 别墅的倒影。几何走与城堡同一套批处理（gable/tower 同配方），全固定
-  // 色、无布局抽取，不占任何随机序列。
+  // 科莫湖现代别墅（como-villa）的移植：建筑语言原样保留——长条玻璃盒
+  // 低翼、锈红蘑菇头钢柱、平顶绿屋面、崖头悬出的池台、竖向水墙——材质
+  // 走主世界固定色批处理（照片级管线在吉卜力光照里不成立，风格区分靠
+  // 建筑语言与半岛剪影）。别墅群立在 heightAt 礁石半岛的台面上（台顶
+  // 20m），与丘顶的白城堡（9.8）拉出两层，隔湖望去是「半岛上的现代
+  // 别墅、身后山坡白城堡」的双剪影。全固定色、无布局抽取，不占任何
+  // 随机序列。
   {
     const B = newBatch();
-    const groundV = heightAt(CVILLA.x, CVILLA.z);
-    // 正面朝垭口：从丘心指向原点（垭口在那个方向的山脊上）
-    const ry = Math.atan2(-CVILLA.z, -CVILLA.x);
-    const fx = Math.cos(ry), fz = Math.sin(ry);
-    const rx = -fz, rz = fx;
-    const at = (f, r) => ({
-      x: CVILLA.x + fx * f + rx * r,
-      z: CVILLA.z + fz * f + rz * r,
+    // 参照系：与 heightAt 半岛项同一套脊线基。como-villa 布局（+z 朝
+    // 观察者、+x 向东）映射到 f=朝湖心、r=横向；尺度 ×1.8（隔湖 800m
+    // 可读，内部比例关系——水墙比低翼屋顶高出一截等——原样保持）。
+    const fx = PD_U.ux, fz = PD_U.uz;
+    const rx = fz, rz = -fx;                 // 布局 +x → 世界（f 顺时针 90°）
+    const ry = Math.atan2(fx, fz);           // 盒深沿 f、盒宽沿 r
+    const P0S = 40;                          // 布局 z=0 的沿脊进度
+    const S = 1.8;
+    const at = (zc, xc) => ({
+      x: CVILLA.x + fx * (P0S + zc * S) + rx * (xc * S),
+      z: CVILLA.z + fz * (P0S + zc * S) + rz * (xc * S),
     });
-    const wallC = P.villaWall;
-    const roofC = P.terra;
-    // 坡顶：与 9.6 城堡同款（板厚随 w 走）
-    const gable = (x, y, z, w, d, rh, rc) => {
-      const rh0 = rh;
-      const half = w * 0.55;
-      const slabL = Math.hypot(half, rh0);
-      const tilt = Math.atan2(rh0, half);
-      const th = Math.max(1.8, w * 0.045);
-      setClass(CLS.roof);
-      for (const s of [-1, 1]) {
-        addGeo(B, UNIT_BOX, xf(
-          x + fx * (half * 0.5) * s, y + rh0 * 0.5, z + fz * (half * 0.5) * s,
-          0, ry, -s * tilt, slabL, th, d * 1.12,
-        ), rc);
-      }
-      box(B, w * 0.06, w * 0.05, d * 1.16, x, y + rh0 + w * 0.025, z, ry,
-        new THREE.Color(rc).multiplyScalar(0.84).getHex());
-    };
-    // 圆塔：暖白柱 + 石檐环 + 赤陶锥顶 + 塔尖杆（同城堡 tower 配方换色）
-    const tower = (x, y, z, r, h, coneH) => {
-      setClass(CLS.stone);
-      addGeo(B, cylGeo(r, r * 1.08, h, 12), xf(x, y + h / 2, z), wallC);
-      box(B, r * 2.6, r * 0.35, r * 2.6, x, y + h + r * 0.175, z, ry, P.stoneCool);
-      setClass(CLS.roof);
-      addGeo(B, coneGeo(r * 1.28, coneH, 12), xf(x, y + h + r * 0.35 + coneH / 2, z),
-        new THREE.Color(roofC).multiplyScalar(0.94).getHex());
-      box(B, r * 0.08, h * 0.11, r * 0.08, x, y + h + r * 0.35 + coneH + h * 0.055, z, ry, P.barkDark);
-    };
+    const dc = at(10, 5);                    // 建筑群质心（台面中部）
+    const deckY = heightAt(dc.x, dc.z);      // 台面顶（~20），标高基准
+    const yl = (y) => deckY + (y - 11) * S;  // como 标高（台地 11）→世界 y
     // 柏树：地中海沿岸的细高绿锥，湖庄的剪影签名。高过屋檐才有科莫感。
-    const cypress = (f, r, h, rw) => {
-      const p = at(f, r);
+    const cypress = (zc, xc, h, rw) => {
+      const p = at(zc, xc);
       const gy = heightAt(p.x, p.z);
       setClass(CLS.foliage);
       addGeo(B, coneGeo(rw, h, 10), xf(p.x, gy + h * 0.42, p.z), P.cyp);
       box(B, rw * 0.5, h * 0.14, rw * 0.5, p.x, gy + h * 0.9, p.z, ry, P.barkDark);
     };
-    // 台基：两层石座把别墅从丘顶草色里托出来
+    // ---- 台地铺装 + 别墅群（como-villa 布局直译 ×1.8）----
+    // 布局盒像 layout.js 一样用 (x0,x1,z0,z1) 定尺寸：宽沿 r、深沿 f，
+    // 坐标全部从布局数值乘 S 而来，不手工换算。
+    const bx = (x0, x1, z0, z1, yb, yt, color) => {
+      const p = at((z0 + z1) / 2, (x0 + x1) / 2);
+      box(B, (x1 - x0) * S, yt - yb, (z1 - z0) * S, p.x, (yb + yt) / 2, p.z, ry, color);
+    };
     setClass(CLS.stone);
-    {
-      const p = at(4, 0);
-      box(B, 100, 6, 62, p.x, groundV + 3, p.z, ry, P.stone);
-      box(B, 82, 5, 48, p.x, groundV + 8.5, p.z, ry, P.stoneWarm);
+    // 池台铺装板：罩住台面草色，南缘出崖头（参考的池台缘悬水读法）
+    bx(-13.5, 20.0, 22.0, 46.5, deckY, deckY + 1.1, P.deckStone);
+    // 上层草坪（布局 garden 17.05）：实心绿台 + 前沿锈色矮墙（参考同款）
+    bx(-20.0, 11.5, -12.5, 3.4, deckY, yl(17.05), P.lau);
+    bx(-20.0, 11.5, 2.6, 3.6, deckY, yl(17.05), P.corten);
+    // 低翼：东段石基座 + 全宽楼体（西端悬出基座）+ 南向玻璃带 + 绿屋顶
+    bx(-13.5, 3.5, 3.6, 15.4, deckY, yl(13.0), P.stoneWarm);
+    bx(-21.5, 3.5, 3.6, 15.4, yl(13.0), yl(17.05), P.villaWall);
+    bx(-18.2, -2.4, 14.8, 15.6, yl(13.55), yl(16.75), P.glassDark);
+    bx(-22.3, 4.3, 2.8, 16.2, yl(17.05), yl(17.05) + 1.2, P.lau);
+    // 西端悬挑：4 根锈红钢柱落到台面，柱脚蘑菇头扩大（参考的签名细节）
+    for (const cxc of [-20.6, -19.2, -17.8, -16.4]) {
+      const p = at(12.0, cxc);
+      addGeo(B, cylGeo(0.38, 0.46, yl(13.0) - deckY, 10),
+        xf(p.x, (yl(13.0) + deckY) / 2, p.z), P.corten);
+      addGeo(B, cylGeo(0.86, 0.98, 0.62, 18),
+        xf(p.x, deckY + 0.31, p.z), P.corten);
     }
-    const y0 = groundV + 11;   // 一层台面标高
-    // 主楼（后排中央）+ 赤陶坡顶
+    // 东翼主屋 + 塔楼：共用一座石台（布局主屋平台 18.6 的石坎读法）
+    bx(9.0, 30.0, -20.4, 0.0, deckY, yl(18.6), P.stoneWarm);
+    bx(12.0, 30.0, -14.0, 0.0, yl(18.6), yl(25.2), P.villaWall);
+    bx(16.2, 22.6, -0.5, 0.3, yl(20.6), yl(24.4), P.glassDark);    // 南向大窗
+    bx(11.6, 12.4, -12.0, -3.4, yl(20.4), yl(24.4), P.glassDark);  // 西向转角玻璃
+    bx(11.2, 31.0, -14.8, 0.8, yl(25.2), yl(25.2) + 1.2, P.lau);   // 绿屋顶
+    bx(20.0, 23.4, -6.6, -3.4, yl(25.2), yl(26.1), P.villaWall);   // 屋顶小盒
+    bx(9.0, 17.6, -20.4, -10.2, yl(18.6), yl(32.0), P.villaWall);  // 塔楼
+    bx(13.6, 15.1, -19.4, -17.9, yl(28.0), yl(34.6), P.corten);    // 塔顶竖鳍
+    // 泳池：近黑矩形嵌进池台铺装（布局 basin ×1.8，面低于铺装一档）
+    bx(-7.4, 11.2, 29.6, 42.4, deckY + 0.1, deckY + 0.9, P.poolDark);
+    // 竖向水墙：全图最醒目的竖向元素，顶比低翼屋顶还高出一截（参考同构）
+    bx(1.1, 3.6, 39.6, 41.6, deckY, yl(23.6), P.stoneDeep);
+    // 崖壁墩：地形网格在 r≈6000 处角向格距 ~65m，heightAt 的 31° 崖坡被
+    // 插值抹成缓草坡（探针实锤），「崖壁直落」由建筑语言补——一堵石墩
+    // 从池台南缘直插进湖（前缘伸到 cliff 段地形已压到水下的 z=62，水面
+    // 以上是完整的 20m 垂直面），como-villa 的垂直层理崖在这个尺度就是
+    // 一面深色直立墙；水线处石面入水即崖。
+    bx(-16.0, 23.0, 42.0, 62.0, -28, deckY + 0.5, P.stoneDeep);
+    // 池台→草坪的大台阶（布局 STAIRS[0]，6 级阶梯剖面）
     {
-      const p = at(-16, 0);
-      setClass(CLS.stone);
-      box(B, 44, 20, 26, p.x, y0 + 10, p.z, ry, wallC);
-      gable(p.x, y0 + 20, p.z, 44, 26, 9.0, roofC);
-      // 拱廊窗带：两条暗色横带把白立面分成柱廊的读法（科莫别墅的连拱）
-      const fp = at(-16, -13.6);
-      box(B, 36, 1.6, 0.8, fp.x, y0 + 6, fp.z, ry, P.stoneDeep);
-      box(B, 36, 1.6, 0.8, fp.x, y0 + 13, fp.z, ry, P.stoneDeep);
-    }
-    // 侧翼（L 形横出，两层矮一截）
-    {
-      const p = at(-12, 26);
-      setClass(CLS.stone);
-      box(B, 30, 15, 18, p.x, y0 + 7.5, p.z, ry, wallC);
-      gable(p.x, y0 + 15, p.z, 30, 18, 7.2, roofC);
-    }
-    // 角塔（主楼左侧，全庄园最高点）
-    {
-      const p = at(-30, -26);
-      tower(p.x, y0 - 2, p.z, 5.6, 32, 13);
-    }
-    // 钟楼小塔（侧翼右端）
-    {
-      const p = at(-4, 32);
-      tower(p.x, y0 - 2, p.z, 4.2, 22, 10);
-    }
-    // 平台花园：大石平台朝湖铺开
-    setClass(CLS.stone);
-    {
-      const p = at(46, 0);
-      box(B, 54, 2.4, 58, p.x, groundV + 1.2, p.z, ry, P.stoneWarm);
-    }
-    // 树篱花坛：三块色带 + 四条绿篱框出花园的几何感（花色借秋叶板——
-    // 金黄/橙红的花带与深绿篱是湖庄花园的配色骨架）
-    setClass(CLS.foliage);
-    {
-      const hcol = [P.leafH, P.leafG, P.wheat];
-      for (let i = 0; i < 3; i++) {
-        const p = at(50, -14 + i * 14);
-        box(B, 34, 1.6, 8, p.x, groundV + 3.0, p.z, ry, hcol[i]);
-      }
-      for (const s of [-1, 1]) {
-        const p = at(50, s * 25);
-        box(B, 38, 2.2, 2.4, p.x, groundV + 3.4, p.z, ry, P.lau);
-        const q = at(34, s * 25);
-        box(B, 2.4, 2.2, 52, q.x, groundV + 3.4, q.z, ry, P.lau);
+      const stN = 6, stZ0 = 19.0, stZ1 = 26.0;
+      const stY0 = yl(17.05), stY1 = yl(11.15);
+      for (let i = 0; i < stN; i++) {
+        const t0 = i / stN, t1 = (i + 1) / stN;
+        bx(6.4, 8.9, stZ0 + (stZ1 - stZ0) * t0, stZ1,
+          stY0 + (stY1 - stY0) * t1, stY0 + (stY1 - stY0) * t0, P.stoneCool);
       }
     }
-    // 石阶：平台前缘向湖下三级
-    setClass(CLS.stone);
+    // 草坪→主屋平台的小台阶（布局 STAIRS[1]，3 级）
     for (let i = 0; i < 3; i++) {
-      const p = at(74 + i * 5, 0);
-      box(B, 12, 1.4, 6, p.x, groundV - i * 1.4 + 0.7, p.z, ry, P.stoneCool);
+      bx(10.2, 11.9, 2.0 - i * 1.7, -3.0,
+        yl(17.05) + i * 0.93, yl(17.05) + (i + 1) * 0.93, P.stoneCool);
     }
-    // 码头：从丘脚岸线（高度落到水面下处）往湖心伸栈道，六根木桩。
-    // 岸线位置逐点 heightAt 找（纯函数、无随机抽取），噪声岸线再怎么扭
-    // 栈道都恰好一头搭岸、一头入水。
-    {
-      let dockF = 0;
-      for (let f = 120; f <= 420; f += 4) {
-        const p = at(f, 0);
-        if (heightAt(p.x, p.z) < WATER_Y + 0.8) { dockF = f; break; }
-      }
-      if (dockF > 0) {
-        setClass(CLS.wood);
-        for (let i = 0; i < 4; i++) {
-          const p = at(dockF + 4 + i * 15, 0);
-          box(B, 16, 1.6, 5.5, p.x, WATER_Y + 2.2, p.z, ry, P.bark);
-        }
-        const endp = at(dockF + 4 + 60, 0);
-        box(B, 10, 1.6, 12, endp.x, WATER_Y + 2.2, endp.z, ry, P.barkDark);
-        for (const s of [-1, 1]) {
-          for (let i = 0; i < 3; i++) {
-            const p = at(dockF + 8 + i * 18, s * 2.4);
-            addGeo(B, cylGeo(0.9, 1.1, 10, 8), xf(p.x, WATER_Y - 2.6, p.z), P.barkDark);
-          }
-        }
-      }
-    }
-    // 柏树列：平台两侧各一排 + 丘坡散点，剪影收住庄园的轮廓
-    cypress(30, -34, 34, 3.2);
-    cypress(36, -42, 26, 2.6);
-    cypress(44, -38, 38, 3.5);
-    cypress(30, 34, 30, 3.0);
-    cypress(38, 42, 24, 2.5);
-    cypress(46, 36, 36, 3.4);
-    cypress(-38, 0, 40, 3.6);
+    // （旧平台花园 / 树篱花坛 / 码头随经典别墅一起撤绘：现代语言的半岛
+    // 别墅没有花园平台与栈桥，池台南缘之外就是崖壁直落的水。）
+    // 柏树列：半岛台面点 3 棵 + 丘坡一圈，剪影收住「半岛上的现代别墅、
+    // 身后柏树坡白城堡」的轮廓
+    cypress(24, -18, 30, 3.0);
+    cypress(30, 22, 26, 2.6);
+    cypress(-2, -26, 34, 3.2);
+    cypress(-30, -34, 34, 3.2);
+    cypress(-36, -42, 26, 2.6);
+    cypress(-44, -38, 38, 3.5);
+    cypress(-30, 34, 30, 3.0);
+    cypress(-38, 42, 24, 2.5);
+    cypress(-46, 36, 36, 3.4);
+    cypress(-52, 0, 40, 3.6);
     cypress(-44, 18, 22, 2.4);
     group.add(finish(B, MAT.v, 0, null));
-    // 净空占位：一个保守圆柱罩住别墅群（顶取角塔尖 + 杆）。同 9.6，
-    // castleTopAt 是「脚下最高实体面」的唯一口径。walkR = 步行阻挡半径
-    // （别墅包络 + 几米，平台花园的柏树列不挡路）。
+    // 净空占位：丘顶（柏树坡，庄园落点区）+ 半岛别墅各一个保守圆柱罩。
+    // 同 9.6，castleTopAt 是「脚下最高实体面」的唯一口径。walkR = 步行
+    // 阻挡半径（别墅包络 + 几米，柏树列不挡路）。
     castleVolumes.push({
-      x: CVILLA.x, z: CVILLA.z, r: 80, walkR: 55,
-      top: y0 - 2 + 32 + 5.6 * 0.35 + 13 + 32 * 0.11 + 2,
+      x: CVILLA.x, z: CVILLA.z, r: 80, walkR: 55, top: deckY + 45,
     });
+    {
+      const pc = at(20, 3);
+      castleVolumes.push({
+        x: pc.x, z: pc.z, r: 95, walkR: 62, top: yl(34.6) + 1.5,
+      });
+    }
   }
 
   await markStage("9.8 丘顶白城堡");
@@ -3302,6 +3314,14 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
       treeTint.copy(tints ? tints[0] : TINT_COOL).lerp(tints ? tints[1] : TINT_WARM, rng.range(0, 1));
       const mul = rng.range(0.84, 1.12);
       if (estateAt(x, z) > 0) return;
+      // 狗舍角（庄园东墙外裙边的农家小景）：排除圈只有 ~17m，estateAt 的
+      // 12m 缓冲盖不到。判断放在所有 rng 抽取之后——整棵丢弃不移位随机流，
+      // 下游森林布局一根汗毛不动。
+      {
+        const c = DOGHOUSE.clear;
+        const ddx = x - c.x, ddz = z - c.z;
+        if (ddx * ddx + ddz * ddz < c.r * c.r) return;
+      }
       // 700m 外换简化几何。之前门槛压到过 340m，省 101k 面（≈0.65ms），但
       // 340–700m 是航线中景：那批树从 8 团冠缩成 2–3 团，剪影一眼就从圆墩
       // 变成了「一两颗球插根棍」。用户原话「树都砍成不是圆圆的了」，门槛回滚，
@@ -3433,7 +3453,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
         const ca = (placedC / 8) * TAU + 0.75 + vrngC.range(-0.25, 0.25);
         const crd = vrngC.range(380, 1250);
         const cx = COMO.x + Math.cos(ca) * crd, cz = COMO.z + Math.sin(ca) * crd;
-        if (Math.hypot(cx - CVILLA.x, cz - CVILLA.z) < 180) continue;   // 庄园丘不撒（柏树归丘），湖畔可以有树
+        if (Math.hypot(cx - CVILLA.x, cz - CVILLA.z) < 260) continue;   // 庄园丘与礁石半岛不撒（柏树归丘、半岛归别墅），湖畔可以有树
         if (Math.hypot(cx - CHILL.x, cz - CHILL.z) < 150) continue;   // 城堡平台不撒（同 9.6 西谷粒度），丘坡可以有树
         const nT = vrngC.int(40, 64);
         for (let k = 0; k < nT; k++) {

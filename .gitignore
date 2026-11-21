@@ -10,3 +10,5 @@ popup-books
 dist/
 # 视觉回归的本次产物（基线在 tools/visual-baseline/，入库）
 tools/visual-out/
+# 探针验证截图的临时产物（peninsula-probe 等，不入库）
+shots/
