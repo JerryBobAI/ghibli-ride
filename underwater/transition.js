@@ -240,12 +240,16 @@ const COPY = {
 /**
  * 建一个转场遮罩。调用方负责 show() → setStage() → exit()。
  * @param {'in'|'out'} dir in = 从天空潜进海里，out = 从海里升回天空
- * @param {{instant?: boolean}} opts instant = 落地页直接铺满，不播入场动画
+ * @param {{instant?: boolean, copy?: object}} opts
+ *   instant = 落地页直接铺满，不播入场动画
  *   （跳转前那一页已经把遮罩推上来了，这边再播一次会看出「推了两次」）
+ *   copy = 逐字段覆盖文案表（kicker/title/lead/status），湖庄入口用
+ *   「走进湖庄」替换潜海文案——潜海的「潜入珊瑚海」大字在走进别墅时
+ *   显示语义错位。
  */
 export function createDiveTransition(dir = 'in', opts = {}) {
   ensureStyle();
-  const copy = COPY[dir] || COPY.in;
+  const copy = { ...(COPY[dir] || COPY.in), ...(opts.copy || {}) };
   const rnd = seeded(dir === 'out' ? 9137 : 4271);
 
   const el = document.createElement('div');

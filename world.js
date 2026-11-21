@@ -10,9 +10,9 @@ import { CLS } from './climate.js?v=20261122c';
 import { buildYardGrass } from './yardGrass.js?v=20261130e';
 import {
   estateGroundAt, estateAt, estateSkirtAt, SKIRT,
-  estateContains, terraceHeightAt, DOGHOUSE,
-} from './estate-data.js?v=20261185';
-import { buildEstate } from './estate.js?v=20261185';
+  estateContains, terraceHeightAt,
+} from './estate-data.js?v=20261200';
+import { buildEstate } from './estate.js?v=20261200';
 
 // 当前建造段的材质类别。批次按段推进，所以用模块级「当前类别」比给
 // 每个 addGeo 多传一个参数更不容易漏标。
@@ -52,6 +52,13 @@ const P = {
   // 不另起照片级材质：吉卜力光照会把精确 roughness 读成脏污，风格区分
   // 靠建筑语言与半岛剪影。
   corten: 0x8a4a35, glassDark: 0x2e4756, poolDark: 0x22333b, deckStone: 0x8a8578,
+  // 北湖庄 como 色板 v2:按 como-villa 源码色忠实翻译(玻璃 0x0a1012 金属
+  // 镜面、暖白石灰华、深灰绿屋面)。v1 组(villaWall/glassDark/lau...)在
+  // 吉卜力高亮度光照下被读成「奶粉白+鲜草绿」,风格签名全被主世界吃掉
+  // (用户近景截图实锤)——这组是半岛专属,共享色一律不动。
+  coWall: 0xd8cbb2, coStone: 0xb7a685, coGlass: 0x131d24, coRoof: 0x57664f,
+  coLawn: 0x4a6238, coDeck: 0xc7b694, coRock: 0x7d7466, coRockD: 0x645c4f,
+  coFall: 0xe4edee, coPool: 0x18333c, coCorten: 0x8a4a35, coCyp: 0x2f5240,
   water: 0x8fc0d6, waterEdge: 0xc9e3ea,
   road: 0xc9b28c, roadEdge: 0xb09a78,
   mist: 0xf2f8fc, flag: 0xd8563f,
@@ -916,7 +923,28 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
             g += rows * 0.055 * rf;
           }
           diffuseColor.rgb *= mix(1.0, g, fade);
-          diffuseColor.rgb *= mix(1.0, uCloud, cloudShadow(vWPos.xz, vWDist));`;
+          diffuseColor.rgb *= mix(1.0, uCloud, cloudShadow(vWPos.xz, vWDist));
+          {
+            // 北湖庄礁石半岛：石灰华崖壁层理。s/t 与 heightAt 半岛项同源
+            // （PD_U/CVILLA 作编译期常数烘进字符串），条纹 = 12m 波长水平
+            // 层带 × 低频扰动，只打在竖直面上（法线门），台面平顶不受影
+            // 响。12m 波长在 700m 外已是亚像素，随 fade 自然消失。
+            vec2 rel = vWPos.xz - vec2(${CVILLA.x.toFixed(1)}, ${CVILLA.z.toFixed(1)});
+            float ps = dot(rel, vec2(${PD_U.ux.toFixed(6)}, ${PD_U.uz.toFixed(6)}));
+            float pt = rel.x * ${PD_U.uz.toFixed(6)} - rel.y * ${PD_U.ux.toFixed(6)};
+            float phw = 44.0 + 26.0 * (1.0 - smoothstep(10.0, 130.0, ps));
+            float side = smoothstep(20.0, 55.0, ps)
+                       * smoothstep(phw - 26.0, phw + 2.0, abs(pt));
+            float face = smoothstep(105.0, 140.0, ps) * (1.0 - smoothstep(230.0, 250.0, ps));
+            float rocky = max(side, face) * (1.0 - smoothstep(0.78, 0.90, vWNrm.y))
+              // 高度门与顶点色同款:层理只打在水线崖壁带,水位以上的丘坡
+              // 不张条纹(v13:侧海窗内的丘肩曾被误染岩理)。
+              * (1.0 - smoothstep(14.0, 24.0, vWPos.y));
+            if (rocky > 0.01) {
+              float strata = sin(vWPos.y * 0.52 + vn2(vec2(ps, pt) * 0.011) * 3.1);
+              diffuseColor.rgb *= mix(1.0, 0.84 + strata * 0.16, rocky * fade);
+            }
+          }`;
       } else if (mode === 'water') {
         body = `diffuseColor.rgb *= mix(1.0, uCloud, cloudShadow(vWPos.xz, vWDist));
         {
@@ -1221,6 +1249,8 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     const cForest = new THREE.Color(0x43743c), cForestD = new THREE.Color(0x355f33);
     const cDry = new THREE.Color(0xb3b878), cFine = new THREE.Color(0x6f9e51);
     const cSand = new THREE.Color(P.sand), cRock = new THREE.Color(P.rock), cRockD = new THREE.Color(P.rockDark);
+    // 北湖庄半岛专属:修剪草坪深绿 / 石灰华崖岩(层理条纹在 fragment 逐像素做)
+    const cCoLawn = new THREE.Color(P.coLawn), cCoRock = new THREE.Color(P.coRock);
     const cFurrow = new THREE.Color(0x8d7452);
     const cFlower = new THREE.Color(0xd9e8a6);   // 野花斑：偏黄绿的亮块
     const cHay = new THREE.Color(0xc9c37f);      // 干草块
@@ -1273,6 +1303,31 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
       if (y < 2.6) _c2.lerp(cSand, smoothstep(2.6, 0.3, y) * 0.55);
       // 山顶高处：草更薄，露一点石
       if (y > 120) _c2.lerp(cRock, smoothstep(y, 120, 160) * 0.25);
+      // 北湖庄礁石半岛专属着色（como 风格特区的地形半边）：台面 → 修剪
+      // 草坪深绿，崖壁+侧裙 → 石灰华岩底色。混合分量与 heightAt 半岛项
+      // 同源（cap/cliff/sea/skirt 逐字一致）；放在花斑/沙带之后，崖岩区
+      // 直接压掉全局草色。层理条纹顶点色做不出（r≈6000 顶点距 ~65m），
+      // 由 terrain fragment 逐像素补。根部 grow<1 段权重趋零，接回丘坡草色。
+      {
+        const [ps, pt] = penST(x, z);
+        if (ps > -150 && ps < 280 && Math.abs(pt) < 200) {
+          const halfW = 44 + 26 * (1 - smoothstep(ps, 10, 130));
+          const lat = Math.exp(-Math.pow(Math.max(0, Math.abs(pt) - halfW) / 22, 2));
+          const grow = smoothstep(ps, -140, -60);
+          const cap = lat * grow;
+          const cliff = smoothstep(ps, 124, 214) * lat * grow;
+          const sea = smoothstep(ps, 30, 60) * (1 - smoothstep(ps, 200, 280));
+          const skirt = smoothstep(Math.abs(pt), halfW - 8, halfW + 18);
+          const rockW = Math.max(cliff, sea * skirt)
+            // 高度门:岩色只属于水线附近的崖壁带(y 18~26 渐出)。sea 项在
+            // s 200~280 渐出慢 + |pt|<200 窗宽,丘东南坡半山腰(y≈40m+)会
+            // 被误染成岩坡(v13 实锤)——水位以上的丘坡永远走全局草色。
+            * (1 - smoothstep(y, 14, 24));
+          if (rockW > 0.02) _c2.lerp(cCoRock, Math.min(1, rockW * 1.3));
+          const lawnW = cap * (1 - cliff) * (1 - sea * skirt);
+          if (lawnW > 0.02) _c2.lerp(cCoLawn, Math.min(1, lawnW * 0.9));
+        }
+      }
       // 城堡山脚的草甸：野花斑 + 干草块。
       // 近处（r<600，一格 ~3.5m）才有意义；这里是一整片均匀的绿，
       // 而吉卜力的草坡永远是「一块深一块浅、中间有时令的花」。
@@ -2418,7 +2473,7 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
       const p = at(zc, xc);
       const gy = heightAt(p.x, p.z);
       setClass(CLS.foliage);
-      addGeo(B, coneGeo(rw, h, 10), xf(p.x, gy + h * 0.42, p.z), P.cyp);
+      addGeo(B, coneGeo(rw, h, 10), xf(p.x, gy + h * 0.42, p.z), P.coCyp);
       box(B, rw * 0.5, h * 0.14, rw * 0.5, p.x, gy + h * 0.9, p.z, ry, P.barkDark);
     };
     // ---- 台地铺装 + 别墅群（como-villa 布局直译 ×1.8）----
@@ -2430,42 +2485,56 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
     };
     setClass(CLS.stone);
     // 池台铺装板：罩住台面草色，南缘出崖头（参考的池台缘悬水读法）
-    bx(-13.5, 20.0, 22.0, 46.5, deckY, deckY + 1.1, P.deckStone);
+    bx(-13.5, 20.0, 22.0, 46.5, deckY, deckY + 1.1, P.coDeck);
     // 上层草坪（布局 garden 17.05）：实心绿台 + 前沿锈色矮墙（参考同款）
-    bx(-20.0, 11.5, -12.5, 3.4, deckY, yl(17.05), P.lau);
-    bx(-20.0, 11.5, 2.6, 3.6, deckY, yl(17.05), P.corten);
+    bx(-20.0, 11.5, -12.5, 3.4, deckY, yl(17.05), P.coLawn);
+    bx(-20.0, 11.5, 2.6, 3.6, deckY, yl(17.05), P.coCorten);
     // 低翼：东段石基座 + 全宽楼体（西端悬出基座）+ 南向玻璃带 + 绿屋顶
-    bx(-13.5, 3.5, 3.6, 15.4, deckY, yl(13.0), P.stoneWarm);
-    bx(-21.5, 3.5, 3.6, 15.4, yl(13.0), yl(17.05), P.villaWall);
-    bx(-18.2, -2.4, 14.8, 15.6, yl(13.55), yl(16.75), P.glassDark);
-    bx(-22.3, 4.3, 2.8, 16.2, yl(17.05), yl(17.05) + 1.2, P.lau);
+    bx(-13.5, 3.5, 3.6, 15.4, deckY, yl(13.0), P.coStone);
+    bx(-21.5, 3.5, 3.6, 15.4, yl(13.0), yl(17.05), P.coWall);
+    bx(-18.2, -2.4, 14.8, 15.6, yl(13.55), yl(16.75), P.coGlass);
+    bx(-22.3, 4.3, 2.8, 16.2, yl(17.05), yl(17.05) + 1.2, P.coRoof);
     // 西端悬挑：4 根锈红钢柱落到台面，柱脚蘑菇头扩大（参考的签名细节）
     for (const cxc of [-20.6, -19.2, -17.8, -16.4]) {
       const p = at(12.0, cxc);
       addGeo(B, cylGeo(0.38, 0.46, yl(13.0) - deckY, 10),
-        xf(p.x, (yl(13.0) + deckY) / 2, p.z), P.corten);
+        xf(p.x, (yl(13.0) + deckY) / 2, p.z), P.coCorten);
       addGeo(B, cylGeo(0.86, 0.98, 0.62, 18),
-        xf(p.x, deckY + 0.31, p.z), P.corten);
+        xf(p.x, deckY + 0.31, p.z), P.coCorten);
     }
     // 东翼主屋 + 塔楼：共用一座石台（布局主屋平台 18.6 的石坎读法）
-    bx(9.0, 30.0, -20.4, 0.0, deckY, yl(18.6), P.stoneWarm);
-    bx(12.0, 30.0, -14.0, 0.0, yl(18.6), yl(25.2), P.villaWall);
-    bx(16.2, 22.6, -0.5, 0.3, yl(20.6), yl(24.4), P.glassDark);    // 南向大窗
-    bx(11.6, 12.4, -12.0, -3.4, yl(20.4), yl(24.4), P.glassDark);  // 西向转角玻璃
-    bx(11.2, 31.0, -14.8, 0.8, yl(25.2), yl(25.2) + 1.2, P.lau);   // 绿屋顶
-    bx(20.0, 23.4, -6.6, -3.4, yl(25.2), yl(26.1), P.villaWall);   // 屋顶小盒
-    bx(9.0, 17.6, -20.4, -10.2, yl(18.6), yl(32.0), P.villaWall);  // 塔楼
-    bx(13.6, 15.1, -19.4, -17.9, yl(28.0), yl(34.6), P.corten);    // 塔顶竖鳍
-    // 泳池：近黑矩形嵌进池台铺装（布局 basin ×1.8，面低于铺装一档）
-    bx(-7.4, 11.2, 29.6, 42.4, deckY + 0.1, deckY + 0.9, P.poolDark);
+    bx(9.0, 30.0, -20.4, 0.0, deckY, yl(18.6), P.coStone);
+    bx(12.0, 30.0, -14.0, 0.0, yl(18.6), yl(25.2), P.coWall);
+    bx(16.2, 22.6, -0.5, 0.3, yl(20.6), yl(24.4), P.coGlass);    // 南向大窗
+    bx(11.6, 12.4, -12.0, -3.4, yl(20.4), yl(24.4), P.coGlass);  // 西向转角玻璃
+    bx(11.2, 31.0, -14.8, 0.8, yl(25.2), yl(25.2) + 1.2, P.coRoof);   // 绿屋顶
+    bx(20.0, 23.4, -6.6, -3.4, yl(25.2), yl(26.1), P.coWall);   // 屋顶小盒
+    bx(9.0, 17.6, -20.4, -10.2, yl(18.6), yl(32.0), P.coWall);  // 塔楼
+    bx(13.6, 15.1, -19.4, -17.9, yl(28.0), yl(34.6), P.coCorten);    // 塔顶竖鳍
+    // 泳池：近黑矩形嵌进池台铺装（布局 basin ×1.8）。盒顶**高于**铺装面
+    // 0.05m——低于铺装会被实心铺装盒整个盖住（v13 实锤：俯瞰只见整片浅
+    // 米、黑水面消失），固定色盒没有挖洞，只能靠 5cm 越沿把水面读出来。
+    bx(-7.4, 11.2, 29.6, 42.4, deckY + 0.1, deckY + 1.15, P.coPool);
     // 竖向水墙：全图最醒目的竖向元素，顶比低翼屋顶还高出一截（参考同构）
-    bx(1.1, 3.6, 39.6, 41.6, deckY, yl(23.6), P.stoneDeep);
+    bx(0.7, 4.1, 39.6, 41.6, deckY, yl(23.6), P.coFall);
     // 崖壁墩：地形网格在 r≈6000 处角向格距 ~65m，heightAt 的 31° 崖坡被
     // 插值抹成缓草坡（探针实锤），「崖壁直落」由建筑语言补——一堵石墩
     // 从池台南缘直插进湖（前缘伸到 cliff 段地形已压到水下的 z=62，水面
     // 以上是完整的 20m 垂直面），como-villa 的垂直层理崖在这个尺度就是
     // 一面深色直立墙；水线处石面入水即崖。
-    bx(-16.0, 23.0, 42.0, 62.0, -28, deckY + 0.5, P.stoneDeep);
+    bx(-16.0, 23.0, 42.0, 62.0, -28, deckY + 0.5, P.coRock);
+    // 崖面层理横带：batch 盒子吃不到 terrain 的逐像素层理，立面上叠 4 条
+    // 交替深浅的窄带（凸出 0.35m）——石灰华崖的水平层理在这个尺度的最
+    // 低成本读法（v14：纯色立面像一块巧克力壁）。
+    for (let i = 0; i < 4; i++) {
+      const yb = deckY - 3.5 - i * 5.2;
+      bx(-16.0, 23.0, 61.65, 62.1, yb, yb + 2.2, i % 2 ? P.coRockD : P.coRock);
+    }
+    // 崖缘铺装：铺装板只到 z=46.5，墩顶（+0.5）在板外露出一大块深色顶
+    // 面，俯瞰读成「深褐桌子」（v13 实锤）。盖一块与池台同高的铺装延伸
+    // 板把墩顶收进石灰华色——读法回到 como 语义：铺装一直铺到崖缘，
+    // 缘外直落崖壁。
+    bx(-16.0, 23.0, 46.0, 62.0, deckY + 0.35, deckY + 1.1, P.coDeck);
     // 池台→草坪的大台阶（布局 STAIRS[0]，6 级阶梯剖面）
     {
       const stN = 6, stZ0 = 19.0, stZ1 = 26.0;
@@ -2473,13 +2542,13 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
       for (let i = 0; i < stN; i++) {
         const t0 = i / stN, t1 = (i + 1) / stN;
         bx(6.4, 8.9, stZ0 + (stZ1 - stZ0) * t0, stZ1,
-          stY0 + (stY1 - stY0) * t1, stY0 + (stY1 - stY0) * t0, P.stoneCool);
+          stY0 + (stY1 - stY0) * t1, stY0 + (stY1 - stY0) * t0, P.coStone);
       }
     }
     // 草坪→主屋平台的小台阶（布局 STAIRS[1]，3 级）
     for (let i = 0; i < 3; i++) {
       bx(10.2, 11.9, 2.0 - i * 1.7, -3.0,
-        yl(17.05) + i * 0.93, yl(17.05) + (i + 1) * 0.93, P.stoneCool);
+        yl(17.05) + i * 0.93, yl(17.05) + (i + 1) * 0.93, P.coStone);
     }
     // （旧平台花园 / 树篱花坛 / 码头随经典别墅一起撤绘：现代语言的半岛
     // 别墅没有花园平台与栈桥，池台南缘之外就是崖壁直落的水。）
@@ -3314,14 +3383,8 @@ export async function buildWorld({ scene, rng, RAMP, RAMP_M, INK, sunDir, sun, g
       treeTint.copy(tints ? tints[0] : TINT_COOL).lerp(tints ? tints[1] : TINT_WARM, rng.range(0, 1));
       const mul = rng.range(0.84, 1.12);
       if (estateAt(x, z) > 0) return;
-      // 狗舍角（庄园东墙外裙边的农家小景）：排除圈只有 ~17m，estateAt 的
-      // 12m 缓冲盖不到。判断放在所有 rng 抽取之后——整棵丢弃不移位随机流，
-      // 下游森林布局一根汗毛不动。
-      {
-        const c = DOGHOUSE.clear;
-        const ddx = x - c.x, ddz = z - c.z;
-        if (ddx * ddx + ddz * ddz < c.r * c.r) return;
-      }
+      // （旧狗舍角的墙外排除圈已删——狗舍进院后 estateAt 的 12m 缓冲全覆盖，
+      // 不再需要；判据若放回来也必须在所有 rng 抽取之后，不动主随机序列。）
       // 700m 外换简化几何。之前门槛压到过 340m，省 101k 面（≈0.65ms），但
       // 340–700m 是航线中景：那批树从 8 团冠缩成 2–3 团，剪影一眼就从圆墩
       // 变成了「一两颗球插根棍」。用户原话「树都砍成不是圆圆的了」，门槛回滚，

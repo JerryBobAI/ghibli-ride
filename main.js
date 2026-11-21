@@ -8,12 +8,12 @@ import { createPause } from './src/lib/pause.js?v=20261119d';
 // 画布体检：上下文被系统回收时事件不一定送达，用像素判「这一页有没有画出来」
 import { watchCanvas } from './src/lib/canvas-watch.js?v=20261119b';
 // 开场模式选择 / 首次引导 / 飞行日志与护照（2026-11-19）
-import { createIntro } from './src/lib/intro.js?v=20261119b';
+import { createIntro } from './src/lib/intro.js?v=20261200';
 import { createJournal, createTracker } from './src/lib/journal.js?v=20261119b';
 import { createJournalUI } from './src/lib/journal-ui.js?v=20261141b';
 import { makePlaces, nearestRingPoint, faceYaw } from './src/lib/places.js?v=20261121';
 // 版本号同样要带：world.js 的 URL 不变时，启发式缓存会把改过的片元 shader 吃掉
-import { buildWorld } from './world.js?v=20261177e';
+import { buildWorld } from './world.js?v=20261200';
 import { createPianoRoom } from './piano-room.js?v=pianoroom22';
 import { createStarryRoom } from './starry-room.js?v=pianoroom23';
 import { createWalkerOverlay } from './walker-overlay.js?v=pianoroom20';
@@ -26,10 +26,10 @@ import { createWeatherFX } from './weather-fx.js?v=20261125e';
 // 飞行世界的静态图**：只有 ?sea 分支里才动态 import。转场模块仍静态——飞行
 // 世界在构建期就要查 `consumeTransition()`（上浮回来要接满屏遮罩），它只有
 // 12KB 且纯 DOM，早点加载反而省一次瀑布。
-import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261119a';
+import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261200';
 // 琴房书桌（popup-books 书房的入口）：只要 site 坐标和交互半径，纯数据
 // 模块直接 import，不经过 world.estate（那要到构建完才有）。
-import { BOOK_DESK, SITE_CENTER } from './estate-data.js?v=20261185';
+import { BOOK_DESK, SITE_CENTER } from './estate-data.js?v=20261200';
 import {
   CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt, viewFor,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
@@ -508,6 +508,27 @@ boot(
       setTimeout(() => {
         releaseWorld();
         requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => jumpTo(true), 220)));
+      }, lead);
+    });
+    // ── 湖庄入口：整页跳到 como-villa 照片级子世界 ────────────────
+    // 主世界固定色管线读不出 como-villa 的照片级材质（色板翻译两轮都被
+    // 吉卜力光照同化，用户截图实锤「还是一样一个风格」）——风格区分改由
+    // 渲染管线本身承担。跳转流程照抄潜水：同一枚深潜遮罩压满 → 释放显存
+    // → replace 走人。落地页是独立入口（como-villa/index.html，自带
+    // splash + 顶部返回钮），不走 ?sea 那套 query 握手。
+    document.getElementById('como-btn')?.addEventListener('click', () => {
+      const tr = createDiveTransition('in', {
+        copy: { kicker: 'GHIBLI RIDE · LAKESIDE', title: '走进湖庄', lead: '崖上有宅，宅前有湖', status: '正在走过' },
+      });
+      tr.show();
+      tr.setStage('正在走过', 0.14);
+      try { window.__bgm?.fadeOut?.(1100); } catch { /* 没起播过 */ }
+      const lead = matchMedia('(prefers-reduced-motion: reduce)').matches ? 520 : 1160;
+      setTimeout(() => {
+        releaseWorld();
+        requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => {
+          location.replace('como-villa/index.html');
+        }, 220)));
       }, lead);
     });
     const arrivedFromSea = consumeTransition() === 'out';
@@ -11731,6 +11752,7 @@ boot(
         id: r.id, name: r.name, blurb: r.blurb, climateLabel: climateLabel(r),
       })),
       places,
+      ver: VER,
       enabled: introEnabled,
       onFree: finishIntro,
       onRoute: (r) => { jumpToRoute(r); finishIntro(); },
