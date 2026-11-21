@@ -306,6 +306,13 @@
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 8.2c1.7 0 1.7-1.5 3.4-1.5s1.7 1.5 3.4 1.5 1.7-1.5 3.4-1.5 1.7 1.5 3.4 1.5 1.7-1.5 3.4-1.5"/><path d="M12 10.6v7.6"/><path d="M8.4 14.8 12 18.4l3.6-3.6"/></svg></span>
     <span class="lbl">潜水</span>
   </button>
+  <!-- 湖庄：整页跳到 como-villa 照片级子世界（独立渲染管线，照片级材质/ blooms
+       合不进主世界固定色管线）。与 ?sea 同款单程票：遮罩压满 → releaseWorld
+       → replace，落地页自带 splash 与返回钮。 -->
+  <button class="hud-btn hud-como" id="como-btn" type="button" aria-label="走进北湖庄庄园" title="走进湖庄">
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3.5 19.5v-8.3l8.5-5.4 8.5 5.4v8.3"/><path d="M3.5 19.5h17"/><path d="M9.2 19.5v-4.6h5.6v4.6"/><path d="M12 5.8v-2.1"/></svg></span>
+    <span class="lbl">湖庄</span>
+  </button>
   <!-- 翻书：走到琴房书桌前才出现（main.js 按距离显隐）。翻开的是 popup-books
        书房（iframe 叠加层，本页世界原地挂起，不是 ?sea 那种整页跳转）。 -->
   <button class="hud-btn hud-book" id="book-btn" type="button" aria-label="翻开书桌上的立体书" hidden>
@@ -1755,16 +1762,17 @@ body.is-underwater .climate-panel { display: none !important; }
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: min(46vh, 330px);
+  max-height: min(56vh, 430px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
 }
 .mg-row {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 9px 11px;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px 7px 7px;
   border: 1px solid rgba(255,255,255,0.12);
   border-radius: 10px;
   background: rgba(255,255,255,0.045);
@@ -1779,6 +1787,16 @@ body.is-underwater .climate-panel { display: none !important; }
   border-color: rgba(160,215,255,0.5);
   outline: none;
 }
+/* 缩略图（航线起手第一眼 / 地标到达第一眼）：图挂了 onerror 藏掉，行退回纯文字 */
+.mg-row img {
+  width: 84px;
+  height: 54px;
+  border-radius: 7px;
+  object-fit: cover;
+  flex: none;
+  background: rgba(255,255,255,0.06);
+}
+.mg-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .mg-row b { font-size: 12.5px; letter-spacing: 0.05em; }
 .mg-row span { font-size: 10px; opacity: 0.5; }
 .mg-row i { font-style: normal; font-family: var(--mono); font-size: 9px; opacity: 0.42; }
@@ -2213,7 +2231,7 @@ body.is-underwater .climate-panel { display: none !important; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261195"></script>
+<script type="module" src="./main.js?v=20261200"></script>
 <script type="module">
 // 实验用：带 ?pose=music（或 estate-cam.js 里的其它机位）打开就直接站到那儿。
 // 世界是异步搭出来的，所以要等 __world.estate 就位再把机位脚本拉进来。
@@ -2223,7 +2241,7 @@ body.is-underwater .climate-panel { display: none !important; }
   const t0 = performance.now();
   const tick = async () => {
     if (window.__world?.estate && window.__demo) {
-      await import('./tools/estate-cam.js');
+      await import('./tools/estate-cam.js?v=20261200');
     } else if (performance.now() - t0 < 90000) {
       setTimeout(tick, 250);
     }

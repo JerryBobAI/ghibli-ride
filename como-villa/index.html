@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>科莫湖 · 别墅半岛</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0e1418; overflow: hidden; }
+  html, body {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+
+  #st { position: fixed; left: 10px; top: 10px; color: #c8d8e0; font: 12px/1.5 monospace; z-index: 9;
+        background: rgba(10,16,22,.5); padding: 6px 10px; border-radius: 6px; pointer-events: none; }
+  body.clean #st, body.clean #hud, body.clean #pad, body.clean #help { display: none; }
+
+  #splash {
+    position: fixed; inset: 0; z-index: 40;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 18px; text-align: center;
+    background:
+      radial-gradient(120% 90% at 50% 42%, rgba(58, 78, 88, 0.94) 0%, rgba(14, 20, 24, 0.99) 62%),
+      #0e1418;
+    transition: opacity .65s ease, filter .65s ease;
+  }
+  #splash.out { opacity: 0; filter: blur(6px); pointer-events: none; }
+  #splash h1 {
+    margin: 0; font: 400 clamp(24px, 3.4vw, 40px)/1.25 "Songti SC", "Noto Serif SC", Georgia, serif;
+    letter-spacing: .22em; color: rgba(238, 232, 220, .94);
+  }
+  #splash p {
+    margin: 0; font: 400 13px/1.9 -apple-system, "PingFang SC", system-ui, sans-serif;
+    color: rgba(206, 214, 218, .58); letter-spacing: .18em;
+  }
+  #splashGo {
+    margin-top: 10px; -webkit-appearance: none; appearance: none;
+    font: 500 13px/1 -apple-system, "PingFang SC", system-ui, sans-serif;
+    letter-spacing: .3em; padding: 14px 30px 14px 34px;
+    color: rgba(240, 236, 228, .92);
+    background: rgba(255, 255, 255, .06);
+    border: 1px solid rgba(238, 232, 220, .28); border-radius: 999px;
+    cursor: pointer; touch-action: manipulation;
+    transition: background .3s ease, border-color .3s ease;
+  }
+  #splashGo:hover { background: rgba(255, 255, 255, .12); border-color: rgba(238, 232, 220, .5); }
+  #splash .tiny {
+    position: absolute; bottom: 26px; font: 11px/1.6 -apple-system, system-ui, sans-serif;
+    color: rgba(200, 210, 214, .30); letter-spacing: .12em;
+  }
+
+  #hud {
+    position: fixed; left: 18px; bottom: 16px;
+    font: 12px/1.6 -apple-system, "PingFang SC", system-ui, sans-serif;
+    color: rgba(226, 236, 244, 0.80);
+    letter-spacing: 0.01em;
+    pointer-events: none;
+    padding: 8px 12px; border-radius: 8px;
+    background: rgba(12, 18, 24, 0.42);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #hud b { color: rgba(240, 246, 252, 0.95); font-weight: 600; }
+  #hud .k {
+    display: inline-block; padding: 0 4px; margin: 0 1px;
+    border: 1px solid rgba(226,236,244,0.28); border-radius: 3px;
+    font-size: 11px; color: rgba(240,246,252,0.8);
+  }
+
+  #pad {
+    position: fixed; top: calc(12px + env(safe-area-inset-top, 0px));
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    display: none; gap: 8px; z-index: 5;
+  }
+  body.touch-ui #pad { display: flex; }
+  body.help-on #pad { display: none; }
+  #pad button {
+    -webkit-appearance: none; appearance: none;
+    font: 600 13px/1 -apple-system, "PingFang SC", system-ui, sans-serif;
+    color: rgba(240, 246, 252, 0.92);
+    background: rgba(12, 18, 24, 0.62);
+    border: 1px solid rgba(226, 236, 244, 0.26);
+    border-radius: 999px; padding: 12px 16px;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    touch-action: manipulation; cursor: pointer;
+    -webkit-user-select: none; user-select: none;
+  }
+  #pad button:active { background: rgba(40, 52, 64, 0.82); }
+
+  #help {
+    position: fixed; right: 18px; top: 18px; max-width: 520px;
+    padding: 16px 18px 14px; border-radius: 10px;
+    background: rgba(10, 14, 18, 0.86);
+    border: 1px solid rgba(226, 236, 244, 0.14);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+    font: 12px/1.5 -apple-system, "PingFang SC", system-ui, sans-serif;
+    color: rgba(226, 236, 244, 0.78);
+    pointer-events: none;
+    display: none;
+  }
+  body.help-on #help { display: block; }
+  #help h3 {
+    margin: 0 0 8px; font-size: 12px; font-weight: 600;
+    color: rgba(240, 246, 252, 0.95); letter-spacing: 0.04em;
+  }
+  #help h3 span { font-weight: 400; color: rgba(226, 236, 244, 0.45); margin-left: 6px; }
+  #help table { border-collapse: collapse; width: 100%; margin-bottom: 14px; table-layout: fixed; }
+  #help tr:last-child td { padding-bottom: 0; }
+  #help th, #help td {
+    text-align: left; padding: 3px 10px 3px 0; vertical-align: top;
+    font-weight: 400; white-space: normal;
+  }
+  #help th:first-child, #help td:first-child { width: 34%; }
+  #help th { color: rgba(226, 236, 244, 0.42); font-size: 11px; padding-bottom: 5px; }
+  #help td:first-child { color: rgba(240, 246, 252, 0.90); padding-right: 14px; }
+  #help .foot { color: rgba(226, 236, 244, 0.42); font-size: 11px; }
+  #helpClose {
+    display: none; position: sticky; top: 0; z-index: 2; width: 100%;
+    margin: -2px 0 10px; padding: 9px 12px;
+    -webkit-appearance: none; appearance: none;
+    font: 600 12px/1 -apple-system, "PingFang SC", system-ui, sans-serif;
+    color: rgba(240, 246, 252, 0.92); text-align: center;
+    background: rgba(40, 52, 64, 0.92);
+    border: 1px solid rgba(226, 236, 244, 0.22); border-radius: 8px;
+    cursor: pointer; touch-action: manipulation;
+  }
+  body.touch-ui #help {
+    max-height: calc(100vh - 36px); max-height: calc(100dvh - 36px);
+    overflow-y: auto; -webkit-overflow-scrolling: touch;
+    pointer-events: auto;
+  }
+  body.touch-ui #helpClose { display: block; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "./vendor/three.module.js",
+    "three/addons/": "./vendor/addons/"
+} }
+</script>
+<style>
+  /* 返回飞行世界:本页是从 ghibli-ride 北湖庄跳进来的照片级子世界,
+     顶部居中一枚返回钮(splash z-40 之下,开场被盖住,进入后可见) */
+  #backBtn {
+    position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+    z-index: 30; -webkit-appearance: none; appearance: none;
+    font: 500 12px/1 -apple-system, "PingFang SC", system-ui, sans-serif;
+    letter-spacing: .22em; padding: 10px 20px 10px 24px;
+    color: rgba(240, 236, 228, .88);
+    background: rgba(12, 18, 24, .55);
+    border: 1px solid rgba(238, 232, 220, .30); border-radius: 999px;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    cursor: pointer; touch-action: manipulation;
+    -webkit-user-select: none; user-select: none;
+    transition: background .3s ease, border-color .3s ease;
+  }
+  #backBtn:hover { background: rgba(40, 52, 64, .75); border-color: rgba(238, 232, 220, .5); }
+</style>
+</head>
+<body>
+<div id="splash">
+  <h1>科莫湖 · 别墅半岛</h1>
+  <p>纯代码重建 · 深色木构、绿屋顶与一池静水</p>
+  <button id="splashGo" type="button">进入</button>
+  <div class="tiny">拖拽转视角 · WASD 走 · Space 环绕 · P 回照片机位</div>
+</div>
+
+<div id="st">构建中…</div>
+<div id="hud">
+  <div><b>科莫湖 · 别墅半岛</b> · 拖拽转视角 · <span class="k">W</span><span class="k">A</span><span class="k">S</span><span class="k">D</span> 走 · <span class="k">Q</span><span class="k">E</span> 升降 · <span class="k">Space</span> 环绕 · <span class="k">P</span> 照片机位</div>
+</div>
+
+<div id="pad">
+  <button id="btnOrbit" type="button">环绕</button>
+  <button id="btnPhoto" type="button">照片机位</button>
+  <button id="btnHelp" type="button">说明</button>
+</div>
+
+<button id="backBtn" type="button">← 返回飞行</button>
+
+<div id="help">
+  <button id="helpClose" type="button">收起说明</button>
+  <h3>自由飞行<span>初始即照片机位</span></h3>
+  <table>
+    <tr><th>动作</th><th>鼠标 / 触控板</th><th>键盘</th><th>触屏</th></tr>
+    <tr><td>转视角</td><td>左键拖 / 双指滑</td><td>—</td><td>右半屏拖</td></tr>
+    <tr><td>前后左右</td><td>滚轮 / ⌥ + 双指滑</td><td>W A S D</td><td>双指捏合推拉 / 整体拖</td></tr>
+    <tr><td>升降</td><td>⌘ + 滚轮</td><td>Q / E</td><td>左半屏摇杆（竖推）</td></tr>
+    <tr><td>左右平移</td><td>⌘ + 双指横滑</td><td>—</td><td>左半屏摇杆（横推）</td></tr>
+    <tr><td>加速</td><td>—</td><td>Shift（×2.3）</td><td>—</td></tr>
+    <tr><td>环绕转台</td><td>—</td><td>Space</td><td>右上角「环绕」按钮</td></tr>
+    <tr><td>回照片机位</td><td>—</td><td>P</td><td>双手各点一下 / 按钮</td></tr>
+  </table>
+  <h3>环绕转台<span>Space / 按钮开启，绕目标点缓转</span></h3>
+  <table>
+    <tr><th>动作</th><th>鼠标 / 触控板</th><th>键盘 / 触屏</th></tr>
+    <tr><td>转方位 / 俯仰</td><td>拖拽 / 双指滑</td><td>右半屏拖</td></tr>
+    <tr><td>推拉距离</td><td>滚轮 / 捏合</td><td>W / S（叠加）</td></tr>
+    <tr><td>升降</td><td>⌘ + 滚轮</td><td>Q E / 左摇杆竖推</td></tr>
+    <tr><td>平移目标点 / 侧移</td><td>⌥ + 滚轮 / 双指整体拖</td><td>A D / 左摇杆横推</td></tr>
+    <tr><td>退出回自由</td><td>再按 Space / 再点按钮</td><td>—</td></tr>
+  </table>
+  <div class="foot">触屏按手分：右半屏单指拖 = 转视角；左半屏单指拖 = 摇杆（横推侧移、竖推升降）；同侧双指 = 捏合推拉 + 整体拖平移；两手各一指 = 各干各的。照片机位是原始照片的构图锁定点，按 P / 双手各点一下随时回去。</div>
+</div>
+<script>
+  window.onerror = (m, s, l, c, e) => {
+    const t = `ERR ${m} @ ${(s||'').split('/').pop()}:${l}` + (e && e.stack ? '\n' + e.stack.split('\n').slice(0,4).join('\n') : '');
+    const el = document.getElementById('st');
+    if (el) el.textContent = t;
+    document.title = 'BOOT-ERR';
+  };
+  if (navigator.maxTouchPoints > 0) document.body.classList.add('touch-ui');
+  // 返回飞行世界(北湖庄)。整页单程票:离开前把 WebGL 上下文还掉,
+  // 别让这一页连着几百 MB 显存躺进 bfcache。
+  document.getElementById('backBtn')?.addEventListener('click', () => {
+    try {
+      const c = document.querySelector('canvas');
+      c?.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+    } catch { /* 上下文可能已丢 */ }
+    location.replace('../index.html');
+  });
+  // 被 bfcache 恢复 = 旧世界连旧显存一起回来,three 资源全是旧的,直接重来
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) location.reload();
+  });
+  // QA 钩子:tools/shot.mjs 以 window.__ready 为就绪判据,本页原本没有——
+  // 构建 1~2s,3s 稳妥置位,对真实用户零影响
+  setTimeout(() => { try { window.__ready = true; } catch { /* 忽略 */ } }, 3000);
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
