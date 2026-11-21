@@ -5,7 +5,8 @@ import {
   terraceHeightAt, estateGroundAt, estateAt, estateContains, estateSkirtAt,
   estateTopAtSite, estateBlocked, estateFloorAt, estateRoomAt,
   BUILDINGS, DOORS, ROADS, TERRACES, TERRACE_STAIRS, ENTRY_STAIR,
-  COURTYARD, WELL, PERGOLA, BENCHES, FRUIT_TREES, WATER_TOWER,
+  COURTYARD, FOUNTAIN, PERGOLA, BENCHES, FRUIT_TREES,
+  GUEST_COTTAGE, DOG_RUN, PLAYGROUND, HEDGES, GARDEN_BEDS,
   GATES, WALL_BANDS, OPENINGS, OBSTACLES,
 } from '../estate-data.js';
 
@@ -126,10 +127,20 @@ test('屋面高度：建筑内返回顶、院子返回 -1e9', () => {
   near(estateTopAtSite(55, 19), ESTATE_Y + 22.7);
   near(estateTopAtSite(19, 59), ESTATE_Y + 15.0);
   near(estateTopAtSite(93, 58), ESTATE_Y + 9.8);
-  near(estateTopAtSite(28, 109), ESTATE_Y + 9.2);
-  near(estateTopAtSite(53, 110.5), ESTATE_Y + 5.7);
-  near(estateTopAtSite(66, 110), ESTATE_Y + 10.5);
+  // 2026-11-22 重排四轮：木工房/车棚南移农用院 (31,139)/(10,138.5)，客舍
+  // 搬东南原水塔位（水塔拆除）、游乐区搬东南原狗舍位、狗舍跑场进东南
+  // 服务角与客舍作伴（y117..133）；滑梯向西投影 3.2m 也在净空内。
+  near(estateTopAtSite(31, 139), ESTATE_Y + 9.2);      // 木工房
+  near(estateTopAtSite(10, 138.5), ESTATE_Y + 5.7);    // 车棚
+  near(estateTopAtSite(98, 140), ESTATE_Y + 8.2);      // 客舍（原水塔位）
+  near(estateTopAtSite(99.35, 130.05), ESTATE_Y + 3.4); // 狗屋
+  near(estateTopAtSite(96, 102), ESTATE_Y + 4.6);      // 塔架
+  near(estateTopAtSite(93, 102), ESTATE_Y + 4.6);      // 滑梯投影
+  assert.equal(estateTopAtSite(90, 42), -1e9, '客舍旧位（游戏厅北）清空');
+  assert.equal(estateTopAtSite(70.35, 81.05), -1e9, '狗舍中带旧位清空');
   assert.equal(estateTopAtSite(55, 63), -1e9);
+  assert.equal(estateTopAtSite(28, 109), -1e9, '藤架只有柱，无顶');
+  assert.equal(estateTopAtSite(66, 110), -1e9);
 });
 
 test('碰撞：建筑/院墙/挡土墙挡路，门洞与台阶可过', () => {
@@ -151,8 +162,19 @@ test('碰撞：建筑/院墙/挡土墙挡路，门洞与台阶可过', () => {
   assert.equal(at(0, 129), false, '左服务门');
   assert.equal(at(110, 128), false, '右车行口');
   assert.equal(at(55, 155), true, '下院墙');
-  assert.equal(at(WELL.x, WELL.y), true, '井');
+  assert.equal(at(FOUNTAIN.x, FOUNTAIN.y), true, '喷泉');
   assert.equal(at(55, -20), false, '庄园外');
+  // 2026-11-22 重排新增的可走/挡路判据（三轮轮换后坐标）
+  assert.equal(at(26, 134), true, '木工房北墙挡路');
+  assert.equal(at(31, 134), false, '木工房北门洞可过');
+  assert.equal(at(92, 125), false, '狗舍围栏门洞可过');
+  assert.equal(at(92, 119), true, '狗舍围栏西段挡路');
+  assert.equal(at(99, 117), true, '狗舍围栏北段挡路');
+  assert.equal(at(96, 102), true, '游乐区塔架挡路');
+  assert.equal(at(93, 102), true, '滑梯投影区挡路');
+  assert.equal(at(98, 140), true, '客舍墙挡路');
+  assert.equal(at(98, 146), false, '客舍以南草坪可走');
+  assert.equal(at(91, 140), false, '客舍以西草坪可走');
 });
 
 test('室内地坪：台基顶作为室内地面，室外返回 null', () => {
@@ -160,7 +182,7 @@ test('室内地坪：台基顶作为室内地面，室外返回 null', () => {
   near(f(55, 19), ESTATE_Y + 0.8);
   near(f(19, 59), ESTATE_Y + 0.6);
   near(f(93, 58), ESTATE_Y + 0.6);
-  near(f(28, 109), ESTATE_Y + 0.6);
+  near(f(31, 139), ESTATE_Y + 0.6);
   assert.equal(f(55, 60), null);
   const r = (x, y) => { const p = siteToWorld(x, y); return estateRoomAt(p.x, p.z); };
   assert.equal(r(55, 19)?.id, 'main');
@@ -182,15 +204,30 @@ test('数据表完整、尺寸与 spec 一致', () => {
   assert.equal(TERRACES.length, 1);
   assert.equal(TERRACE_STAIRS.length, 0);
   assert.equal(ENTRY_STAIR.steps, 4);
-  assert.equal(COURTYARD.w, 40);
-  assert.equal(COURTYARD.d, 30);
+  assert.equal(COURTYARD.w, 22, '广场收回成 22×16');
+  assert.equal(COURTYARD.d, 16);
   assert.equal(PERGOLA.posts.length, 4);
   assert.equal(BENCHES.length, 2);
   assert.equal(FRUIT_TREES.length, 4);
-  assert.equal(WATER_TOWER.r, 3);
   assert.ok(GATES.length >= 3);
   assert.equal(WALL_BANDS.length, 4);
   assert.equal(Object.keys(OPENINGS).length, 3);
-  assert.ok(OBSTACLES.length >= 10);
+  assert.ok(OBSTACLES.length >= 20);
   assert.ok(ROADS.length >= 6);
+  // 2026-11-22 重排新增的四张表
+  assert.equal(HEDGES.length, 6, '广场四角 4 + 轴线两侧 2');
+  assert.equal(GARDEN_BEDS.length, 14);
+  // 客舍与狗舍跑场：狗屋圆要在围栏内、门洞在西侧
+  const r = GUEST_COTTAGE.rect;
+  assert.ok(r.x1 - r.x0 > 7 && r.y1 - r.y0 > 9, '朝西后 9.6 宽沿世界 Z');
+  assert.ok(r.y1 < 155 && r.x1 < 109.3, '客舍不贴南墙/东墙');
+  const f = DOG_RUN.fence;
+  assert.ok(DOG_RUN.dog.x > f.x0 && DOG_RUN.dog.x < f.x1, '狗屋在围栏内');
+  assert.ok(DOG_RUN.dog.y > f.y0 && DOG_RUN.dog.y < f.y1);
+  assert.equal(f.gateY1 - f.gateY0, 4, '门洞 4m');
+  assert.ok(f.gateY0 > f.y0 && f.gateY1 < f.y1, '门洞在西边内嵌，不顶角');
+  // 游乐区三件套互相不重叠、都在区块内
+  const p = PLAYGROUND;
+  assert.ok(p.tower.x < p.swing.x && p.swing.x < p.sandbox.x1, '塔架—秋千—沙坑从西到东');
+  assert.ok(p.tower.x - p.tower.half > p.x0 && p.sandbox.x1 < p.x1);
 });
