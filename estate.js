@@ -3,12 +3,13 @@
 import * as THREE from 'three';
 import {
   SITE, ROT_Y, ESTATE_Y, siteToWorld, worldToSite, BUILDINGS, DOORS, ROADS,
-  TERRACES, ENTRY_STAIR, COURTYARD, WELL, PERGOLA, BENCHES,
-  FRUIT_TREES, WATER_TOWER, DOGHOUSE, estateBlocked,
+  TERRACES, ENTRY_STAIR, COURTYARD, FOUNTAIN, PERGOLA, BENCHES,
+  FRUIT_TREES, GUEST_COTTAGE, DOG_RUN, PLAYGROUND, HEDGES,
+  GARDEN_BEDS, estateBlocked,
   estateTopAtSite, estateContains, estateRoomAt, estateFloorAt, slideAlongWalls,
   WALL_T, BUILDING_OPENINGS,
-} from './estate-data.js?v=20261185';
-import { buildPoodle } from './estate-dog.js?v=20261185';
+} from './estate-data.js?v=20261200';
+import { buildPoodle } from './estate-dog.js?v=20261200';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 7, 5);
@@ -873,9 +874,9 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       H.setClass(CLS.stone);
     }
 
-    // ── 工坊：20×10，单坡顶 ─────────────────────────────────
+    // ── 木工房：20×10，单坡顶，大门朝北（正对 service 农道的谷仓滑门）──
     {
-      const cx = 28, cy = 109, base = ESTATE_Y;
+      const cx = 31, cy = 139, base = ESTATE_Y;
       H.setClass(CLS.stone);
       boxL(20.6, 0.6, 10.6, cx, base + 0.3, cy, P.stoneDeep);
       const bw = BUILDINGS.find((v) => v.id === 'workshop');
@@ -885,83 +886,71 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       H.setClass(CLS.roof);
       boxL(21, 0.32, 11, cx, base + 5.36, cy, P.roofAlt, -0.12);
       H.setClass(CLS.stone);
-      boxL(1.6, 5.4, 1.6, 36, base + 6.1, 112, P.stoneDeep);
-      boxL(2.0, 0.3, 2.0, 36, base + 8.95, 112, P.trim);
-      // 4m 双开门两扇都敞开（门扇贴门口立着、朝院子方向），人从洞口进出。
+      boxL(1.6, 5.4, 1.6, 39, base + 6.1, 137, P.stoneDeep);
+      boxL(2.0, 0.3, 2.0, 39, base + 8.95, 137, P.trim);
+      // 4m 双开门两扇都敞开（门扇贴北墙外立着），人从洞口进出。
       H.setClass(CLS.wood);
-      boxL(0.18, 3.3, 2.0, cx - 2.0, base + 2.25, 103.0, P.barkDark);
-      boxL(0.18, 3.3, 2.0, cx + 2.0, base + 2.25, 103.0, P.barkDark);
-      boxL(0.16, 3.3, 0.16, cx - 2.1, base + 2.25, 104.1, P.bark);
-      boxL(0.16, 3.3, 0.16, cx + 2.1, base + 2.25, 104.1, P.bark);
-      // 侧墙拱窗（避开中间的 4.4m 大门洞和左侧工具棚檐）
-      archZ(base, 34, 104, -1, 2.2, 2.2, 2.2, P.winDark);
-      // 外部堆木
+      boxL(0.18, 3.3, 2.0, cx - 2.0, base + 2.25, 133.0, P.barkDark);
+      boxL(0.18, 3.3, 2.0, cx + 2.0, base + 2.25, 133.0, P.barkDark);
+      boxL(0.16, 3.3, 0.16, cx - 2.1, base + 2.25, 134.1, P.bark);
+      boxL(0.16, 3.3, 0.16, cx + 2.1, base + 2.25, 134.1, P.bark);
+      // 背墙（南面）拱窗，避开西端的工具棚檐
+      archZ(base, 37, 144, 1, 2.2, 2.2, 2.2, P.winDark);
+      // 外部堆木（东南角地，挨着南墙又让开花境）
       H.setClass(CLS.wood);
       for (let i = 0; i < 3; i++) {
         for (let j = 0; j < 3 - i; j++) {
-          H.cyl(B, 0.35, 0.35, 3.2, 7, 13.2 + j * 0.75,
-            base + 0.35 + i * 0.7, 105.5, P.bark);
+          H.cyl(B, 0.35, 0.35, 3.2, 7, 36.8 + j * 0.75,
+            base + 0.35 + i * 0.7, 145.3, P.bark);
         }
       }
-      // 工具棚檐
+      // 工具棚檐（北墙西端，让开东边的 4m 门洞）
       H.setClass(CLS.roof);
-      boxL(6.0, 0.18, 1.6, 20, base + 3.6, 103.4, P.roofAlt, -0.2);
+      boxL(6.0, 0.18, 1.6, 24, base + 3.6, 133.4, P.roofAlt, -0.2);
       H.setClass(CLS.wood);
-      for (const x of [17.2, 22.8]) boxL(0.16, 3.4, 0.16, x, base + 1.7, 102.8, P.bark);
+      for (const x of [21.2, 26.8]) boxL(0.16, 3.4, 0.16, x, base + 1.7, 133.0, P.bark);
     }
 
-    // ── 洗车间：14×9，三面矮墙 + 开敞雨棚 ───────────────────
+    // ── 车棚：14×9，三面矮墙 + 开敞雨棚 + 一辆老爷车（农用院西侧车库，
+    //    敞开面朝北对 service 农道）──
     {
-      const cx = 53, cy = 110.5, base = ESTATE_Y;
+      const cx = 10, cy = 138.5, base = ESTATE_Y;
       H.setClass(CLS.ground);
       plate(14, 9, cx, cy, base + 0.12, 0.2, P.stoneDeep);
       H.setClass(CLS.stone);
-      for (const [x, y] of [[47, 107], [59, 107], [47, 114], [59, 114]]) {
+      for (const [x, y] of [[4, 135], [16, 135], [4, 142], [16, 142]]) {
         boxL(0.4, 5.2, 0.4, x, base + 2.6, y, P.stoneWarm);
       }
-      // 后墙与两侧 1.2m 矮墙
-      boxL(14, 1.2, 0.5, cx, base + 0.6, 114.8, P.stoneDeep);
-      boxL(0.5, 1.2, 8, 46.3, base + 0.6, cy, P.stoneDeep);
-      boxL(0.5, 1.2, 8, 59.7, base + 0.6, cy, P.stoneDeep);
+      // 后墙（南）与两侧 1.2m 矮墙；北面敞开进出
+      boxL(14, 1.2, 0.5, cx, base + 0.6, 142.8, P.stoneDeep);
+      boxL(0.5, 1.2, 8, 3.3, base + 0.6, cy, P.stoneDeep);
+      boxL(0.5, 1.2, 8, 16.7, base + 0.6, cy, P.stoneDeep);
       H.setClass(CLS.roof);
       boxL(15, 0.28, 10, cx, base + 5.35, cy, P.roofSlate, 0.04);
-      // 排水沟 + 卷管器 + 水罐
+      // 角落水罐（洗车的东西留一件，点到即止）
+      H.cyl(B, 0.9, 1.0, 2.2, 10, 15.2, base + 1.1, 141.6, P.stoneCool);
+      // 老爷车：车头朝北（敞开面），深灰蓝车身 + 深玻璃带 + 四轮 + 金色车灯
       H.setClass(CLS.accent);
-      boxL(0.6, 0.08, 7.0, cx, base + 0.18, cy, P.winDark);
-      H.setClass(CLS.wood);
-      H.cyl(B, 0.35, 0.35, 0.5, 10, 48.5, base + 1.2, 107.2, P.barkDark);
-      H.cyl(B, 1.0, 1.0, 2.4, 10, 61, base + 1.2, 113, P.stoneCool);
-      // 晾车架
-      for (const x of [50, 56]) boxL(0.12, 2.2, 0.12, x, base + 1.1, 107, P.barkDark);
-      boxL(6.4, 0.12, 0.12, 53, base + 2.2, 107, P.barkDark);
-      H.setClass(CLS.stone);
-    }
-
-    // ── 水塔 ────────────────────────────────────────────────
-    {
-      const { x: cx, y: cy } = WATER_TOWER;
-      const base = ESTATE_Y;
-      H.setClass(CLS.stone);
-      H.cyl(B, WATER_TOWER.r, WATER_TOWER.r + 0.2, 2.0, 12, cx, base + 1.0, cy, P.stoneDeep);
-      H.setClass(CLS.wood);
-      H.cyl(B, 2.6, 2.6, 5.0, 12, cx, base + 4.5, cy, P.bark);
-      H.setClass(CLS.roof);
-      H.addGeo(B, H.coneGeo(3.1, 2.5, 12), H.xf(cx, base + 8.25, cy), P.roofAlt);
-      H.setClass(CLS.wood);
-      for (const dx of [-0.35, 0.35]) {
-        boxL(0.08, 7.0, 0.08, cx - 3.2 + dx, base + 3.5, cy, P.barkDark);
+      boxL(1.9, 0.62, 4.3, cx, base + 0.72, cy, 0x43505c);
+      boxL(1.7, 0.55, 2.3, cx, base + 1.3, cy - 0.2, 0x4d5a66);
+      boxL(1.72, 0.42, 1.9, cx, base + 1.34, cy - 0.3, P.winDark);
+      for (const wx of [cx - 0.85, cx + 0.85]) {
+        for (const wz of [cy - 1.5, cy + 1.5]) {
+          H.addGeo(B, new THREE.CylinderGeometry(0.34, 0.34, 0.26, 10),
+            H.xf(wx, base + 0.34, wz, 0, 0, Math.PI / 2), 0x1d1f22);
+        }
       }
-      for (let i = 0; i < 11; i++) {
-        boxL(0.08, 0.08, 0.8, cx - 3.2, base + 0.6 + i * 0.6, cy, P.barkDark);
+      for (const wx of [cx - 0.55, cx + 0.55]) {
+        H.addGeo(B, SPHERE, H.xf(wx, base + 0.78, cy - 2.05, 0, 0, 0, 0.09), P.gold);
       }
       H.setClass(CLS.stone);
     }
 
-    // ── 木料棚：6×4，四柱开敞 ───────────────────────────────
+    // ── 木料棚：6×4，四柱开敞（随木工房挪到农用院东侧）──────
     {
-      const cx = 75, cy = 106, base = ESTATE_Y;
+      const cx = 47, cy = 136, base = ESTATE_Y;
       H.setClass(CLS.wood);
-      for (const [x, y] of [[72, 104], [78, 104], [72, 108], [78, 108]]) {
+      for (const [x, y] of [[44, 134], [50, 134], [44, 138], [50, 138]]) {
         boxL(0.25, 2.8, 0.25, x, base + 1.4, y, P.bark);
       }
       H.setClass(CLS.roof);
@@ -969,74 +958,125 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       H.setClass(CLS.wood);
       for (let i = 0; i < 3; i++) {
         for (let j = 0; j < 4; j++) {
-          H.cyl(B, 0.28, 0.28, 3.4, 6, 73.2 + j * 0.62,
-            base + 0.3 + i * 0.56, 106, P.bark);
+          H.cyl(B, 0.28, 0.28, 3.4, 6, 45.2 + j * 0.62,
+            base + 0.3 + i * 0.56, 136, P.bark);
         }
       }
       H.setClass(CLS.stone);
     }
   }
 
-  // ── 院子：井、棚架、长椅、果树、绿篱、花坛、路灯 ────────────────
-  // 院子整块在单标高平台上，家具一律贴 ESTATE_Y 摆；十字路（court-cross，
-  // y 61..65）与南北轴线（x 53..57）横穿院子，所有家具按「不压路」排布：
-  // 井与长椅在南半边，绿篱在四边留出轴线缺口。
+  // ── 院子：喷泉广场、藤架餐区、长椅、果树、绿篱、花园花坛、路灯 ──
+  // 院子整块在单标高平台上，家具一律贴 ESTATE_Y 摆。2026-11-22 重排后
+  // 骨架是「一纵一横的十字石路」：纵轴 x53..57 从喷泉广场直落到南墙，
+  // 横路 y86..90 贯穿东西，四块草坪各归各的主题（详见 estate-data）。
   function buildCourtyard() {
     const base = ESTATE_Y;
-    const wx = WELL.x;
-    const wy = WELL.y;
 
-    // 井：铺石护圈（半径取 WELL.r，与 estateBlocked 的阻挡圆同口径）+
-    // 石砌井圈 + 水面 + 木架坡顶。井圈本身只有 2.2m，护圈是它周围那一圈
-    // 硬地——6.4m 直径的石圈读起来是喷泉不是井。
-    H.setClass(CLS.ground);
-    H.cyl(B, WELL.r, WELL.r, 0.08, 16, wx, base + 0.16, wy, P.stoneCool);
+    // 喷泉（取代老井）：方形水池 + 中央柱盘 + 金环雕塑 + 一柱水。
+    // 池缘外沿 7.2m，与 FOUNTAIN.r+0.4 的阻挡圆同口径。
+    const fx = FOUNTAIN.x;
+    const fy = FOUNTAIN.y;
     H.setClass(CLS.stone);
-    H.cyl(B, 2.2, 2.35, 1.0, 14, wx, base + 0.55, wy, P.stoneDeep);
+    plate(6.4, 6.4, fx, fy, base + 0.3, 0.26, P.stoneDeep);
+    boxL(7.2, 0.55, 0.5, fx, base + 0.42, fy - 3.35, P.stoneCool);
+    boxL(7.2, 0.55, 0.5, fx, base + 0.42, fy + 3.35, P.stoneCool);
+    boxL(0.5, 0.55, 6.2, fx - 3.35, base + 0.42, fy, P.stoneCool);
+    boxL(0.5, 0.55, 6.2, fx + 3.35, base + 0.42, fy, P.stoneCool);
     H.setClass(CLS.accent);
-    H.cyl(B, 1.7, 1.7, 0.16, 14, wx, base + 1.0, wy, P.water);
-    H.setClass(CLS.wood);
-    for (const dx of [-1.5, 1.5]) {
-      boxL(0.18, 2.5, 0.18, wx + dx, base + 1.25, wy, P.bark);
+    plate(6.1, 6.1, fx, fy, base + 0.52, 0.06, P.water);
+    H.setClass(CLS.stone);
+    H.cyl(B, 0.55, 0.7, 1.0, 10, fx, base + 0.9, fy, P.stoneDeep);
+    H.cyl(B, 1.35, 1.05, 0.3, 12, fx, base + 1.5, fy, P.stoneCool);
+    H.setClass(CLS.accent);
+    H.cyl(B, 0.09, 0.12, 1.1, 8, fx, base + 2.1, fy, P.waterEdge);
+    // 雕塑：金色竖环 + 顶珠（参考图泉心那尊金属雕塑的抽象版；环面正对
+    // 南北两向的看线）
+    H.addGeo(B, new THREE.TorusGeometry(0.62, 0.14, 8, 20),
+      H.xf(fx, base + 2.5, fy, 0.35, 0, 0.2), P.gold);
+    H.addGeo(B, SPHERE, H.xf(fx, base + 3.3, fy, 0, 0, 0, 0.18), P.gold);
+    for (const sx of [-3.35, 3.35]) {
+      for (const sy of [-3.35, 3.35]) {
+        H.addGeo(B, SPHERE, H.xf(fx + sx, base + 0.8, fy + sy, 0, 0, 0, 0.16), P.gold);
+      }
     }
-    // 卷筒横梁 + 垂下的绳与吊桶
-    boxL(3.2, 0.14, 0.14, wx, base + 2.45, wy, P.barkDark);
-    boxL(0.08, 0.95, 0.08, wx, base + 1.95, wy, P.barkDark);
-    H.setClass(CLS.wood);
-    H.cyl(B, 0.16, 0.2, 0.28, 6, wx, base + 1.42, wy, P.bark);
-    H.setClass(CLS.roof);
-    for (const s of [-1, 1]) {
-      boxL(4.8, 0.16, 1.7, wx, base + 3.0, wy + s * 0.66, P.roofAlt, s * 0.55);
-    }
+    H.setClass(CLS.stone);
 
-    // 棚架：4 柱 + 两道横梁 + 细椽 + 藤叶
+    // 藤架餐区：4 柱（柱脚花箱）+ 两道主梁 + 细椽 + 藤叶；架下长桌四凳
+    // 与一席吊在梁上的木秋千。桌在西半跨（OBSTACLES 25.7..29.3），
+    // 吊椅在东半跨（35.5..37.5），中间留出穿行的空档。
+    const px0 = PERGOLA.x0;
+    const px1 = PERGOLA.x1;
+    const py0 = PERGOLA.y0;
+    const py1 = PERGOLA.y1;
+    const FLOWERS = [0xe79fb4, 0xf2ede0, 0xc75b4d, 0xe5b54f];
     H.setClass(CLS.wood);
     for (const [x, y] of PERGOLA.posts) {
-      boxL(0.3, 2.8, 0.3, x, base + 1.4, y, P.barkDark);
+      boxL(0.42, 3.0, 0.42, x, base + 1.5, y, P.barkDark);
+      boxL(0.95, 0.5, 0.95, x, base + 0.25, y, P.bark);
+      H.setClass(CLS.foliage);
+      for (let i = 0; i < 3; i++) {
+        H.addGeo(B, SPHERE, H.xf(x + erng.range(-0.28, 0.28), base + 0.66,
+          y + erng.range(-0.28, 0.28), 0, 0, 0, erng.range(0.2, 0.28)),
+        FLOWERS[erng.int(0, 3)]);
+      }
+      H.setClass(CLS.wood);
     }
-    for (const y of [PERGOLA.y0, PERGOLA.y1]) {
-      boxL(PERGOLA.x1 - PERGOLA.x0 + 0.6, 0.22, 0.22,
-        (PERGOLA.x0 + PERGOLA.x1) / 2, base + 2.9, y, P.barkDark);
+    for (const y of [py0, py1]) {
+      boxL(px1 - px0 + 0.7, 0.3, 0.3, (px0 + px1) / 2, base + 3.05, y, P.barkDark);
     }
-    for (let x = PERGOLA.x0; x <= PERGOLA.x1; x += 0.8) {
-      boxL(0.1, 0.1, PERGOLA.y1 - PERGOLA.y0 + 0.6, x, base + 3.05,
-        (PERGOLA.y0 + PERGOLA.y1) / 2, P.bark);
+    for (let x = px0; x <= px1; x += 0.9) {
+      boxL(0.14, 0.12, py1 - py0 + 0.7, x, base + 3.26, (py0 + py1) / 2, P.bark);
     }
     H.setClass(CLS.foliage);
-    for (let i = 0; i < 16; i++) {
-      const x = erng.range(PERGOLA.x0, PERGOLA.x1);
-      const y = erng.range(PERGOLA.y0, PERGOLA.y1);
-      H.addGeo(B, SPHERE, H.xf(x, base + 3.1, y, 0, 0, 0,
-        erng.range(0.18, 0.32)), P.leafC);
+    for (let i = 0; i < 26; i++) {
+      const x = erng.range(px0, px1);
+      const y = erng.range(py0, py1);
+      H.addGeo(B, SPHERE, H.xf(x, base + 3.32, y, 0, 0, 0,
+        erng.range(0.2, 0.34)), erng.range(0, 1) < 0.7 ? P.leafC : P.leafE);
     }
-
-    // 两条长椅：面朝北（主宅方向）
+    // 长桌 + 四腿 + 两凳 + 桌上陶罐
+    const tbx = 27.5;
+    const tby = (py0 + py1) / 2;
     H.setClass(CLS.wood);
+    boxL(3.4, 0.1, 1.5, tbx, base + 0.85, tby, P.bark);
+    for (const dx of [-1.5, 1.5]) {
+      for (const dz of [-0.6, 0.6]) {
+        boxL(0.14, 0.75, 0.14, tbx + dx, base + 0.38, tby + dz, P.barkDark);
+      }
+    }
+    for (const dz of [-1.1, 1.1]) {
+      boxL(2.8, 0.08, 0.42, tbx, base + 0.5, tby + dz, P.bark);
+      for (const dx of [-1.2, 1.2]) {
+        boxL(0.12, 0.44, 0.34, tbx + dx, base + 0.24, tby + dz, P.barkDark);
+      }
+    }
+    H.setClass(CLS.accent);
+    H.cyl(B, 0.16, 0.22, 0.42, 8, tbx, base + 1.1, tby, P.stoneWarm);
+    // 吊椅：两根绳从梁上垂下 + 座板 + 矮靠背
+    const swx = 36.5;
+    H.setClass(CLS.wood);
+    for (const dz of [-0.24, 0.24]) {
+      boxL(0.06, 2.42, 0.06, swx, base + 1.85, tby + dz, P.barkDark);
+    }
+    boxL(1.8, 0.12, 0.56, swx, base + 0.62, tby, P.bark);
+    boxL(1.8, 0.5, 0.1, swx, base + 0.94, tby + 0.26, P.bark);
+
+    // 广场长椅：两条面向泉心（ry 决定朝向，几何见下）
     for (const b of BENCHES) {
-      boxL(2.4, 0.15, 0.55, b.x, base + 0.55, b.y, P.bark);
-      boxL(2.4, 0.5, 0.12, b.x, base + 0.85, b.y + 0.32, P.bark);
+      const ry = b.ry || 0;
+      const cs = Math.cos(ry);
+      const sn = Math.sin(ry);
+      // 局部偏移 (ox, oz) 经 R_y(ry) 落到场地：靠背永远在座位的背后一侧
+      const rot = (ox, oz) => [b.x + ox * cs + oz * sn, b.y - ox * sn + oz * cs];
+      const [bx, bz] = rot(0, 0);
+      const [kx, kz] = rot(0, 0.32);
+      H.setClass(CLS.wood);
+      H.box(B, 2.4, 0.15, 0.55, bx, base + 0.55, bz, ry, P.bark);
+      H.box(B, 2.4, 0.5, 0.12, kx, base + 0.85, kz, ry, P.bark);
       for (const dx of [-1.0, 1.0]) {
-        boxL(0.14, 0.55, 0.5, b.x + dx, base + 0.28, b.y, P.barkDark);
+        const [lx, lz] = rot(dx, 0);
+        H.box(B, 0.14, 0.55, 0.5, lx, base + 0.28, lz, ry, P.barkDark);
       }
     }
 
@@ -1055,33 +1095,26 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       }
     }
 
-    // 院子四周绿篱：主轴线（x 51~59）与十字路（y 60~68）留缺口，
-    // 否则从后廊、主轴线看过去是一堵绿墙。
+    // 绿篱：广场四角的修剪方灌 + 轴线两侧的绿篱带（把纵轴最初 22m
+    // 夹成一条绿廊，参考图广场以南的那对矮篱）
     H.setClass(CLS.foliage);
-    const hedge = (x0, y0, x1, y1) => {
-      boxL(x1 - x0, 0.9, y1 - y0, (x0 + x1) / 2, base + 0.45,
-        (y0 + y1) / 2, jit(P.hedge, 0.08));
-    };
-    for (const x of [35, 75]) {
-      hedge(x - 0.5, 50, x + 0.5, 60);
-      hedge(x - 0.5, 68, x + 0.5, 76);
-    }
-    for (const y of [48, 78]) {
-      hedge(37, y - 0.5, 51, y + 0.5);
-      hedge(59, y - 0.5, 73, y + 0.5);
+    for (const h of HEDGES) {
+      boxL(h.w, 1.0, h.d, h.x, base + 0.5, h.y, jit(P.hedge, 0.08));
     }
 
-    // 花坛 ×4：北半边两座、南半边两座，都避开棚架与井
-    H.setClass(CLS.foliage);
-    for (const [x, y, c] of [[43, 57, P.leafE], [67, 57, P.leafC],
-      [43, 71, P.leafA], [66, 71, P.leafB]]) {
-      boxL(2.4, 0.25, 1.4, x, base + 0.12, y, P.soilA);
-      for (let i = 0; i < 4; i++) {
-        H.addGeo(B, SPHERE, H.xf(x - 0.9 + i * 0.6, base + 0.35, y, 0, 0, 0, 0.22), c);
+    // 花园花坛：沿西墙、南墙、藤架两侧与轴线旁的土畦花境
+    for (const [x, y, ci] of GARDEN_BEDS) {
+      H.setClass(CLS.ground);
+      boxL(2.6, 0.26, 1.5, x, base + 0.13, y, P.soilA);
+      H.setClass(CLS.foliage);
+      for (let i = 0; i < 5; i++) {
+        H.addGeo(B, SPHERE, H.xf(x - 1.0 + i * 0.5, base + 0.42,
+          y + erng.range(-0.3, 0.3), 0, 0, 0, erng.range(0.2, 0.3)),
+        FLOWERS[ci]);
       }
     }
 
-    // 路灯：院子四角 + 南北轴线两侧
+    // 路灯：广场四角外 + 轴线中段两侧
     const lamp = (x, y) => {
       const gy = groundAtSite(x, y);
       H.setClass(CLS.wood);
@@ -1089,8 +1122,76 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       H.setClass(CLS.accent);
       H.addGeo(B, SPHERE, H.xf(x, gy + 2.95, y, 0, 0, 0, 0.2), P.gold);
     };
-    for (const [x, y] of [[37, 50], [73, 50], [37, 76], [73, 76],
-      [52, 48], [58, 48], [52, 95], [58, 95]]) lamp(x, y);
+    for (const [x, y] of [[43, 41], [67, 41], [43, 59], [67, 59],
+      [52, 93], [58, 93]]) lamp(x, y);
+    H.setClass(CLS.stone);
+  }
+
+  // ── 儿童游乐区：塔架（四柱平台 + 护栏 + 四棱锥顶 + 西侧滑梯）、
+  // 双座秋千（A 字架）、沙坑（围板 + 沙面 + 小桶）──────────────
+  function buildPlayground() {
+    const base = ESTATE_Y;
+    const { tower, swing, sandbox } = PLAYGROUND;
+    const tx = tower.x;
+    const ty = tower.y;
+    const hf = tower.half;
+
+    // 塔架：西面留滑梯口，其余三面护栏
+    H.setClass(CLS.wood);
+    for (const dx of [-hf, hf]) {
+      for (const dz of [-hf, hf]) {
+        boxL(0.26, 2.6, 0.26, tx + dx, base + 1.3, ty + dz, P.barkDark);
+      }
+    }
+    boxL(hf * 2 + 0.6, 0.16, hf * 2 + 0.6, tx, base + 2.68, ty, P.bark);
+    for (const dz of [-hf, hf]) {
+      boxL(hf * 2 + 0.5, 0.55, 0.1, tx, base + 3.03, ty + dz, P.barkDark);
+    }
+    boxL(0.1, 0.55, hf * 2 + 0.5, tx + hf, base + 3.03, ty, P.barkDark);
+    // 四棱锥小顶（4 段锥体转 45° 对齐轴线）
+    H.setClass(CLS.roof);
+    H.addGeo(B, H.coneGeo(hf + 1.0, 1.3, 4), H.xf(tx, base + 4.12, ty, 0, Math.PI / 4), P.roof);
+    // 滑梯：从平台西沿斜到草地，米白滑面 + 两侧矮挡墙
+    const slideDx = tx - hf - 1.9;
+    const sTilt = Math.atan2(2.45, 3.8);
+    H.setClass(CLS.accent);
+    boxL(4.3, 0.12, 1.0, slideDx, base + 1.36, ty, P.trim, 0, sTilt);
+    H.setClass(CLS.roof);
+    for (const dz of [-0.42, 0.42]) {
+      boxL(4.3, 0.2, 0.1, slideDx, base + 1.5, ty + dz, P.roofSlate, 0, sTilt);
+    }
+
+    // 秋千：横梁 + 两端 A 脚（沿 z 向张开的斜柱）+ 两席座板
+    const sx = swing.x;
+    const sy = swing.y;
+    H.setClass(CLS.wood);
+    boxL(4.6, 0.18, 0.18, sx, base + 2.55, sy, P.barkDark);
+    for (const lx of [sx - 2.1, sx + 2.1]) {
+      for (const dz of [-0.5, 0.5]) {
+        boxL(0.16, 2.72, 0.16, lx, base + 1.3, sy + dz, P.barkDark, dz > 0 ? 0.36 : -0.36);
+      }
+    }
+    for (const dx of [-0.8, 0.8]) {
+      for (const dz of [-0.26, 0.26]) {
+        boxL(0.05, 1.9, 0.05, sx + dx, base + 1.62, sy + dz, P.barkDark);
+      }
+      boxL(0.6, 0.1, 0.32, sx + dx, base + 0.62, sy, P.bark);
+    }
+
+    // 沙坑：沙面 + 四条木围板 + 一只小桶一把铲
+    const b0 = sandbox;
+    const bx = (b0.x0 + b0.x1) / 2;
+    const by = (b0.y0 + b0.y1) / 2;
+    H.setClass(CLS.ground);
+    plate(b0.x1 - b0.x0 - 0.3, b0.y1 - b0.y0 - 0.3, bx, by, base + 0.14, 0.12, P.sand);
+    H.setClass(CLS.wood);
+    boxL(b0.x1 - b0.x0 + 0.3, 0.32, 0.28, bx, base + 0.16, b0.y0, P.bark);
+    boxL(b0.x1 - b0.x0 + 0.3, 0.32, 0.28, bx, base + 0.16, b0.y1, P.bark);
+    boxL(0.28, 0.32, b0.y1 - b0.y0 + 0.3, b0.x0, base + 0.16, by, P.bark);
+    boxL(0.28, 0.32, b0.y1 - b0.y0 + 0.3, b0.x1, base + 0.16, by, P.bark);
+    H.setClass(CLS.accent);
+    H.cyl(B, 0.17, 0.21, 0.3, 8, bx + 1.8, base + 0.32, by + 1.4, P.gold);
+    boxL(0.5, 0.05, 0.12, bx - 1.4, base + 0.18, by - 1.2, 0x4d5a66, 0, 0.5);
     H.setClass(CLS.stone);
   }
 
@@ -1099,11 +1200,14 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
   // 由处自己种。落点先过 estateBlocked（建筑、院墙、井、棚架、长椅、果树），
   // 免得树干戳进墙体；不出庄园轮廓，所以天然避开道路。
   function buildEstateTrees() {
+    // 2026-11-22 重排后的落点：墙根一圈 + 草坪边缘零星，全部避开
+    // 广场/游乐场/狗舍跑场/藤架与路带（estateBlocked 兜底，撞了就丢）。
     const spots = [
-      [4, 4], [106, 4], [4, 36], [106, 36], [20, 36], [90, 36],
-      [4, 46], [30, 46], [80, 46], [106, 46], [4, 90], [106, 90],
-      [4, 100], [106, 100], [4, 150], [106, 150], [30, 150], [80, 150],
-      [20, 68], [90, 68], [20, 82], [90, 82],
+      [4, 4], [106, 4], [4, 36], [106, 36], [20, 36], [104, 44],
+      [4, 46], [30, 46], [74, 52], [4, 90], [104, 68],
+      [14, 82], [62, 124], [4, 100], [104, 92],
+      [4, 150], [106, 150], [30, 150], [80, 150],
+      [30, 66],
     ];
     for (const [x, y] of spots) {
       const p = siteToWorld(x, y);
@@ -1137,8 +1241,9 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     { text: '主宅', x: 55, z: 5.94, y: 5.75, ry: Math.PI },         // 前门朝南
     { text: '琴房', x: 26.06, z: 59, y: 4.5, ry: Math.PI / 2 },     // 东门朝东
     { text: '游戏厅', x: 79.94, z: 58, y: 4.5, ry: -Math.PI / 2 },  // 西门朝西
-    { text: '工坊', x: 28, z: 103.94, y: 4.5, ry: Math.PI },        // 南门朝南
-    { text: '洗车间', x: 53, z: 105.94, y: 2.2, ry: Math.PI },      // 棚前脸无门洞
+    // 木工房：南门洞（墙外沿 82，匾浮在洞口上方 y=4.55；ry=0 法线朝南）
+    { text: '木工房', x: 31, z: 133.94, y: 4.55, ry: Math.PI },     // 北门朝农道
+    // 车棚没有门洞、矮墙只有 1.2m，挂匾会悬空——不挂。
   ];
   function buildPlaques() {
     for (const q of PLAQUES) {
@@ -1193,18 +1298,62 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
   let poodleRootRef = null;
   let poodleRef = null;
 
-  // ── 狗舍角（东墙外裙边）：木狗屋 + 乡村小屋 + 绿荫树 + 门前雏菊 ──
-  // 搬自外部 artifact 的三个构件，合进一个容器贴着裙边放。不进顶点色批次——
-  // 这组东西靠 CanvasTexture 吃饭（木板/爪印/瓦片/灰泥墙/陶瓦），批次只有
-  // 顶点色一个通道。随机全走模块级固定 seed 的 doghouseRng，erng 一次不抽：
-  // 放在 buildEstateTrees/buildPlaques 之后调用，也不会把既有布局挪位。
-  // 位置/碰撞/净空数据都在 estate-data 的 DOGHOUSE 里，这里只读不改。
+  // ── 客舍 + 狗舍跑场（2026-11-22 重排进院，三轮轮换）───────────
+  // 原「东墙外裙边的狗舍角」一拆为二：乡村小屋当客舍搬东南服务角原水塔
+  // 位（rotY=-π/2，正面朝西），木狗屋 + 泰迪狗 + 雏菊进中带草坪的围栏
+  // 跑场（容器沿用狗舍角那套局部坐标，rotY=-π/2 狗屋正面朝西望着门洞）。
+  // CanvasTexture 构件原样保留——不进顶点色批次，随机全走模块级固定
+  // seed 的 doghouseRng，erng 一次不抽，主世界布局一根汗毛不动。位置/
+  // 碰撞/净空数据都在 estate-data 的 GUEST_COTTAGE / DOG_RUN 里，这里
+  // 只读不改。
+  // 围栏与绿荫树是批次几何：木桩 + 双横杆，西侧留 4m 门洞（无门扇）。
   function buildDoghouseCorner() {
-    const container = new THREE.Group();
-    container.position.set(
-      DOGHOUSE.cx, groundAtSite(DOGHOUSE.cx, DOGHOUSE.cy), DOGHOUSE.cy,
+    {
+      const base = ESTATE_Y;
+      const f = DOG_RUN.fence;
+      H.setClass(CLS.wood);
+      const seg = (ax, ay, bx, by) => {
+        const len = Math.hypot(bx - ax, by - ay);
+        const n = Math.max(1, Math.round(len / 1.8));
+        for (let i = 0; i <= n; i++) {
+          boxL(0.18, 1.15, 0.18, ax + (bx - ax) * (i / n), base + 0.575,
+            ay + (by - ay) * (i / n), P.barkDark);
+        }
+        const mx = (ax + bx) / 2;
+        const my = (ay + by) / 2;
+        for (const h of [0.5, 0.92]) {
+          if (Math.abs(bx - ax) < 0.01) boxL(0.09, 0.1, len, ax, base + h, my, P.bark);
+          else boxL(len, 0.1, 0.09, mx, base + h, my, P.bark);
+        }
+      };
+      seg(f.x0, f.y0, f.x1, f.y0);
+      seg(f.x1, f.y0, f.x1, f.y1);
+      seg(f.x0, f.y1, f.x1, f.y1);
+      seg(f.x0, f.y0, f.x0, f.gateY0);
+      seg(f.x0, f.gateY1, f.x0, f.y1);
+      for (const gy of [f.gateY0, f.gateY1]) {
+        boxL(0.24, 1.3, 0.24, f.x0, base + 0.65, gy, P.barkDark);
+      }
+      // 绿荫树（跑场西南）：树干挡人与 FRUIT_TREES 同口径，冠在头顶
+      const tr = DOG_RUN.tree;
+      const tgy = groundAtSite(tr.x, tr.y);
+      H.cyl(B, 0.3, 0.5, 3.6, 7, tr.x, tgy + 1.8, tr.y, P.bark);
+      H.setClass(CLS.foliage);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * TAU;
+        H.addGeo(B, SPHERE, H.xf(tr.x + Math.cos(a) * 1.3, tgy + 4.4 + (i % 2) * 0.9,
+          tr.y + Math.sin(a) * 1.3, 0, 0, 0, 1.9 + (i % 2) * 0.5),
+        [P.leafB, P.leafC, P.leafA, P.leafD][i]);
+      }
+      H.setClass(CLS.stone);
+    }
+
+    // 跑场容器：沿用狗舍角那套局部坐标（rotY=-π/2，狗屋正面朝西望着门洞）
+    const runContainer = new THREE.Group();
+    runContainer.position.set(
+      DOG_RUN.cx, groundAtSite(DOG_RUN.cx, DOG_RUN.cy), DOG_RUN.cy,
     );
-    container.rotation.y = -Math.PI / 2;      // 正面（原 +Z）朝西，面向院墙
+    runContainer.rotation.y = -Math.PI / 2;
 
     // 木狗屋：水平木板墙、瓦片人字顶、拱形门洞、山墙爪印、门前踏石
     {
@@ -1282,12 +1431,19 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
 
       group.position.set(4.05, -0.05, -0.35);
       group.rotation.y = -0.45;
-      container.add(group);
+      runContainer.add(group);
     }
 
-    // 乡村小屋：灰泥墙、红陶人字顶、多格蓝窗、铁艺壁灯（几何部分）。
+    // 乡村小屋（客舍）：灰泥墙、红陶人字顶、多格蓝窗、铁艺壁灯（几何部分）。
     // artifact 里壁灯带一盏 PointLight 供昼夜循环调亮度——本作没有昼夜，
     // 灯罩留着 emissive 微光，点光源就不挂了。
+    // 客舍容器（主宅东侧，rotY=-π/2 正面朝西——朝南会怼着 6m 外的游戏厅
+    // 北墙，窗户壁灯全被挡；朝西迎着轴线方向的开阔草坪）
+    const cottageContainer = new THREE.Group();
+    cottageContainer.position.set(
+      GUEST_COTTAGE.cx, groundAtSite(GUEST_COTTAGE.cx, GUEST_COTTAGE.cy), GUEST_COTTAGE.cy,
+    );
+    cottageContainer.rotation.y = -Math.PI / 2;
     {
       const cottage = new THREE.Group();
       const wallMat = new THREE.MeshStandardMaterial({ map: dogStuccoTexture(512), roughness: 0.92 });
@@ -1361,54 +1517,15 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
       lantern.add(bracket, cap, lampBody);
       cottage.add(lantern);
 
-      cottage.position.set(2.8, -0.15, -9.2);
-      cottage.rotation.y = -0.26;
-      container.add(cottage);
+      cottage.position.set(0, -0.15, 0);
+      cottage.rotation.y = 0;
+      cottageContainer.add(cottage);
+      root.add(cottageContainer);
     }
 
-    // 绿荫树 + 狗屋门前一撮雏菊。树冠 46 个 icosahedron 叶团走 InstancedMesh
-    // （每团独立色相），和 artifact 同一份参数。
+    // 狗屋门前一撮雏菊（绿荫树挪去了批次几何——跑场西南 DOG_RUN.tree）。
     {
       const rand = doghouseRng(4099);
-      const dummy = new THREE.Object3D();
-      const col = new THREE.Color();
-
-      const treeGroup = new THREE.Group();
-      const trunkMat = new THREE.MeshStandardMaterial({ color: '#785a42', roughness: 0.92 });
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.42, 4.6, 10), trunkMat);
-      trunk.position.y = 2.2;
-      trunk.castShadow = true;
-      treeGroup.add(trunk);
-      for (const b of [
-        { pos: [-0.5, 3.8, 0.2], rot: [0.1, 0, 0.65], len: 2.2, r: 0.14 },
-        { pos: [0.55, 4.1, -0.15], rot: [-0.15, 0, -0.58], len: 2.3, r: 0.14 },
-        { pos: [0.1, 4.4, 0.45], rot: [0.55, 0, 0.1], len: 1.9, r: 0.12 },
-      ]) {
-        const bm = new THREE.Mesh(new THREE.CylinderGeometry(b.r * 0.55, b.r, b.len, 8), trunkMat);
-        bm.position.set(...b.pos);
-        bm.rotation.set(...b.rot);
-        treeGroup.add(bm);
-      }
-      const canopyMat = new THREE.MeshStandardMaterial({ roughness: 0.88 });
-      const canopyInst = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.0, 2), canopyMat, 46);
-      canopyInst.castShadow = true;
-      for (let i = 0; i < 46; i++) {
-        const a = rand() * Math.PI * 2;
-        const rad = Math.pow(rand(), 0.6) * 2.8;
-        dummy.position.set(Math.cos(a) * rad, 4.7 + rand() * 2.8, Math.sin(a) * rad);
-        const s = 0.75 + rand() * 0.95;
-        dummy.scale.set(s * 1.15, s * 0.85, s);
-        dummy.rotation.set(rand() * 3, rand() * 3, rand() * 3);
-        dummy.updateMatrix();
-        canopyInst.setMatrixAt(i, dummy.matrix);
-        col.set(rand() < 0.5 ? '#80b84c' : (rand() < 0.8 ? '#a8cc58' : '#5e963c'));
-        canopyInst.setColorAt(i, col);
-      }
-      canopyInst.instanceMatrix.needsUpdate = true;
-      canopyInst.instanceColor.needsUpdate = true;
-      treeGroup.add(canopyInst);
-      treeGroup.position.set(-6.4, -0.1, -4.5);
-      container.add(treeGroup);
 
       // 雏菊：六瓣圆片 + 黄芯 + 茎，只撒狗屋门前那一撮（第二批散瓣不带——
       // 它们在 artifact 里铺的是整片草坪，这里墙根有院墙的铺装语言）。
@@ -1445,7 +1562,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
         fl.add(head);
         daisyGroup.add(fl);
       }
-      container.add(daisyGroup);
+      runContainer.add(daisyGroup);
     }
 
     // 泰迪狗：狗屋门前空地上站着看门（estate-dog.js，Shell Fur + 毛片）。
@@ -1453,19 +1570,19 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     // 作为初始朝向传入。tick 与交互入口存到闭包，buildEstate 返回对象经
     // poodleTick（每帧）/ poodlePick（点击 raycast）暴露给 main.js。
     const poodle = buildPoodle({
-      facing: DOGHOUSE.poodle.facing,
-      home: { x: DOGHOUSE.poodle.x, z: DOGHOUSE.poodle.z },
-      bowls: DOGHOUSE.poodle.bowls,
+      facing: DOG_RUN.poodle.facing,
+      home: { x: DOG_RUN.poodle.x, z: DOG_RUN.poodle.z },
+      bowls: DOG_RUN.poodle.bowls,
     });
-    poodle.root.position.set(DOGHOUSE.poodle.x, 0, DOGHOUSE.poodle.z);
-    poodle.root.scale.setScalar(DOGHOUSE.poodle.s);
-    container.add(poodle.root);
-    container.add(poodle.bowls);
+    poodle.root.position.set(DOG_RUN.poodle.x, 0, DOG_RUN.poodle.z);
+    poodle.root.scale.setScalar(DOG_RUN.poodle.s);
+    runContainer.add(poodle.root);
+    runContainer.add(poodle.bowls);
     poodleTickRef = poodle.tick;
     poodleRootRef = poodle.root;
     poodleRef = poodle;
 
-    root.add(container);
+    root.add(runContainer);
   }
 
   buildPlatforms();
@@ -1476,6 +1593,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
   buildMainHouse();
   buildOutbuildings();
   buildCourtyard();
+  buildPlayground();
   buildEstateTrees();
   buildPlaques();
   buildDoghouseCorner();

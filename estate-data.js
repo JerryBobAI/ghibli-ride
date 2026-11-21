@@ -144,10 +144,13 @@ export const BUILDINGS = Object.freeze([
   building('music', '琴房', 12, 52, 14, 14, 6.4, 7.4, 'tile', ESTATE_Y + 15.0, 0.6, 6.2),
   // 墙 0.6~5.8，双坡 rise 2.8（脊 8.6），顶取烟囱帽 9.8
   building('game', '游戏厅', 80, 52, 26, 12, 5.8, 2.8, 'blue', ESTATE_Y + 9.8, 0.6, 5.6),
-  // 墙 0.6~5.0；单坡顶，从檐口再抬约 1.2（脊 ≈6.2），顶取烟囱帽 9.2
-  building('workshop', '工坊', 18, 104, 20, 10, 5.0, 1.2, 'shed', ESTATE_Y + 9.2, 0.6, 4.8),
-  // 开敞雨棚：柱 5.2，棚顶 5.35；无屋面
-  building('carwash', '洗车间', 46, 106, 14, 9, 5.35, 0, 'canopy', ESTATE_Y + 5.7, 0.14, 5.2, true),
+  // 墙 0.6~5.0；单坡顶，从檐口再抬约 1.2（脊 ≈6.2），顶取烟囱帽 9.2。
+  // 2026-11-22 庄园重排二轮：工坊/车棚整体南移到 service 农道以南的农用
+  // 院（琴房南侧原来塞得太满），大门改朝北开门正对农道（谷仓滑门朝路）。
+  building('workshop', '木工房', 21, 134, 20, 10, 5.0, 1.2, 'shed', ESTATE_Y + 9.2, 0.6, 4.8),
+  // 开敞雨棚：柱 5.2，棚顶 5.35；无屋面。西墙根农用院当车棚，敞开面朝北
+  // （农道），棚下停老爷车。
+  building('carwash', '车棚', 3, 134, 14, 9, 5.35, 0, 'canopy', ESTATE_Y + 5.7, 0.14, 5.2, true),
 ]);
 
 // 室外抬高的可走面（site 矩形 + 相对台基的高度）。几何在 estate.js 里，
@@ -196,7 +199,7 @@ export const DOORS = Object.freeze([
     insideLocal: [1.5, 6], interior: 'game', spawn: 'game',
   }),
   Object.freeze({
-    id: 'workshop-entry', building: 'workshop', atLocal: [10, 0], outsideSite: [28, 103],
+    id: 'workshop-entry', building: 'workshop', atLocal: [10, 0], outsideSite: [31, 130],
     insideLocal: [10, 1.5], interior: 'workshop', spawn: 'workshop',
   }),
 ]);
@@ -212,75 +215,110 @@ export const BOOK_DESK = Object.freeze({
   reach: 2.6,
 });
 
+// 2026-11-22 庄园重排（参考图「花园庄园」）：道路收敛成一横一纵的十字
+// 石路 + 南侧两条农道。纵轴从喷泉广场南缘直落到南墙；横路把院子分成
+// 四块草坪（西北=车棚/木工房、东北=游乐场、西南=藤架餐区/花园、
+// 东南=狗舍跑场）。
 export const ROADS = Object.freeze([
   Object.freeze({ id: 'forecourt', x0: 48, y0: 0, x1: 62, y1: 8, kind: 'stone' }),
   Object.freeze({ id: 'rear-path', x0: 53, y0: 34, x1: 57, y1: 42, kind: 'stone' }),
-  Object.freeze({ id: 'court-axis', x0: 53, y0: 78, x1: 57, y1: 97, kind: 'stone' }),
-  Object.freeze({ id: 'lower-axis', x0: 53, y0: 104, x1: 57, y1: 155, kind: 'gravel' }),
+  Object.freeze({ id: 'axis', x0: 53, y0: 58, x1: 57, y1: 154, kind: 'stone' }),
+  Object.freeze({ id: 'cross', x0: 4, y0: 86, x1: 106, y1: 90, kind: 'stone' }),
   Object.freeze({ id: 'service', x0: 0, y0: 127, x1: 110, y1: 131, kind: 'gravel' }),
   Object.freeze({ id: 'lower-cross', x0: 14, y0: 117, x1: 90, y1: 121, kind: 'gravel' }),
-  Object.freeze({ id: 'court-cross', x0: 26, y0: 61, x1: 80, y1: 65, kind: 'stone' }),
 ]);
 
-export const COURTYARD = Object.freeze({ x: 35, y: 48, w: 40, d: 30 });
-// 井心从 (55,65) 南移到 (55,69)：十字路 court-cross 的路带是 y 61..65，
-// 原来井心正好压在路南沿，半个井圈埋进铺装里。r 是护圈半径，与步行阻挡一致。
-export const WELL = Object.freeze({ x: 55, y: 69, r: 3.2 });
+// 喷泉广场：主宅后露台正南方的方形铺装（参考图宅前的喷泉广场）。
+// 原来的 40×30 大石板院子收回成 22×16 一块，其余还给草坪。
+export const COURTYARD = Object.freeze({ x: 44, y: 42, w: 22, d: 16 });
+// 喷泉（取代老井）：广场正中的方形水池 + 中央金环雕塑。r 是池缘外接圆，
+// 与步行阻挡一致。
+export const FOUNTAIN = Object.freeze({ x: 55, y: 50, r: 3.8 });
+// 藤架餐区（参考图左下的大藤架）：西南草坪上 22×12，柱在四角，架下
+// 长桌四凳 + 一席吊在梁上的木秋千（几何与桌椅坐标在 estate.js）。
 export const PERGOLA = Object.freeze({
-  x0: 60, y0: 70, x1: 68, y1: 74,
-  posts: Object.freeze([[60, 70], [68, 70], [60, 74], [68, 74]]),
+  x0: 20, y0: 102, x1: 42, y1: 114,
+  posts: Object.freeze([[20, 102], [42, 102], [20, 114], [42, 114]]),
 });
-// 长椅随井南移到 y=74：原位置 (49.5/57.5, 69.5) 与南移后的井圈重叠
-// （井护圈 r3.2，长椅半长 1.2，最近距离只剩 2.55m）。
+// 两条长椅在喷泉广场东西两侧，面向泉心：ry = -π/2 朝东、+π/2 朝西
+// （长椅几何的默认朝向是 -y 即朝北）。
 export const BENCHES = Object.freeze([
-  Object.freeze({ x: 49.5, y: 74 }),
-  Object.freeze({ x: 57.5, y: 74 }),
+  Object.freeze({ x: 46.5, y: 50, ry: -Math.PI / 2 }),
+  Object.freeze({ x: 63.5, y: 50, ry: Math.PI / 2 }),
 ]);
-// 第四棵从 (74,74) 移到 (72,74)：东侧绿篱在 x=75，原位置树冠压在绿篱上。
+// 四棵果树撒在四块草坪的边缘（避开路带与各元素，判据见 OBSTACLES）。
 export const FRUIT_TREES = Object.freeze([
-  Object.freeze([39, 74]), Object.freeze([72, 74]),
-  Object.freeze([39, 51]), Object.freeze([71, 51]),
+  Object.freeze([6, 44]), Object.freeze([6, 118]),
+  Object.freeze([74, 63]), Object.freeze([66, 100]),
 ]);
-export const WATER_TOWER = Object.freeze({ x: 66, y: 110, r: 3, top: ESTATE_Y + 10.5 });
+// 客舍（参考图宅右上小屋）：三轮轮换搬进东南服务角原水塔位（水塔拆除），
+// 距南墙 10.2m、东墙 8.4m。灰泥墙 + 红陶人字顶 + 蓝窗 + 壁灯原样保留，
+// 容器 rotY=-π/2、正面（+Z）朝西——迎着院内大片草坪与 axis 路视线。
+// rect 是本体墙转正后的轴对齐包围盒：9.6 宽沿世界 Z、7.2 深沿世界 X。
+export const GUEST_COTTAGE = Object.freeze({
+  cx: 98, cy: 140,
+  rect: Object.freeze({ x0: 94.4, y0: 135.2, x1: 101.6, y1: 144.8 }),
+  top: ESTATE_Y + 8.2,                  // 屋脊 = 墙 5.4 + 人字顶 2.8
+});
 
-// 狗舍角：东墙外裙边上的农家一角——木狗屋、乡村小屋、绿荫树、门前雏菊。
-// 「院子外面」：不占院内任何可走面，正对院子东缘，从井/长椅那边越过墙就能看见
-// 树冠与红瓦顶；也避开了北面大门台阶走廊（x 52~58, y −5~0）与 vehicle-gate。
-// 整组贴 SKIRT 平带（最远角距轮廓 23.8m < flat 26m），脚下永远是 68.8 的平地。
-// 几何在 estate.js（独立 Group + CanvasTexture，不进顶点色批次；随机走固定
-// seed 的 mulberry32，不碰 erng）；走路阻挡读 OBSTACLES，飞行净空读
-// estateTopAtSite——两处都从这份参数推导，别在几何里另抄一份坐标。
-export const DOGHOUSE = Object.freeze({
-  cx: 121, cy: 57,                    // 组中心（site 坐标）；rotY = -PI/2，正面朝西（院墙）
-  // 乡村小屋：本体 9.6×7.2 + 檐口出挑，自转 -0.26 后的 site 轴包围盒。
-  // 顶 = 裙边顶面 + 墙 5.4 + 屋脊 2.8（小屋站在裙边上，不是院面 70）。
-  cottage: Object.freeze({ x0: 124.4, y0: 53.4, x1: 136.0, y1: 66.2, top: SKIRT.top + 8.2 }),
-  // 狗屋：本体 2.55×2.8、自转 -0.45，包成圆最省事（脊顶 3.24m + 余量）。
-  dog: Object.freeze({ x: 121.4, y: 61.1, r: 2.3, top: SKIRT.top + 3.4 }),
-  // 绿荫树：只有树干挡人（冠在头顶，与 FRUIT_TREES 同口径、按冠幅放大）。
-  tree: Object.freeze({ x: 125.5, y: 50.6, r: 0.9 }),
-  // 泰迪狗（狗屋门洞前，组局部坐标）：x/z 落在门前踏石旁的空地上（雏菊
-  // 撮 2.15~3.6 / 0.1~1.75 的西南侧）；facing 面向（+X 为正面，-PI/4 转
-  // 西南——狗屋门朝西北，狗守在门口望着墙外来客的方向），由 estate-dog.js
-  // 的状态机接管（行走/吃喝都会自己转向）；s 缩放（原狗约 2.6m 高，0.55
-  // 倍≈1.4m，和 2m 狗屋比例相称）。狗不进 OBSTACLES——狗屋圆障碍
-  // （心 121.4,61.1 r 2.3）罩不到它站的格子，玩家能走到它跟前。
-  // bowls：狗粮盆/水盆（组局部坐标，狗舍角建模里放），狗会走去吃/喝。
-  // 都避开雏菊撮（x<2.15 或 z>1.75）与狗屋本体。
+// 狗舍跑场（参考图右下的围栏狗圈）：四轮搬进东南服务角，与客舍作伴——
+// 坐在游乐区（y98..114）和客舍（y135.2..144.8）之间的空带 x92..106、
+// y117..133。木狗屋/泰迪狗/雏菊/饭盆沿用狗舍角的组局部坐标系，装进
+// rotY=-π/2 的容器放 fence 中央（世界偏移 = (−z, x)）；围栏是院内轴
+// 对齐的木桩 + 双横杆，西侧留 4m 门洞（无门扇，随意进出），狗屋正面
+// 朝西。树是跑场西南的单独一棵绿荫树（批次几何，与 FRUIT_TREES 同
+// 口径：只有树干挡人）。
+export const DOG_RUN = Object.freeze({
+  cx: 99, cy: 125,                      // 容器中心；rotY = -π/2，狗屋正面朝西（门洞）
+  fence: Object.freeze({ x0: 92, y0: 117, x1: 106, y1: 133, gateY0: 123, gateY1: 127 }),
+  // 狗屋圆障碍：容器局部 (4.05,-0.35) → 世界 (cx+0.35, cy+4.05)。
+  dog: Object.freeze({ x: 99.35, y: 130.05, r: 2.3, top: ESTATE_Y + 3.4 }),
+  tree: Object.freeze({ x: 87, y: 133, r: 0.9 }),
+  // 泰迪狗（狗屋门洞前，组局部坐标，与狗舍角完全一致）：facing 传给
+  // estate-dog.js 状态机；-π/2 经容器 -π/2 叠加后狗面朝世界正西——望着
+  // 门洞和来客的方向。bowls 同局部坐标，狗会走去吃/喝。
   poodle: Object.freeze({
-    x: 2.4, z: 2.3, facing: -Math.PI / 4, s: 0.55,
+    x: 2.4, z: 2.3, facing: -Math.PI / 2, s: 0.55,
     bowls: Object.freeze({
       food: Object.freeze({ x: 1.35, z: 3.3 }),
       water: Object.freeze({ x: 2.15, z: 3.75 }),
     }),
   }),
-  // 程序树排除圈（世界坐标，siteToWorld(121, 57) 为心）：撒树/树篱经过
-  // 狗舍角时整棵丢弃。判据放 putTree 的 rng 抽取之后，不动主随机序列。
-  clear: (() => {
-    const p = siteToWorld(121, 57);
-    return Object.freeze({ x: p.x, z: p.z, r: 17 });
-  })(),
 });
+
+// 儿童游乐区（参考图右侧）：三轮轮换搬进东南草坪原狗舍位 x92..106、
+// y98..114。塔架（四柱平台 + 四棱锥小顶 + 西侧滑梯）、双座秋千、沙坑。
+// tower.top 是飞行净空用的塔顶标高；topAt 还要盖住滑梯向西的投影
+// （estateTopAtSite 里再让 3.2m——新区里滑梯出口落在 x91.1 的草坪上）。
+export const PLAYGROUND = Object.freeze({
+  x0: 92, y0: 98, x1: 106, y1: 114,
+  tower: Object.freeze({ x: 96, y: 102, half: 1.7, top: ESTATE_Y + 4.6 }),
+  swing: Object.freeze({ x: 102, y: 102 }),
+  sandbox: Object.freeze({ x0: 98, y0: 108, x1: 104, y1: 114 }),
+});
+
+// 绿篱（参考图广场角的修剪灌木 + 轴线两侧的绿篱带）。x/y 是中心，
+// w/d 是整段尺寸。
+export const HEDGES = Object.freeze([
+  Object.freeze({ x: 46.5, y: 44.5, w: 1.8, d: 1.8 }),
+  Object.freeze({ x: 63.5, y: 44.5, w: 1.8, d: 1.8 }),
+  Object.freeze({ x: 46.5, y: 55.5, w: 1.8, d: 1.8 }),
+  Object.freeze({ x: 63.5, y: 55.5, w: 1.8, d: 1.8 }),
+  Object.freeze({ x: 50.2, y: 73, w: 1.2, d: 22 }),
+  Object.freeze({ x: 59.8, y: 73, w: 1.2, d: 22 }),
+]);
+
+// 花园花坛（二轮南移：北/中零散花坛清掉，花园集中到南墙花境 + 藤架
+// 周边，参考图的「南花园地块」）。第三位是 estate.js 花色板索引
+// （0 粉 1 白 2 红 3 黄）。
+export const GARDEN_BEDS = Object.freeze([
+  Object.freeze([16, 105, 2]), Object.freeze([16, 111, 0]), Object.freeze([45, 108, 1]),
+  Object.freeze([8, 148, 0]), Object.freeze([36, 148, 1]), Object.freeze([48, 148, 3]),
+  Object.freeze([62, 148, 0]), Object.freeze([74, 148, 2]), Object.freeze([86, 148, 1]),
+  Object.freeze([98, 148, 2]),
+  Object.freeze([64, 136, 1]), Object.freeze([72, 136, 3]),
+  Object.freeze([84, 84, 1]), Object.freeze([105.5, 124, 0]),
+]);
 
 export const OPENINGS = Object.freeze({
   'main-gate': Object.freeze({ x0: 52, y0: -2, x1: 58, y1: 2 }),
@@ -299,23 +337,64 @@ export const WALL_BANDS = Object.freeze([
 ]);
 
 export const OBSTACLES = Object.freeze([
-  Object.freeze({ type: 'circle', x: WELL.x, y: WELL.y, r: WELL.r + 0.4 }),
-  Object.freeze({ type: 'circle', x: WATER_TOWER.x, y: WATER_TOWER.y, r: WATER_TOWER.r + 0.4 }),
+  Object.freeze({ type: 'circle', x: FOUNTAIN.x, y: FOUNTAIN.y, r: FOUNTAIN.r + 0.4 }),
   ...PERGOLA.posts.map(([x, y]) => Object.freeze({ type: 'circle', x, y, r: 0.45 })),
-  ...BENCHES.map((b) => Object.freeze({
-    type: 'rect', x0: b.x - 1.2, y0: b.y - 0.5, x1: b.x + 1.2, y1: b.y + 0.5,
-  })),
+  // 藤架下的长桌（含两凳）与吊椅：矩形障碍，人绕得开但穿不进去
+  Object.freeze({ type: 'rect', x0: 25.7, y0: 106.6, x1: 29.3, y1: 109.4 }),
+  Object.freeze({ type: 'rect', x0: 35.5, y0: 107.3, x1: 37.5, y1: 108.7 }),
+  ...BENCHES.map((b) => {
+    // 长椅按 ry 转过 90° 时长边沿 z，包围盒跟着换轴
+    const alongX = Math.abs(Math.cos(b.ry || 0)) > 0.5;
+    return Object.freeze(alongX
+      ? { type: 'rect', x0: b.x - 1.2, y0: b.y - 0.5, x1: b.x + 1.2, y1: b.y + 0.5 }
+      : { type: 'rect', x0: b.x - 0.5, y0: b.y - 1.2, x1: b.x + 0.5, y1: b.y + 1.2 });
+  }),
   ...FRUIT_TREES.map(([x, y]) => Object.freeze({ type: 'circle', x, y, r: 0.55 })),
-  // 狗舍角（东墙外裙边）：小屋/狗屋/树干。墙外原本不设障（estateBlocked
-  // 的轮廓 +3m 边界），随狗舍角一起扩到 +27m——OBSTACLES 没数据的墙外
-  // 区域行为不变，只是多过两三个矩形/圆判断。
+  // 客舍（主宅东侧）：墙体外沿放 0.3 肩宽
   Object.freeze({
     type: 'rect',
-    x0: DOGHOUSE.cottage.x0, y0: DOGHOUSE.cottage.y0,
-    x1: DOGHOUSE.cottage.x1, y1: DOGHOUSE.cottage.y1,
+    x0: GUEST_COTTAGE.rect.x0 - 0.3, y0: GUEST_COTTAGE.rect.y0 - 0.3,
+    x1: GUEST_COTTAGE.rect.x1 + 0.3, y1: GUEST_COTTAGE.rect.y1 + 0.3,
   }),
-  Object.freeze({ type: 'circle', x: DOGHOUSE.dog.x, y: DOGHOUSE.dog.y, r: DOGHOUSE.dog.r }),
-  Object.freeze({ type: 'circle', x: DOGHOUSE.tree.x, y: DOGHOUSE.tree.y, r: DOGHOUSE.tree.r }),
+  // 狗舍跑场：围栏四边（西边让开门洞断成两段）+ 狗屋圆 + 绿荫树干
+  Object.freeze({
+    type: 'rect',
+    x0: DOG_RUN.fence.x0 - 0.3, y0: DOG_RUN.fence.y0 - 0.3,
+    x1: DOG_RUN.fence.x1 + 0.3, y1: DOG_RUN.fence.y0 + 0.3,
+  }),
+  Object.freeze({
+    type: 'rect',
+    x0: DOG_RUN.fence.x0 - 0.3, y0: DOG_RUN.fence.y1 - 0.3,
+    x1: DOG_RUN.fence.x1 + 0.3, y1: DOG_RUN.fence.y1 + 0.3,
+  }),
+  Object.freeze({
+    type: 'rect',
+    x0: DOG_RUN.fence.x1 - 0.3, y0: DOG_RUN.fence.y0,
+    x1: DOG_RUN.fence.x1 + 0.3, y1: DOG_RUN.fence.y1,
+  }),
+  Object.freeze({
+    type: 'rect',
+    x0: DOG_RUN.fence.x0 - 0.3, y0: DOG_RUN.fence.y0,
+    x1: DOG_RUN.fence.x0 + 0.3, y1: DOG_RUN.fence.gateY0,
+  }),
+  Object.freeze({
+    type: 'rect',
+    x0: DOG_RUN.fence.x0 - 0.3, y0: DOG_RUN.fence.gateY1,
+    x1: DOG_RUN.fence.x0 + 0.3, y1: DOG_RUN.fence.y1,
+  }),
+  Object.freeze({ type: 'circle', x: DOG_RUN.dog.x, y: DOG_RUN.dog.y, r: DOG_RUN.dog.r }),
+  Object.freeze({ type: 'circle', x: DOG_RUN.tree.x, y: DOG_RUN.tree.y, r: DOG_RUN.tree.r }),
+  // 游乐场：塔架 + 滑梯投影一体矩形（滑梯向西 3.2m）、秋千两组 A 脚
+  // （沙坑围板 0.3 高可跨过）。全从 PLAYGROUND 算，不再硬编码。
+  Object.freeze({
+    type: 'rect',
+    x0: PLAYGROUND.tower.x - PLAYGROUND.tower.half - 3.2,
+    y0: PLAYGROUND.tower.y - PLAYGROUND.tower.half,
+    x1: PLAYGROUND.tower.x + PLAYGROUND.tower.half,
+    y1: PLAYGROUND.tower.y + PLAYGROUND.tower.half,
+  }),
+  Object.freeze({ type: 'circle', x: PLAYGROUND.swing.x - 1.2, y: PLAYGROUND.swing.y, r: 0.5 }),
+  Object.freeze({ type: 'circle', x: PLAYGROUND.swing.x + 1.2, y: PLAYGROUND.swing.y, r: 0.5 }),
   // 琴房书桌：矩形障碍，外沿留 0.25 肩宽容差（同建筑墙带的口径）
   Object.freeze({
     type: 'rect',
@@ -331,19 +410,20 @@ export function estateTopAtSite(lx, ly) {
   for (const b of BUILDINGS) {
     if (lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.d && b.top > top) top = b.top;
   }
-  const dx = lx - WATER_TOWER.x;
-  const dy = ly - WATER_TOWER.y;
-  const rr = WATER_TOWER.r + 0.6;
-  if (dx * dx + dy * dy <= rr * rr && WATER_TOWER.top > top) top = WATER_TOWER.top;
-  // 狗舍角（东墙外裙边）：小屋人字顶 + 狗屋脊。castleTopAt 把 estate.topAt
-  // 并成「脚下最高实体」的唯一口径，墙外这组实体不进来的话，低空掠过会
-  // 直接穿进小屋顶。
-  const c = DOGHOUSE.cottage;
-  if (lx >= c.x0 && lx <= c.x1 && ly >= c.y0 && ly <= c.y1 && c.top > top) top = c.top;
-  const ddx = lx - DOGHOUSE.dog.x;
-  const ddy = ly - DOGHOUSE.dog.y;
-  if (ddx * ddx + ddy * ddy <= DOGHOUSE.dog.r * DOGHOUSE.dog.r
-    && DOGHOUSE.dog.top > top) top = DOGHOUSE.dog.top;
+  // 客舍（东南服务角原水塔位）：人字顶。castleTopAt 把 estate.topAt 并成
+  // 「脚下最高实体」的唯一口径，这组实体不进来的话，低空掠过会直接穿进
+  // 屋顶。
+  const c = GUEST_COTTAGE.rect;
+  if (lx >= c.x0 - 0.6 && lx <= c.x1 + 0.6
+    && ly >= c.y0 - 0.6 && ly <= c.y1 + 0.6 && GUEST_COTTAGE.top > top) top = GUEST_COTTAGE.top;
+  const ddx = lx - DOG_RUN.dog.x;
+  const ddy = ly - DOG_RUN.dog.y;
+  if (ddx * ddx + ddy * ddy <= DOG_RUN.dog.r * DOG_RUN.dog.r
+    && DOG_RUN.dog.top > top) top = DOG_RUN.dog.top;
+  // 游乐场塔架（含滑梯向西的投影，水平伸出约 3.2m）
+  const t = PLAYGROUND.tower;
+  if (lx >= t.x - t.half - 3.2 && lx <= t.x + t.half
+    && ly >= t.y - t.half && ly <= t.y + t.half && t.top > top) top = t.top;
   return top;
 }
 
@@ -406,9 +486,9 @@ export function estateBlocked(x, z) {
   const p = worldToSite(x, z);
   const lx = p.x;
   const ly = p.y;
-  // 东界 +27：狗舍角在墙外 6~26m（OBSTACLES 里有它的三条数据），不扩界
-  // 的话绕墙散步会直接穿过小屋。没有障碍数据的墙外区域照旧放行。
-  if (lx < -3 || lx > SITE.w + 27 || ly < -13 || ly > SITE.d + 3) return false;
+  // 狗舍已随 2026-11-22 重排挪进院子，四界回到轮廓 +3m 的老口径
+  // （北面多让 10m 给入口台阶走廊）。
+  if (lx < -3 || lx > SITE.w + 3 || ly < -13 || ly > SITE.d + 3) return false;
 
   for (const b of BUILDINGS) {
     // 轮廓外沿只留 0.25（原来是 0.5）：0.5 的容差让墙外 0.5m 那圈也归
