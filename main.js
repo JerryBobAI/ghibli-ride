@@ -5018,6 +5018,7 @@ boot(
     let freeYaw = 0;
     let freePitch = 0;
     const freePos = new THREE.Vector3();
+    let freeR0 = 0;   // 切入自由视野那一刻的机位半径：钳制圈的兜底下限（圈外世界 5200+）
     // 自由机位升降的长按加速：同方向按住越久，爬升/下降越快（见 update 那一支）
     let freeLiftHold = 0;
     let freeLiftDir = 0;
@@ -5177,7 +5178,7 @@ boot(
       // walkRange：就地落脚后的草地活动半径（台面落地走的是院子环带，不受它管）。
       // 40 是「只够绕鸟转一圈」的旧默认，落地后一迈腿就撞隐形墙；默认放到 160。
       walkSpeed: 6, walkRange: 160,
-      wheelLift: 0.25, freeMinY: 90, fovBaseLock: 0,
+      wheelLift: 0.25, fovBaseLock: 0,
       ambience: 0.55,
     };
     const TUNE_KEY = 'ghibli-ride.tuning.v2';
@@ -8136,6 +8137,7 @@ boot(
       if (!followCam) return;
       setFollow(false);
       freePos.copy(camera.position);
+      freeR0 = Math.hypot(freePos.x, freePos.z);
       keys.clear();
       _euler.setFromQuaternion(camera.quaternion, 'YXZ');
       freeYaw = _euler.y;
@@ -10936,12 +10938,25 @@ boot(
             freeLiftHold = 0;
             freeLiftDir = 0;
           }
-          // 钳制：钻到地形下面会看到一片空洞，飞出世界半径会看到边界
-          freePos.y = THREE.MathUtils.clamp(freePos.y, TUNING.freeMinY, TUNING.freeMaxY);
+          // 钳制：钻到地形下面会看到一片空洞，飞出世界半径会看到边界。
+          // y 下限是**脚下实体 + 2m**（地形 / 近山 / 建筑步行口径，水面兜底
+          // 到海拔 1m）——旧版固定 freeMinY=90 是主世界海拔的数：圈外世界
+          // 地面 20~150m，切自由视野瞬间镜头被顶到 90m 悬空，贴地推杆直接
+          // 埋进丘体（画面全是地形内壁的灰绿斜面，用户实拍「卡这里动不了」）。
+          // 最远半径同理：滑杆最大 4800，圈外世界 5200+ 起步——钳制圈
+          // 小于切入半径时每帧都把镜头往回拽。取 max(滑杆, 切入半径)：
+          // 调大即时生效，调小也不会把人拽死。
+          freePos.y = THREE.MathUtils.clamp(freePos.y, Math.max(
+            world.heightAt(freePos.x, freePos.z),
+            ridgeAt(freePos.x, freePos.z),
+            castleWalkAt(freePos.x, freePos.z),
+            1,
+          ) + 2, TUNING.freeMaxY);
           const fr = Math.hypot(freePos.x, freePos.z);
-          if (fr > TUNING.freeMaxR) {
-            freePos.x *= TUNING.freeMaxR / fr;
-            freePos.z *= TUNING.freeMaxR / fr;
+          const maxR = Math.max(TUNING.freeMaxR, freeR0);
+          if (fr > maxR) {
+            freePos.x *= maxR / fr;
+            freePos.z *= maxR / fr;
           }
         }
         camera.position.copy(freePos);
