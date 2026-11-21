@@ -6190,18 +6190,25 @@ boot(
     // 为什么不落原地：纯垂直的末段切线是 (0,−1,0)，姿态基向量
     // `_right = fwd × up` 会退化成零向量，四元数直接算成 NaN。
     // 往前让 12~45m（按掉高定），末段倾斜 60°~70°，既安全又像鸟在收翅。
-    const buildDropRoute = () => {
+    const buildDropRoute = (at = null) => {
       const cur = bird.position.clone();
       const head = _fwd.clone(); head.y = 0;
       if (head.lengthSq() < 1e-5) head.copy(_groundFwd);
+      // 「回到原位」(at):落点和机头都还原成升空前的——那块地面落过、
+      // 干地校验过,直接用,不再弧扫。
+      if (at) {
+        head.set(at.fx, 0, at.fz);
+        if (head.lengthSq() < 1e-3) { head.copy(_fwd); head.y = 0; }
+      }
       head.normalize();
       const drop = Math.max(1, cur.y - groundAt(cur.x, cur.z));
       const ahead = THREE.MathUtils.clamp(drop * 0.45, 12, 45);
-      let tx = cur.x + head.x * ahead, tz = cur.z + head.z * ahead;
+      let tx = at ? at.x : cur.x + head.x * ahead;
+      let tz = at ? at.z : cur.z + head.z * ahead;
       // 机头前方是水面/建筑时沿左右弧扫干地：nearestRingPoint 的切线两侧
       // 本来就「任一侧合格」（canDrop 的 ||），落点搜索也得对称——不然
       // 机头正对湖面（北汀湖庄落地朝对岸主景）时直接翻进回机场分支。
-      if (world.heightAt(tx, tz) < -1 || castleTopAt(tx, tz) >= -1e8) {
+      if (!at && (world.heightAt(tx, tz) < -1 || castleTopAt(tx, tz) >= -1e8)) {
         const baseYaw = Math.atan2(head.x, head.z);
         let found = false;
         for (const off of [0.7, -0.7, 1.4, -1.4, 2.1, -2.1, Math.PI]) {
@@ -6259,10 +6266,22 @@ boot(
       _groundFwd.set(head.x, gEl, head.z).normalize();
       _routePts.length = 0;
       _routePts.push(cur.clone());
-      _routePts.push(new THREE.Vector3(
-        cur.x + head.x * ahead * 0.5, cur.y - drop * 0.45,
-        cur.z + head.z * ahead * 0.5));
-      _routePts.push(new THREE.Vector3(tx - head.x * 4, y0 + drop * 0.18, tz - head.z * 4));
+      if (at) {
+        // 回原位的水平行程可能有几百米（升空爬升漂出去的距离）：中间两点
+        // 按比例摊在全程上，读作「斜着滑回去」；照搬就地落脚那两点（只前
+        // 推 ahead/2 ≈ 20m）会变成「先垂直下坠再水平长滑」。
+        _routePts.push(new THREE.Vector3(
+          cur.x + (tx - cur.x) * 0.35, cur.y - drop * 0.5,
+          cur.z + (tz - cur.z) * 0.35));
+        _routePts.push(new THREE.Vector3(
+          cur.x + (tx - cur.x) * 0.8, y0 + drop * 0.16,
+          cur.z + (tz - cur.z) * 0.8));
+      } else {
+        _routePts.push(new THREE.Vector3(
+          cur.x + head.x * ahead * 0.5, cur.y - drop * 0.45,
+          cur.z + head.z * ahead * 0.5));
+        _routePts.push(new THREE.Vector3(tx - head.x * 4, y0 + drop * 0.18, tz - head.z * 4));
+      }
       _routePts.push(new THREE.Vector3(tx, y0, tz));
       _route.points = _routePts;
       _route.updateArcLengths();
@@ -6377,8 +6396,11 @@ boot(
 
     // 外圈世界「升空俯瞰」的拉起：没有航线可并，但也不能直着蹿——纯垂直
     // 路径的切线朝天，机头 90° 仰死，读作「被吊起来」（用户实测截图）。
-    // 沿机头方向的陡爬升：前半程仰角就扬到位，后半程压平——交接 startSkyRide
-    // 的 up 段起步是平飞姿态（两端归零），末段不平机头会甩一下。
+    // 仰角弧：高度按 smoothstep 包络摊在 run 水平行程上——峰值仰角
+    // atan(climb·1.5/run) ≈ 40°，起步/末段都接近平飞（起步从站姿顺接、
+    // 末段交接 up 段不甩机头）。单峰缓变没有拐点：上一版三点折线在中点
+    // 从 68° 急压到 16°，smoothpath 的移动平均在拐点处过冲，读作「顿挫
+    // 一下才继续飞升」；弧线本身光滑，平均窗不再改变形状。
     const buildVerticalTakeoff = () => {
       _routePts.length = 0;
       const from = bird.position.clone();
@@ -6386,13 +6408,15 @@ boot(
       if (head.lengthSq() < 1e-5) head.set(-PERCH.fwd.x, 0, -PERCH.fwd.z);
       if (head.lengthSq() < 1e-5) head.set(0, 0, 1);
       head.normalize();
-      const run = 150, climb = 200;   // 峰值仰角 ~62°，末段 ~16°，看着是「拉起」不是「升空火箭」
+      const run = 260, climb = 150, N = 12;
       _airPos.set(from.x + head.x * run, from.y + climb, from.z + head.z * run);
       _routePts.push(from.clone());
-      _routePts.push(new THREE.Vector3(
-        from.x + head.x * run * 0.45, from.y + climb * 0.85,
-        from.z + head.z * run * 0.45));
-      _routePts.push(_airPos.clone());
+      for (let i = 1; i <= N; i++) {
+        const s = i / N;
+        const e = s * s * (3 - 2 * s);
+        _routePts.push(new THREE.Vector3(
+          from.x + head.x * run * s, from.y + climb * e, from.z + head.z * run * s));
+      }
       _route.points = _routePts;
       _route.updateArcLengths();
       _path = _smoothPath(_route, 24);
@@ -6499,7 +6523,7 @@ boot(
         toast('这座世界没有庄园 · 落回起降架');
       }
       if (groundFree) {
-        restLen = buildDropRoute();
+        restLen = buildDropRoute(opts.at || null);
         // 两种地方不落脚，回起降架走环绕进场：
         // ① 湖面/河面——heightAt 在水平面以下是湖盆（-40m），而 groundAt 被
         //    ridgeAt 的 0 兜到水面，真落下去就是「浮在水上」；
@@ -6571,6 +6595,12 @@ boot(
         return;
       }
       takeoffPending = false;
+      // 快照升空前的落点（空中「回到原位」用）。_groundFwd 带 y（主景仰角），
+      // 这里只取水平方向，落回时在 buildDropRoute 里归一。
+      skyFromGround = {
+        x: groundAnchor.x, z: groundAnchor.z,
+        fx: _groundFwd.x, fz: _groundFwd.z,
+      };
       // 「升空俯瞰」在外圈世界不并线：三条航线环都绕主世界（最远 2.6km），
       // 圈外世界（东谷/西谷/北湖庄，距原点 5.2km+）上空没有航线点——照搬
       // 回航线那套搜汇入点，最近点也在一两公里外的主世界环段上，鸟会先横跨
@@ -6580,7 +6610,9 @@ boot(
       if (skyAfterTakeoff && inOuterWorld()) {
         restLen = buildVerticalTakeoff();
         ascendOrigin = 'ground';
-        setRest('ascend', THREE.MathUtils.clamp(restLen / (TUNING.takeoffSpeed * 0.4), 5.5, 26));
+        // 0.55 档(主世界 0.4):仰角弧的路程比陡爬升长一截,同系数会拖到
+        // 11s+;这里没有绕塔的顾虑,爬升读起来可以更利索。
+        setRest('ascend', THREE.MathUtils.clamp(restLen / (TUNING.takeoffSpeed * 0.55), 5.5, 26));
         toast('起飞');
         return;
       }
@@ -6679,6 +6711,11 @@ boot(
     // 「起飞到」面板的「升空俯瞰」：起飞爬升段照旧（回航线汇入点），交接进
     // 巡航的那一帧转投飞天——从汇入点继续拉升到最高空悬停，不进航线。
     let skyAfterTakeoff = false;
+    // 升空前的落点（地面态起飞那一帧快照）：空中「降落到」面板的「回到原位」
+    // 依据——忘了自己在哪个世界上空也不会选错，落回的一定是起飞前那块地面。
+    // 机头朝向一起记：落回时站立朝向/主景构图按原落点复现。jumpToPlace 作废
+    // 它（传送去别处后「原位」不再成立）。
+    let skyFromGround = null;
     // ── 降落点选择 ──────────────────────────────────────────────
     // 只在「空中按降落」这一步需要选：落地/过渡中按钮是起飞/取消，
     // 直接走 toggleRest，不能弹个菜单把动作卡住。
@@ -6839,28 +6876,37 @@ boot(
       || (restPhase === 'ascend' && ascendOrigin === 'descend');
     // 「起飞到」面板（地面态）的两个动作项：回航线 = 现状起飞；升空俯瞰 =
     // 起飞交接进巡航那一帧转投飞天。地标列表两态共用，地面语义是「起飞去」。
+    const mkLandAct = (act, name, blurb) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'land-opt land-act';
+      b.dataset.act = act;
+      const txt = document.createElement('span');
+      txt.className = 'land-txt';
+      const nm = document.createElement('b');
+      nm.textContent = name;
+      const ds = document.createElement('span');
+      ds.textContent = blurb;
+      txt.append(nm, ds);
+      b.append(txt);
+      return b;
+    };
+    // 地面态动作组：「起飞到」的两个去向。空中态不显示（语义全在地面）。
     const landActs = landPanel ? document.createElement('div') : null;
     if (landActs) {
       landActs.className = 'land-acts';
-      const mk = (act, name, blurb) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'land-opt land-act';
-        b.dataset.act = act;
-        const txt = document.createElement('span');
-        txt.className = 'land-txt';
-        const nm = document.createElement('b');
-        nm.textContent = name;
-        const ds = document.createElement('span');
-        ds.textContent = blurb;
-        txt.append(nm, ds);
-        b.append(txt);
-        return b;
-      };
       landActs.append(
-        mk('route', '回这条航线', '起飞并汇入巡游航线'),
-        mk('sky', '升空俯瞰', '起飞后拉到最高空悬停，随时接管'),
+        mkLandAct('route', '回这条航线', '起飞并汇入巡游航线'),
+        mkLandAct('sky', '升空俯瞰', '起飞后拉到最高空悬停，随时接管'),
       );
+    }
+    // 空中态动作组：「回到原位」= 落回升空前的那块地面。忘了自己在哪个
+    // 世界上空也不会选错——原位就是起飞前刚落过的地方。没从地面起飞过
+    // （开场巡航 / 跳转过来）不显示。
+    const landBack = landPanel ? document.createElement('div') : null;
+    if (landBack) {
+      landBack.className = 'land-acts';
+      landBack.append(mkLandAct('back', '回到原位', '落回起飞前的那块地面，肯定不会错'));
     }
     // 打开面板时按相位换标题 / 增删动作组：空中「降落到」，地面「起飞到」。
     const syncLandPanel = () => {
@@ -6874,6 +6920,12 @@ boot(
       } else if (!ground && landActs?.isConnected) {
         landActs.remove();
       }
+      const showBack = !ground && !!skyFromGround;
+      if (showBack && landBack && !landBack.isConnected) {
+        landPanel.insertBefore(landBack, head ? head.nextSibling : landPanel.firstChild);
+      } else if (!showBack && landBack?.isConnected) {
+        landBack.remove();
+      }
     };
     landPanel?.addEventListener('click', (e) => {
       const b = e.target.closest('[data-pad], [data-place], [data-act]');
@@ -6882,6 +6934,11 @@ boot(
       // 地面动作项：回航线 / 升空俯瞰
       if (b.dataset.act === 'route') { toggleRest(); return; }
       if (b.dataset.act === 'sky') { skyAfterTakeoff = true; toggleRest(); return; }
+      // 空中动作项：回到原位（升空前的落点，机头朝向一并还原）
+      if (b.dataset.act === 'back') {
+        beginLanding('回到原位', 'castle', { inPlace: true, at: skyFromGround });
+        return;
+      }
       // 地面点目的地 = 「起飞直接去」：复用 jumpToPlace 的传送 + 缓降，
       // pad（城堡/庄园）与地标同一套（castle/estate 也在 places 里）。
       if (restPhase === 'ground') {
@@ -7378,6 +7435,8 @@ boot(
     // 的采样点（水面 / 城堡屋顶不行），再走就地进场；挑不到这样的点时才退回
     // 原逻辑（只摆位），至少镜头朝向还是对的。
     const jumpToPlace = (place) => {
+      // 传送去别处后「原位」不再成立：空中「回到原位」跟着作废。
+      skyFromGround = null;
       const dryOpen = (x, z) => world.heightAt(x, z) >= -1 && castleTopAt(x, z) < -1e8;
       const canDrop = (x, z, tx, tz) => {
         if (!dryOpen(x, z)) return false;
