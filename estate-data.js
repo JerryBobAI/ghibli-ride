@@ -243,6 +243,45 @@ export const FRUIT_TREES = Object.freeze([
 ]);
 export const WATER_TOWER = Object.freeze({ x: 66, y: 110, r: 3, top: ESTATE_Y + 10.5 });
 
+// 狗舍角：东墙外裙边上的农家一角——木狗屋、乡村小屋、绿荫树、门前雏菊。
+// 「院子外面」：不占院内任何可走面，正对院子东缘，从井/长椅那边越过墙就能看见
+// 树冠与红瓦顶；也避开了北面大门台阶走廊（x 52~58, y −5~0）与 vehicle-gate。
+// 整组贴 SKIRT 平带（最远角距轮廓 23.8m < flat 26m），脚下永远是 68.8 的平地。
+// 几何在 estate.js（独立 Group + CanvasTexture，不进顶点色批次；随机走固定
+// seed 的 mulberry32，不碰 erng）；走路阻挡读 OBSTACLES，飞行净空读
+// estateTopAtSite——两处都从这份参数推导，别在几何里另抄一份坐标。
+export const DOGHOUSE = Object.freeze({
+  cx: 121, cy: 57,                    // 组中心（site 坐标）；rotY = -PI/2，正面朝西（院墙）
+  // 乡村小屋：本体 9.6×7.2 + 檐口出挑，自转 -0.26 后的 site 轴包围盒。
+  // 顶 = 裙边顶面 + 墙 5.4 + 屋脊 2.8（小屋站在裙边上，不是院面 70）。
+  cottage: Object.freeze({ x0: 124.4, y0: 53.4, x1: 136.0, y1: 66.2, top: SKIRT.top + 8.2 }),
+  // 狗屋：本体 2.55×2.8、自转 -0.45，包成圆最省事（脊顶 3.24m + 余量）。
+  dog: Object.freeze({ x: 121.4, y: 61.1, r: 2.3, top: SKIRT.top + 3.4 }),
+  // 绿荫树：只有树干挡人（冠在头顶，与 FRUIT_TREES 同口径、按冠幅放大）。
+  tree: Object.freeze({ x: 125.5, y: 50.6, r: 0.9 }),
+  // 泰迪狗（狗屋门洞前，组局部坐标）：x/z 落在门前踏石旁的空地上（雏菊
+  // 撮 2.15~3.6 / 0.1~1.75 的西南侧）；facing 面向（+X 为正面，-PI/4 转
+  // 西南——狗屋门朝西北，狗守在门口望着墙外来客的方向），由 estate-dog.js
+  // 的状态机接管（行走/吃喝都会自己转向）；s 缩放（原狗约 2.6m 高，0.55
+  // 倍≈1.4m，和 2m 狗屋比例相称）。狗不进 OBSTACLES——狗屋圆障碍
+  // （心 121.4,61.1 r 2.3）罩不到它站的格子，玩家能走到它跟前。
+  // bowls：狗粮盆/水盆（组局部坐标，狗舍角建模里放），狗会走去吃/喝。
+  // 都避开雏菊撮（x<2.15 或 z>1.75）与狗屋本体。
+  poodle: Object.freeze({
+    x: 2.4, z: 2.3, facing: -Math.PI / 4, s: 0.55,
+    bowls: Object.freeze({
+      food: Object.freeze({ x: 1.35, z: 3.3 }),
+      water: Object.freeze({ x: 2.15, z: 3.75 }),
+    }),
+  }),
+  // 程序树排除圈（世界坐标，siteToWorld(121, 57) 为心）：撒树/树篱经过
+  // 狗舍角时整棵丢弃。判据放 putTree 的 rng 抽取之后，不动主随机序列。
+  clear: (() => {
+    const p = siteToWorld(121, 57);
+    return Object.freeze({ x: p.x, z: p.z, r: 17 });
+  })(),
+});
+
 export const OPENINGS = Object.freeze({
   'main-gate': Object.freeze({ x0: 52, y0: -2, x1: 58, y1: 2 }),
   'service-gate': Object.freeze({ x0: -2, y0: 126, x1: 2, y1: 132 }),
@@ -267,6 +306,16 @@ export const OBSTACLES = Object.freeze([
     type: 'rect', x0: b.x - 1.2, y0: b.y - 0.5, x1: b.x + 1.2, y1: b.y + 0.5,
   })),
   ...FRUIT_TREES.map(([x, y]) => Object.freeze({ type: 'circle', x, y, r: 0.55 })),
+  // 狗舍角（东墙外裙边）：小屋/狗屋/树干。墙外原本不设障（estateBlocked
+  // 的轮廓 +3m 边界），随狗舍角一起扩到 +27m——OBSTACLES 没数据的墙外
+  // 区域行为不变，只是多过两三个矩形/圆判断。
+  Object.freeze({
+    type: 'rect',
+    x0: DOGHOUSE.cottage.x0, y0: DOGHOUSE.cottage.y0,
+    x1: DOGHOUSE.cottage.x1, y1: DOGHOUSE.cottage.y1,
+  }),
+  Object.freeze({ type: 'circle', x: DOGHOUSE.dog.x, y: DOGHOUSE.dog.y, r: DOGHOUSE.dog.r }),
+  Object.freeze({ type: 'circle', x: DOGHOUSE.tree.x, y: DOGHOUSE.tree.y, r: DOGHOUSE.tree.r }),
   // 琴房书桌：矩形障碍，外沿留 0.25 肩宽容差（同建筑墙带的口径）
   Object.freeze({
     type: 'rect',
@@ -286,6 +335,15 @@ export function estateTopAtSite(lx, ly) {
   const dy = ly - WATER_TOWER.y;
   const rr = WATER_TOWER.r + 0.6;
   if (dx * dx + dy * dy <= rr * rr && WATER_TOWER.top > top) top = WATER_TOWER.top;
+  // 狗舍角（东墙外裙边）：小屋人字顶 + 狗屋脊。castleTopAt 把 estate.topAt
+  // 并成「脚下最高实体」的唯一口径，墙外这组实体不进来的话，低空掠过会
+  // 直接穿进小屋顶。
+  const c = DOGHOUSE.cottage;
+  if (lx >= c.x0 && lx <= c.x1 && ly >= c.y0 && ly <= c.y1 && c.top > top) top = c.top;
+  const ddx = lx - DOGHOUSE.dog.x;
+  const ddy = ly - DOGHOUSE.dog.y;
+  if (ddx * ddx + ddy * ddy <= DOGHOUSE.dog.r * DOGHOUSE.dog.r
+    && DOGHOUSE.dog.top > top) top = DOGHOUSE.dog.top;
   return top;
 }
 
@@ -348,7 +406,9 @@ export function estateBlocked(x, z) {
   const p = worldToSite(x, z);
   const lx = p.x;
   const ly = p.y;
-  if (lx < -3 || lx > SITE.w + 3 || ly < -13 || ly > SITE.d + 3) return false;
+  // 东界 +27：狗舍角在墙外 6~26m（OBSTACLES 里有它的三条数据），不扩界
+  // 的话绕墙散步会直接穿过小屋。没有障碍数据的墙外区域照旧放行。
+  if (lx < -3 || lx > SITE.w + 27 || ly < -13 || ly > SITE.d + 3) return false;
 
   for (const b of BUILDINGS) {
     // 轮廓外沿只留 0.25（原来是 0.5）：0.5 的容差让墙外 0.5m 那圈也归

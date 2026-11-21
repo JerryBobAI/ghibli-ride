@@ -269,6 +269,17 @@
 <audio id="bgm-sea" loop preload="none">
   <source src="./assets/audio/11-sea-shallows.m4a?v=1" type="audio/mp4">
 </audio>
+<!-- 狗舍角泰迪狗的三个音效：点击=汪汪、吃狗粮=咀嚼脆响、喝水=舌头舔水。
+     短促单源 WAV（全浏览器兼容，不用 m4a/ogg 双源）。js 侧播放在 estate-dog。 -->
+<audio id="sfx-poodle-bark" preload="none">
+  <source src="./assets/audio/poodle-bark.wav?v=1" type="audio/wav">
+</audio>
+<audio id="sfx-poodle-eat" preload="none">
+  <source src="./assets/audio/poodle-eat.wav?v=1" type="audio/wav">
+</audio>
+<audio id="sfx-poodle-drink" preload="none">
+  <source src="./assets/audio/poodle-drink.wav?v=1" type="audio/wav">
+</audio>
 <div class="hud hud-title">
   <div class="idx">GHIBLI RIDE OVER THE CASTLE</div>
   <h1>飞越吉卜力城堡</h1>
@@ -2202,7 +2213,7 @@ body.is-underwater .climate-panel { display: none !important; }
 </script>
 <!-- 版本号必须随 main.js 改动一起递增：python -m http.server 只发 Last-Modified，
      Chrome 对 ES module 会走启发式缓存，改了 JS 而 URL 不变时浏览器可能直接吃旧文件 -->
-<script type="module" src="./main.js?v=20261194"></script>
+<script type="module" src="./main.js?v=20261195"></script>
 <script type="module">
 // 实验用：带 ?pose=music（或 estate-cam.js 里的其它机位）打开就直接站到那儿。
 // 世界是异步搭出来的，所以要等 __world.estate 就位再把机位脚本拉进来。
