@@ -3992,6 +3992,9 @@ boot(
       // toon 把褶子的明暗抹平之后，这是布还能读出「垂」的唯一办法
       skirt: toonC(0x4f6f9f, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020, vertexColors: true }),
       skirtD: toonC(0x3b5680, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
+      // 裤装造型（丸子/背带款）的下装：织纹同裙子，色相留给 RIDER_LOOKS 定
+      pants: toonC(0x8a6ec4, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
+      pantsD: toonC(0x745aae, { map: weaveTex, bumpMap: weaveTex, bumpScale: 0.020 }),
       // 肤色要比鸟身（0xf0ddba 奶油）深且粉一档：同明度同色相时，
       // 近景里手和胳膊直接读成鸟的羽毛，人兽粘成一块。
       skin: toonC(0xf0be95),
@@ -4025,7 +4028,7 @@ boot(
     // 所以这里不列它们——列了也只是给一个没挂到网格上的材质打补丁。
     for (const m of [
       MB.body, MB.beak, MB.leg, MB.crest,
-      MR.sweater, MR.sweaterD, MR.skirt, MR.skirtD, MR.skin,
+      MR.sweater, MR.sweaterD, MR.skirt, MR.skirtD, MR.pants, MR.pantsD, MR.skin,
       MR.tie, MR.mouth, MR.scarf, MR.boot,
     ]) addBackRim(m, 1.0);
     addBackRim(MR.hair, 0.55);
@@ -4059,6 +4062,10 @@ boot(
     // 不是 rider 的子节点。下鸟时 rider 搬走，围巾留在原地会浮在鸟背上，
     // 所以人在地上时直接收起来——3.5m 的飘带在一个人身上也没法复用。
     let scarfMesh = null;
+    // 造型切换的显隐句柄：三套发型组 / 裤装 / 背带 / 裙。构建块里建好后
+    // 赋进来——applyRiderLook 在构建块外，直接引用块内 const 会 ReferenceError
+    // （boot 中途炸、__demo 不挂、页面停在已启动黑屏，2026-11-21 实锤）。
+    let riderLookParts = null;
     {
       // 肩到腰压一道顶点色（腰 0.90）：追尾机位里后背是最大的一块浅色面，
       // 压出上亮下沉的走向，这块面才有「布裹着身体往下坠」的意思，
@@ -4202,6 +4209,13 @@ boot(
       // （第一版两束都朝前甩到鸟脖子上），显式给方向向量一次就对。
       const tails = [];
       const TAIL_UP = new THREE.Vector3(0, 1, 0);
+      // 三套发型的分组：切换形象时按 RIDER_LOOKS[i].model 整组显隐。
+      // 马尾组原有的 mount 直接挂 rider——挪进 tailsG 只改挂载，句柄引用不变。
+      const tailsG = new THREE.Group();
+      const bunsG = new THREE.Group();
+      const wigsG = new THREE.Group();
+      const wigs = [];   // 披肩发束：{mesh, phase}，和马尾一样进飞行摆动
+      rider.add(tailsG, bunsG, wigsG);
       for (const sx of [-1, 1]) {
         const mount = new THREE.Group();
         mount.position.set(0.70 * sx, 2.52, -0.08);
@@ -4242,12 +4256,69 @@ boot(
         const tail = part(tailGeo, MR.hair, 0.035);
         tail.position.y = 0.575;
         inner.add(tail);
-        rider.add(mount);
+        tailsG.add(mount);
         mount.userData.headZ = mount.position.z; headParts.push(mount);
         tails.push({ mesh: inner, phase: sx > 0 ? 0 : 1.7 });
         riderLimbs.tails.push({ mount, rideQ: mount.quaternion.clone(), standQ });
       }
-      hairStrandsRef = tails;
+
+      // 丸子头（kenney female-b 参考）：头顶双丸子 + 后脑蓬发 + 一条发带。
+      // 全部静态件挂 headParts，站姿收颈跟着动；不进摆动数组——丸子是刚性髻。
+      for (const sx of [-1, 1]) {
+        const bun = part(new THREE.SphereGeometry(0.26, 18, 14), MR.hair, 0.035);
+        bun.position.set(0.40 * sx, HEAD_Y + 0.50, HEAD_Z - 0.02);
+        bun.userData.headZ = bun.position.z; bunsG.add(bun); headParts.push(bun);
+      }
+      {
+        const bunBack = part(new THREE.SphereGeometry(0.56, 22, 16), MR.hair, 0.035);
+        bunBack.position.set(0, HEAD_Y + 0.10, HEAD_Z + 0.40);
+        bunBack.scale.set(1.12, 0.82, 0.95);
+        bunBack.userData.headZ = bunBack.position.z; bunsG.add(bunBack); headParts.push(bunBack);
+        // 发带：XY 平面的上半弧，横过头顶不挡脸；半径 0.72 恰好趴在发壳（0.735）外
+        const band = part(new THREE.TorusGeometry(0.72, 0.045, 6, 24, Math.PI), MR.tie, 0.03);
+        band.position.set(0, HEAD_Y + 0.04, HEAD_Z);
+        band.userData.headZ = band.position.z; bunsG.add(band); headParts.push(band);
+      }
+      rider.add(bunsG);
+
+      // 披肩长发（kenney female-f 参考）：耳后两束垂发 + 后脑一大团。
+      // 束用马尾同款「mount 定方向 + inner 摆动」结构，进 hairStrandsRef
+      // 一起吃风；方向一次定死（自然垂下、微往外后），不参与骑/站切换——
+      // 束长只到肩，骑姿离垫面还有距离，不会插进鸟背。
+      for (const sx of [-1, 1]) {
+        const mount = new THREE.Group();
+        mount.position.set(0.60 * sx, HEAD_Y + 0.02, HEAD_Z + 0.16);
+        const dir = new THREE.Vector3(sx * 0.10, -0.92, 0.36).normalize();
+        mount.quaternion.setFromUnitVectors(TAIL_UP, dir);
+        const inner = new THREE.Group();
+        mount.add(inner);
+        const wigGeo = new THREE.CylinderGeometry(0.105, 0.185, 0.78, 20, 1);
+        {
+          const tp = wigGeo.attributes.position;
+          for (let i = 0; i < tp.count; i++) {
+            const x = tp.getX(i), y = tp.getY(i), z = tp.getZ(i);
+            const rr = Math.hypot(x, z);
+            if (rr < 1e-4) continue;
+            const ang = Math.atan2(z, x);
+            const wide = THREE.MathUtils.clamp((0.39 - y) / 0.78 + 0.5, 0, 1);
+            const k = 1 + 0.075 * wide * Math.cos(ang * 5 + 0.4);
+            tp.setXYZ(i, x * k, y, z * k);
+          }
+          wigGeo.computeVertexNormals();
+        }
+        const wig = part(wigGeo, MR.hair, 0.035);
+        wig.position.y = 0.39;
+        inner.add(wig);
+        wigsG.add(mount);
+        mount.userData.headZ = mount.position.z; headParts.push(mount);
+        wigs.push({ mesh: inner, phase: sx > 0 ? 0.9 : 2.6 });
+      }
+      {
+        const wigBack = part(new THREE.SphereGeometry(0.60, 22, 16), MR.hair, 0.035);
+        wigBack.position.set(0, HEAD_Y - 0.02, HEAD_Z + 0.34);
+        wigBack.userData.headZ = wigBack.position.z; wigsG.add(wigBack); headParts.push(wigBack);
+      }
+      hairStrandsRef = tails.concat(wigs);
 
       // 脸：两眼 + 高光 + 嘴。直径 1.36 的头在画面上只有二三十像素，
       // 能读出来的只有「两个深色点」和「它们下面的深色点」——这就够了，
@@ -4314,6 +4385,10 @@ boot(
       // 腿：跨在鸟背两侧往下垂。腿和靴子挂在**髋关节组**里，走路时整条腿
       // 绕髋前后摆；直接转胶囊本身只能绕它的中心转，上下两截反向甩，读成剪刀。
       // 髋在 (0.62s, 0.42)，腿/靴的本地偏移按「绕髋转 0.40 之后落回原位」反推。
+      // 裤装造型（丸子/背带）的裤管比腿胶囊粗半档包在外面、束口筒收在脚踝，
+      // 同挂 legG——腿怎么摆裤怎么摆，姿态系统零改动；裙装时整组隐形。
+      const pantsG = new THREE.Group();
+      const pantLegParts = [];
       for (const s of [-1, 1]) {
         const legG = new THREE.Group();
         legG.position.set(0.62 * s, 0.42, 0.02);
@@ -4322,6 +4397,14 @@ boot(
         const leg = part(new THREE.CapsuleGeometry(0.21, 1.08, 6, 14), MR.skirtD, 0.04);
         leg.position.set(-0.16 * s, -0.48, 0);
         legG.add(leg);
+        const pant = part(new THREE.CapsuleGeometry(0.235, 1.02, 6, 14), MR.pants, 0.04);
+        pant.position.set(-0.16 * s, -0.46, 0);
+        legG.add(pant);
+        pantLegParts.push(pant);
+        const cuff = part(new THREE.CylinderGeometry(0.20, 0.245, 0.22, 14), MR.pantsD, 0.03);
+        cuff.position.set(-0.16 * s, -1.14, 0);
+        legG.add(cuff);
+        pantLegParts.push(cuff);
         const boot = part(new THREE.SphereGeometry(0.27, 12, 10), MR.boot, 0.035);
         boot.position.set(-0.22 * s, -1.25, 0.05);
         boot.scale.set(1.0, 0.86, 1.18);
@@ -4330,6 +4413,36 @@ boot(
         riderLimbs.legs.push(legG);
         riderLimbs.boots.push(boot);
       }
+      // 裤臀：一小节接在毛衣底下的筒，把两条裤管的根部连成一片，
+      // 不然裆部镂空能看穿到鸟背。斜度跟躯干一致（0.20）。
+      {
+        const pantHip = part(new THREE.CylinderGeometry(0.84, 0.88, 0.34, 24), MR.pants, 0.04);
+        pantHip.position.set(0, 0.33, -0.02);
+        pantHip.rotation.x = 0.20;
+        pantsG.add(pantHip);
+      }
+      rider.add(pantsG);
+
+      // 背带 + 胸兜（kenney female-f 参考）：两条斜肩带贴在毛衣前面，
+      // 一只方兜压在胸口——tie 材质（辅件色），背带款时才显形。
+      const strapsG = new THREE.Group();
+      for (const sx of [-1, 1]) {
+        const strap = part(new THREE.CapsuleGeometry(0.075, 0.40, 4, 10), MR.tie, 0.03);
+        strap.scale.z = 0.55;
+        strap.position.set(0.27 * sx, 1.52, -0.62);
+        strap.rotation.x = 0.20;
+        strap.rotation.z = -0.22 * sx;
+        strapsG.add(strap);
+      }
+      {
+        const pouch = part(new THREE.BoxGeometry(0.34, 0.30, 0.12), MR.tie, 0.03);
+        pouch.position.set(0, 1.26, -0.66);
+        pouch.rotation.x = 0.20;
+        strapsG.add(pouch);
+      }
+      rider.add(strapsG);
+      // 全部造型部件建完，把显隐句柄交给块外的 applyRiderLook
+      riderLookParts = { tailsG, bunsG, wigsG, strapsG, pantsG, pantLegParts, skirt };
 
       // 骑姿 / 站姿两套基准。骑姿是建模原位（腿外张 0.40 跨在鸟背两侧、
       // 手臂前压 -1.02 按在羽毛上）；站姿收腿垂手。k 在 0..1 之间给中间值，
@@ -4480,13 +4593,15 @@ boot(
     // 只换色不换形：材质从 MR 克隆改色——针织/发丝贴图、渐变坡、逆光镶边
     // （onBeforeCompile 注入，clone 会带走）全都继承，骑姿/裙摆那些动画句柄
     // 零风险。马尾长度是每个形象的第二个特征，缩 mount 即可，发圈跟着缩。
+    // 三套「整体造型」（用户从 kenney chibi 候选里挑的 b + f，马尾是原版保底）：
+    // model 决定发型三选一（bun 双丸子 / dungaree 披肩+背带 / dress 双马尾+裙）
+    // 和下装二选一（裤 / 裙），色值按参考模型的贴图色相配。
     const RIDER_LOOKS = [
-      { name: '豆蔻', tail: 1.0,  hair: 0x3d322d, sweater: 0xf2dfc8, sweaterD: 0xe8d3b4, skirt: 0x4f6f9f, skirtD: 0x3b5680, scarf: 0xb04a36, tie: 0xb5503a },
-      { name: '茜茜', tail: 0.62, hair: 0x2f2537, sweater: 0xe9e4f2, sweaterD: 0xd9d2e8, skirt: 0x5a4a7c, skirtD: 0x473a63, scarf: 0xd4544a, tie: 0xd4544a },
-      { name: '青麦', tail: 0.82, hair: 0x8a6845, sweater: 0xf6efdd, sweaterD: 0xece2c9, skirt: 0x5f8a5a, skirtD: 0x4c7248, scarf: 0xd9a53c, tie: 0xd9a53c },
-      { name: '海铃', tail: 1.18, hair: 0x5b4636, sweater: 0xdcefe9, sweaterD: 0xcbe3db, skirt: 0x3f7f8c, skirtD: 0x326873, scarf: 0xdf9f9e, tie: 0xdf9f9e },
+      { name: '丸子', model: 'bun',      tail: 1.0, hair: 0xc96a42, sweater: 0xf0b23e, sweaterD: 0xdda02f, pants: 0x8a6ec4, pantsD: 0x745aae, skirt: 0x4f6f9f, skirtD: 0x3b5680, scarf: 0xd4544a, tie: 0xf0b23e, boot: 0x35333a },
+      { name: '背带', model: 'dungaree', tail: 1.0, hair: 0xc96a42, sweater: 0x40404a, sweaterD: 0x34343d, pants: 0x5b7fc7, pantsD: 0x4d6db2, skirt: 0x4f6f9f, skirtD: 0x3b5680, scarf: 0xb04a36, tie: 0xf0b23e, boot: 0x8a6ec4 },
+      { name: '马尾', model: 'dress',    tail: 1.0, hair: 0x3d322d, sweater: 0xf2dfc8, sweaterD: 0xe8d3b4, pants: 0x8a6ec4, pantsD: 0x745aae, skirt: 0x4f6f9f, skirtD: 0x3b5680, scarf: 0xb04a36, tie: 0xb5503a, boot: 0x6b4a34 },
     ];
-    const RIDER_LOOK_KEYS = ['hair', 'sweater', 'sweaterD', 'skirt', 'skirtD', 'scarf', 'tie'];
+    const RIDER_LOOK_KEYS = ['hair', 'sweater', 'sweaterD', 'pants', 'pantsD', 'skirt', 'skirtD', 'scarf', 'tie', 'boot'];
     let riderLookIdx = 0;
     const riderLookMats = new Map(); // idx → { hair: mat, sweater: mat, ... }（懒构建）
     const riderLookMatsFor = (i) => {
@@ -4520,6 +4635,20 @@ boot(
       });
       if (scarfMesh && mats.scarf) scarfMesh.material = mats.scarf;
       for (const t of riderLimbs.tails) t.mount.scale.setScalar(v.tail);
+      // 造型切换：发型三选一、下装二选一、背带只属于背带款。
+      // 材质对隐形部件照样换好——切形象时所有 matKey 材质都是当次的，
+      // 显隐只管「哪个造型的几何露出来」。
+      const P = riderLookParts;
+      if (P) {
+        const dress = v.model === 'dress';
+        P.tailsG.visible = dress;
+        P.bunsG.visible = v.model === 'bun';
+        P.wigsG.visible = v.model === 'dungaree';
+        P.strapsG.visible = v.model === 'dungaree';
+        P.pantsG.visible = !dress;
+        for (const p of P.pantLegParts) p.visible = !dress;
+        P.skirt.visible = dress;
+      }
       riderLookIdx = idx;
       return v.name;
     };
@@ -4535,7 +4664,10 @@ boot(
       list: () => RIDER_LOOKS.map((v) => v.name),
       colors: (i) => {
         const h = (n) => n.toString(16).padStart(6, '0');
-        return { hair: h(RIDER_LOOKS[i].hair), skirt: h(RIDER_LOOKS[i].skirt) };
+        const l = RIDER_LOOKS[i];
+        // 色点第二拍取「下装主色」：裙装给裙色，裤装给裤色——按钮上的
+        // 两个色块要和人物身上真实看得到的两块布对应
+        return { hair: h(l.hair), skirt: h(l.model === 'dress' ? l.skirt : l.pants) };
       },
       get: () => riderLookIdx,
     };
@@ -5636,6 +5768,18 @@ boot(
     // 地面追尾机位的方位：null = 还没接上（每次进入 ground 复位，见 setRest）。
     // 停着时用固定机位 azG；玩家一走路它就绕到行走方向背后（见相机段）。
     let groundCamAz = null;
+    // QA 把手：探针让步行态的人物原地转身（形象正面自检用）。站着不动时
+    // groundCamAz 不追尾、机位不跟着转——人转过去了，镜头还看着他背后，
+    // 正脸就进画了。getter 惰性返回拨杆函数：声明处挂上，访问时早已声明。
+    Object.defineProperty(window, '__riderTurn', {
+      get() {
+        return (d) => {
+          groundWalkYaw = Math.atan2(Math.sin(groundWalkYaw + (d * Math.PI) / 180),
+            Math.cos(groundWalkYaw + (d * Math.PI) / 180));
+          return Math.round(groundWalkYaw * 57.3);
+        };
+      },
+    });
     // 自动走过去上鸟：玩家点了「上鸟」但站在 MOUNT_REACH 外时记下鸟的位置，
     // 走路积分接管方向，走到跟前自动完成（不用他自己挪过去）。
     let autoMountTarget = null;
