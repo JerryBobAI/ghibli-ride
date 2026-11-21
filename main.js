@@ -1988,6 +1988,9 @@ boot(
       return a.length === 3 && a.every((n) => Number.isFinite(n) && n > 0) ? a : null;
     })();
     function addCharTint(mat) {
+      // 防重复：同一材质可能既被懒构建的路径登记（骑手形象变体）、又被建好后的
+      // 全树遍历登记——重复登记结果一样，但每帧会白算几遍。
+      if (charTintMats.some((it) => it.mat === mat)) return;
       charTintMats.push({ mat, base: mat.color.clone() });
     }
     function applyCharTint(mul) {
@@ -4470,6 +4473,75 @@ boot(
       };
       updateScarf(0);
     }
+
+    // ── 主人翁形象：四套配色 + 马尾长度，设置 → 视角页里切换 ─────────
+    // 豆蔻=原版；茜茜=魔女风（黑紫发短马尾、亮红围巾）；青麦=田园风（栗发、
+    // 草绿裙、麦黄围巾）；海铃=海洋风（深栗发长马尾、海蓝裙、樱粉围巾）。
+    // 只换色不换形：材质从 MR 克隆改色——针织/发丝贴图、渐变坡、逆光镶边
+    // （onBeforeCompile 注入，clone 会带走）全都继承，骑姿/裙摆那些动画句柄
+    // 零风险。马尾长度是每个形象的第二个特征，缩 mount 即可，发圈跟着缩。
+    const RIDER_LOOKS = [
+      { name: '豆蔻', tail: 1.0,  hair: 0x3d322d, sweater: 0xf2dfc8, sweaterD: 0xe8d3b4, skirt: 0x4f6f9f, skirtD: 0x3b5680, scarf: 0xb04a36, tie: 0xb5503a },
+      { name: '茜茜', tail: 0.62, hair: 0x2f2537, sweater: 0xe9e4f2, sweaterD: 0xd9d2e8, skirt: 0x5a4a7c, skirtD: 0x473a63, scarf: 0xd4544a, tie: 0xd4544a },
+      { name: '青麦', tail: 0.82, hair: 0x8a6845, sweater: 0xf6efdd, sweaterD: 0xece2c9, skirt: 0x5f8a5a, skirtD: 0x4c7248, scarf: 0xd9a53c, tie: 0xd9a53c },
+      { name: '海铃', tail: 1.18, hair: 0x5b4636, sweater: 0xdcefe9, sweaterD: 0xcbe3db, skirt: 0x3f7f8c, skirtD: 0x326873, scarf: 0xdf9f9e, tie: 0xdf9f9e },
+    ];
+    const RIDER_LOOK_KEYS = ['hair', 'sweater', 'sweaterD', 'skirt', 'skirtD', 'scarf', 'tie'];
+    let riderLookIdx = 0;
+    const riderLookMats = new Map(); // idx → { hair: mat, sweater: mat, ... }（懒构建）
+    const riderLookMatsFor = (i) => {
+      let m = riderLookMats.get(i);
+      if (m) return m;
+      m = {};
+      for (const k of RIDER_LOOK_KEYS) {
+        const mat = MR[k].clone();
+        mat.color.setHex(RIDER_LOOKS[i][k]); // 先设变体色再登记：季节色偏的 base 要记这个
+        addCharTint(mat);
+        m[k] = mat;
+      }
+      riderLookMats.set(i, m);
+      return m;
+    };
+    // 网格 → MR 键反查（一次）：切形象时按键换材质。没键的（眼睛/腮红这些
+    // Basic 材质）不动；围巾不在 rider 子树上（挂在鸟身上），单独标。
+    {
+      const keyOf = new Map(Object.entries(MR).map(([k, m]) => [m, k]));
+      rider.traverse((o) => {
+        if (o.isMesh && keyOf.has(o.material)) o.userData.matKey = keyOf.get(o.material);
+      });
+      if (scarfMesh) scarfMesh.userData.matKey = 'scarf';
+    }
+    const applyRiderLook = (i) => {
+      const idx = ((i % RIDER_LOOKS.length) + RIDER_LOOKS.length) % RIDER_LOOKS.length;
+      const v = RIDER_LOOKS[idx];
+      const mats = riderLookMatsFor(idx);
+      rider.traverse((o) => {
+        if (o.isMesh && o.userData.matKey && mats[o.userData.matKey]) o.material = mats[o.userData.matKey];
+      });
+      if (scarfMesh && mats.scarf) scarfMesh.material = mats.scarf;
+      for (const t of riderLimbs.tails) t.mount.scale.setScalar(v.tail);
+      riderLookIdx = idx;
+      return v.name;
+    };
+    // 记住的形象：建模完立即应用（在下面季节色偏遍历之前，克隆体正好被
+    // 遍历登记，base 记的就是变体色）。设置 UI 在外层作用域，走 window 把手。
+    {
+      let saved = 0;
+      try { saved = (parseInt(localStorage.getItem('ghibli-ride:rider-look'), 10) || 0) % RIDER_LOOKS.length; } catch { }
+      applyRiderLook(saved);
+    }
+    window.__riderLook = {
+      apply: applyRiderLook,
+      list: () => RIDER_LOOKS.map((v) => v.name),
+      colors: (i) => {
+        const h = (n) => n.toString(16).padStart(6, '0');
+        return { hair: h(RIDER_LOOKS[i].hair), skirt: h(RIDER_LOOKS[i].skirt) };
+      },
+      get: () => riderLookIdx,
+    };
+    // 设置模块在 module 顶层、早于 boot 回调执行，读不到上面的把手——
+    // 挂好就喊一声，那边先查再听，两边谁先谁后都能接上。
+    window.dispatchEvent(new CustomEvent('ride:riderlook'));
 
     // 主角不吃 shadowmap：4096² 盖 ±1300 ≈ 63cm/texel，对 ~2m 高的主角
     // 只有 3 个 texel，PCF 半影糊满全身——整只泡在自己的自阴影半影里
@@ -11749,6 +11821,54 @@ boot(
   };
   for (const [k, el] of Object.entries(archiveTabs)) {
     el?.addEventListener('click', () => setArchiveTab(k));
+  }
+  // 主人翁形象（视角页最上一排）：四套配色 + 马尾长度，和机位预设同一套
+  // view-opt 按钮皮，色点是发色/裙色拼的渐变圆点，一眼认出谁是谁。切换走
+  // window 把手 __riderLook（controller 作用域里才有换材质的函数），选择写
+  // localStorage——键与 controller 里启动读取的那处一致，两边不要各改各的。
+  {
+    const pane = panes.view;
+    // 把手由 boot 回调里建骑手时挂上，晚于本模块执行——先查再听，谁先都接得上
+    const buildLook = () => {
+      const handle = window.__riderLook;
+      if (!handle || !pane) return;
+      const names = handle.list();
+      const kEl = document.createElement('div');
+      kEl.className = 'view-k';
+      kEl.textContent = '主人翁';
+      const opts = document.createElement('div');
+      opts.className = 'view-opts';
+      opts.setAttribute('role', 'group');
+      opts.setAttribute('aria-label', '主人翁形象');
+      const btns = names.map((name, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'view-opt';
+        b.dataset.look = String(i);
+        const c = handle.colors(i);
+        b.innerHTML = `<i aria-hidden="true" style="display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px;background:linear-gradient(135deg,#${c.hair} 50%,#${c.skirt} 50%)"></i>${name}`;
+        opts.append(b);
+        return b;
+      });
+      pane.prepend(opts);
+      pane.prepend(kEl);
+      const syncLook = () => {
+        const cur = handle.get();
+        for (const b of btns) b.classList.toggle('is-on', +b.dataset.look === cur);
+      };
+      for (const b of btns) {
+        b.addEventListener('click', () => {
+          handle.apply(+b.dataset.look);
+          try { localStorage.setItem('ghibli-ride:rider-look', b.dataset.look); } catch { }
+          syncLook();
+        });
+      }
+      syncLook();
+      // 面板每次打开都校一遍高亮：controller 启动也读了记忆值，两边不会漂
+      btn?.addEventListener('click', syncLook);
+    };
+    if (window.__riderLook) buildLook();
+    else window.addEventListener('ride:riderlook', buildLook, { once: true });
   }
   // 视角页的按钮：模式三档（跟随 / 第一视角 / 自由）+ 机位预设。点一下走
   // window 事件进机位控制器（那边才有 setFollow / setPov / viewYaw），
