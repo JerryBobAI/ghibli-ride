@@ -6438,6 +6438,7 @@ boot(
       // 盘旋 / 飞天中按降落：先退出接管，再按当前位置做进场航线。
       if (orbit) endOrbit();
       endSkyRide();
+      skyAfterTakeoff = false;   // 降落了，「升空俯瞰」不再挂账
       closeLandPanel?.();
       // 已经压到下降限位时，就地落脚，不再拉出去绕圈。
       // 判据是「最近 1.5s 内压到过限位」而不是当前高度：松手后 driveLift
@@ -6605,6 +6606,7 @@ boot(
       if (restPhase !== 'ascend' || ascendOrigin !== 'ground') return;
       if (orbit) endOrbit();
       refocusFollow();
+      skyAfterTakeoff = false;   // 起飞都取消了,「升空俯瞰」跟着作废
       // 落点、朝向、地面机位全部按台面来，和进场航线的收尾一致。
       // groundFree 必须清掉：它表示「落在草地上」，会切到草地那套行走/机位，
       // 台面上按草地走会直接穿进台座。
@@ -6637,6 +6639,9 @@ boot(
       else if (restPhase === 'ground') startTakeoff();
       else reverseRest();
     };
+    // 「起飞到」面板的「升空俯瞰」：起飞爬升段照旧（回航线汇入点），交接进
+    // 巡航的那一帧转投飞天——从汇入点继续拉升到最高空悬停，不进航线。
+    let skyAfterTakeoff = false;
     // ── 降落点选择 ──────────────────────────────────────────────
     // 只在「空中按降落」这一步需要选：落地/过渡中按钮是起飞/取消，
     // 直接走 toggleRest，不能弹个菜单把动作卡住。
@@ -6795,10 +6800,58 @@ boot(
     // 面板，一路默认落回城堡（实测「选庭院 → 取消 → 再按」复现）。
     const asksWhere = () => restPhase === 'air'
       || (restPhase === 'ascend' && ascendOrigin === 'descend');
+    // 「起飞到」面板（地面态）的两个动作项：回航线 = 现状起飞；升空俯瞰 =
+    // 起飞交接进巡航那一帧转投飞天。地标列表两态共用，地面语义是「起飞去」。
+    const landActs = landPanel ? document.createElement('div') : null;
+    if (landActs) {
+      landActs.className = 'land-acts';
+      const mk = (act, name, blurb) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'land-opt land-act';
+        b.dataset.act = act;
+        const txt = document.createElement('span');
+        txt.className = 'land-txt';
+        const nm = document.createElement('b');
+        nm.textContent = name;
+        const ds = document.createElement('span');
+        ds.textContent = blurb;
+        txt.append(nm, ds);
+        b.append(txt);
+        return b;
+      };
+      landActs.append(
+        mk('route', '回这条航线', '起飞并汇入巡游航线'),
+        mk('sky', '升空俯瞰', '起飞后拉到最高空悬停，随时接管'),
+      );
+    }
+    // 打开面板时按相位换标题 / 增删动作组：空中「降落到」，地面「起飞到」。
+    const syncLandPanel = () => {
+      if (!landPanel) return;
+      const ground = restPhase === 'ground';
+      const title = landPanel.querySelector('.help-head b');
+      if (title) title.textContent = ground ? '起飞到' : '降落到';
+      const head = landPanel.querySelector('.help-head');
+      if (ground && landActs && !landActs.isConnected) {
+        landPanel.insertBefore(landActs, head ? head.nextSibling : landPanel.firstChild);
+      } else if (!ground && landActs?.isConnected) {
+        landActs.remove();
+      }
+    };
     landPanel?.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-pad], [data-place]');
+      const b = e.target.closest('[data-pad], [data-place], [data-act]');
       if (!b) return;
       closeLandPanel();
+      // 地面动作项：回航线 / 升空俯瞰
+      if (b.dataset.act === 'route') { toggleRest(); return; }
+      if (b.dataset.act === 'sky') { skyAfterTakeoff = true; toggleRest(); return; }
+      // 地面点目的地 = 「起飞直接去」：复用 jumpToPlace 的传送 + 缓降，
+      // pad（城堡/庄园）与地标同一套（castle/estate 也在 places 里）。
+      if (restPhase === 'ground') {
+        const p = places.find((x) => x.id === (b.dataset.place || b.dataset.pad));
+        if (p) jumpToPlace(p);
+        return;
+      }
       if (!asksWhere()) return;
       // pad（城堡/庭院）走固定进场航线；其余地标跳到它的观赏环上就地落脚。
       if (b.dataset.place) {
@@ -6809,8 +6862,11 @@ boot(
       beginLanding('降落', b.dataset.pad);
     });
     landBtn?.addEventListener('click', () => {
-      if (!asksWhere()) { closeLandPanel(); toggleRest(); return; }
-      if (!landPanel) { startLand(); return; }
+      // 地面也弹面板（起飞到哪：回航线 / 升空 / 某个地标）；descend / ascend
+      // 过渡中仍然直接 toggleRest（取消 / 反向），不能弹菜单把动作卡住。
+      if (!asksWhere() && restPhase !== 'ground') { closeLandPanel(); toggleRest(); return; }
+      if (!landPanel) { if (asksWhere()) startLand(); else toggleRest(); return; }
+      syncLandPanel();
       landPanel.hidden = !landPanel.hidden;
       landBtn.setAttribute('aria-expanded', String(!landPanel.hidden));
     });
@@ -7321,6 +7377,10 @@ boot(
       // 观赏位（hover）：湖面/深谷这类不能落脚的地方，送到上空沿环巡游就
       // 是「到访」——鸟继续绕圈，玩家随时按键接管。不触发降落。
       if (place.hover) return true;
+      // 地面直达（「起飞到」面板）：restW 归零再进场。setRest('descend') 会把
+      // restWStart 记成当时的 restW——地面态它是 1（落地机位满格），不归零的
+      // 话整段进场都按「落地机位」摆镜头，起飞该有的空中机位全没了。
+      if (restPhase === 'ground') restW = 0;
       // 庄园有固定庭院落点，走它自己的进场；其余就地落脚。
       if (place.id === 'estate') beginLanding('降落', 'estate');
       else beginLanding('降落', 'castle', { inPlace: true });
@@ -10194,6 +10254,9 @@ boot(
         if (restK >= 1) {
           setRest('air', 1);
           restW = 0; legW = 0; foldW = 0;
+          // 「升空俯瞰」在交接这一帧转投飞天：此刻在航线汇入点上空，
+          // startSkyRide 从这里继续拉到最高空悬停（悬停中心按最近世界圆心）。
+          if (skyAfterTakeoff) { skyAfterTakeoff = false; startSkyRide(); }
           // 离地了就清掉就地落地那一套：下一次降落重新判定落点，
           // 别把上一处草地的坐标和机位朝向带进巡航。
           groundFree = false;
