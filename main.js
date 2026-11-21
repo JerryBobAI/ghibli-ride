@@ -6375,14 +6375,23 @@ boot(
       return _path.len;
     };
 
-    // 外圈世界「升空俯瞰」的垂直拉起：头顶两点一线，不走汇入切线——
-    // 那套「末段铺在切线上」的约束是给「并回航线」用的，这里没有航线可并。
-    // 途中那一点让 smoothpath 的中段不至于把直线抖出弧度。
+    // 外圈世界「升空俯瞰」的拉起：没有航线可并，但也不能直着蹿——纯垂直
+    // 路径的切线朝天，机头 90° 仰死，读作「被吊起来」（用户实测截图）。
+    // 沿机头方向的陡爬升：前半程仰角就扬到位，后半程压平——交接 startSkyRide
+    // 的 up 段起步是平飞姿态（两端归零），末段不平机头会甩一下。
     const buildVerticalTakeoff = () => {
       _routePts.length = 0;
       const from = bird.position.clone();
+      const head = _fwd.clone(); head.y = 0;
+      if (head.lengthSq() < 1e-5) head.set(-PERCH.fwd.x, 0, -PERCH.fwd.z);
+      if (head.lengthSq() < 1e-5) head.set(0, 0, 1);
+      head.normalize();
+      const run = 150, climb = 200;   // 峰值仰角 ~62°，末段 ~16°，看着是「拉起」不是「升空火箭」
+      _airPos.set(from.x + head.x * run, from.y + climb, from.z + head.z * run);
       _routePts.push(from.clone());
-      _routePts.push(new THREE.Vector3(from.x, from.y + 90, from.z));
+      _routePts.push(new THREE.Vector3(
+        from.x + head.x * run * 0.45, from.y + climb * 0.85,
+        from.z + head.z * run * 0.45));
       _routePts.push(_airPos.clone());
       _route.points = _routePts;
       _route.updateArcLengths();
@@ -6569,7 +6578,6 @@ boot(
       // 目标点就地取头顶 200m，近乎垂直拉起；交接进 startSkyRide 后悬停圆心
       // 本来就按最近世界选，脚下世界直接到顶。
       if (skyAfterTakeoff && inOuterWorld()) {
-        _airPos.set(bird.position.x, bird.position.y + 200, bird.position.z);
         restLen = buildVerticalTakeoff();
         ascendOrigin = 'ground';
         setRest('ascend', THREE.MathUtils.clamp(restLen / (TUNING.takeoffSpeed * 0.4), 5.5, 26));
