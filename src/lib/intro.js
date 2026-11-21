@@ -41,7 +41,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]
 ));
 
-export function createIntro({ routes = [], places = [], enabled = true, onFree, onRoute, onPlace } = {}) {
+export function createIntro({ routes = [], places = [], ver = 'dev', enabled = true, onFree, onRoute, onPlace } = {}) {
   const gate = document.getElementById('mode-gate');
   const list = document.getElementById('mg-list');
   const sub = document.getElementById('mg-sub');
@@ -79,6 +79,12 @@ export function createIntro({ routes = [], places = [], enabled = true, onFree, 
   const pickRoute = (route) => { close(); onRoute?.(route); };
   const pickPlace = (place) => { close(); onPlace?.(place); };
 
+  // 缩略图与「降落到」面板同源：航线图是起手第一眼（tools/route-thumbs.mjs
+  // 批量生成），地标图复用降落的到达第一眼（assets/landing/）。图缺失时
+  // onerror 藏掉，行退回纯文字不破版。
+  const thumb = (src) => `<img src="${esc(src)}?v=${esc(ver)}" alt="" loading="lazy"
+    onerror="this.style.display='none'">`;
+
   const showRoutes = () => {
     subMode = 'route';
     list.hidden = true;
@@ -87,9 +93,11 @@ export function createIntro({ routes = [], places = [], enabled = true, onFree, 
     sub.innerHTML = `<p class="mg-sub-k">选一条航线，从它的机位起手</p>
       <div class="mg-sub-list">${routes.map((r, i) => `
         <button class="mg-row" type="button" data-route="${esc(r.id)}">
-          <b>${esc(r.name)}</b>
-          <span>${esc(r.blurb)}</span>
-          <i>${esc(r.climateLabel || '')}</i>
+          ${thumb(`assets/routes/${esc(r.id)}.jpg`)}
+          <span class="mg-txt"><b>${esc(r.name)}</b>
+            <span>${esc(r.blurb)}</span>
+            <i>${esc(r.climateLabel || '')}</i>
+          </span>
         </button>`).join('')}</div>`;
     sub.querySelectorAll('[data-route]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -107,8 +115,10 @@ export function createIntro({ routes = [], places = [], enabled = true, onFree, 
     sub.innerHTML = `<p class="mg-sub-k">落在那附近，镜头正对它</p>
       <div class="mg-sub-list">${places.map((p) => `
         <button class="mg-row" type="button" data-place="${esc(p.id)}">
-          <b>${esc(p.label)}</b>
-          <span>${esc(p.blurb)}</span>
+          ${thumb(`assets/landing/${esc(p.id)}.jpg`)}
+          <span class="mg-txt"><b>${esc(p.label)}</b>
+            <span>${esc(p.blurb)}</span>
+          </span>
         </button>`).join('')}</div>`;
     sub.querySelectorAll('[data-place]').forEach((b) => {
       b.addEventListener('click', () => {
