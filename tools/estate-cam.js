@@ -53,6 +53,17 @@
     musicFloorTop: { eye: [17.6, 61.5], h: gy + 5.2, look: [17.6, 59], lh: gy + 0.6, fov: 55 },
     // 平铺侧看：从屋子北边贴着地面掠过去，查「是一层纸」会不会露馅
     musicFloorSide: { eye: [18.5, 65], h: gy + 1.7, look: [17.6, 59], lh: gy + 0.65, fov: 62 },
+    // 狗舍角（东墙外裙边）：站在墙外草坡看狗屋+小屋正面。h 以裙边顶
+    // （gy−1.2）为基准再抬 2m ≈ gy+0.8，别用院内口径否则浮在半空。
+    doghouse: { eye: [113.5, 48.5], h: gy + 0.8, look: [122.5, 60.5], lh: gy - 0.2, fov: 55 },
+    // 院内越墙视角：站在游戏厅东北侧院内草坪（避开 (80,46) 的院树），
+    // 视线 (90,42)→(124,58) 在游戏厅（y 52~64）北墙外沿擦过，越东墙看狗舍角。
+    doghouseOverWall: { eye: [90, 42], h: gy + 6, look: [124, 58], lh: gy + 1, fov: 55 },
+    // 俯瞰整个狗舍角 + 东墙：查组与墙、游戏厅的关系和排除圈里的植被空洞。
+    doghouseAerial: { eye: [98, 20], h: gy + 52, look: [125, 58], lh: gy, fov: 52 },
+    // 泰迪狗特写：站在狗脸延长线上迎面看（狗脸 site 西南 (-0.71,0.7)，
+    // 从狗位 (118.7,59.4) 沿脸向后退 5m）。h/lh 按裙边顶（gy−1.2）口径。
+    poodleNear: { eye: [115.2, 62.9], h: gy + 1.1, look: [118.7, 59.4], lh: gy - 0.35, fov: 40 },
   };
   const q = poses[pose] || poses.overview;
   const e = p(...q.eye);
@@ -66,5 +77,19 @@
     pose,
     calls: d.renderer.info.render.calls,
     tris: d.renderer.info.render.triangles,
+    // 泰迪狗朝向读数：狗脸是局部 +X，世界方向 = 世界矩阵第一列 (e[0], e[2])；
+    // 世界位置 = 平移列 (e[12], e[14])（position 是容器局部坐标，喂
+    // worldToSite 会得到垃圾，要喂世界坐标）。
+    poodle: w.estate.poodleRoot ? (() => {
+      const root = w.estate.poodleRoot;
+      root.updateWorldMatrix(true, false);
+      const e = root.matrixWorld.elements;
+      const p = w.estate.worldToSite(e[12], e[14]);
+      return {
+        site: [p.x.toFixed(1), p.y.toFixed(1)],
+        face: [e[0].toFixed(2), e[2].toFixed(2)],
+        ry: root.rotation.y.toFixed(2),
+      };
+    })() : null,
   }), waitMs));
 })()

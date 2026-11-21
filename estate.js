@@ -4,13 +4,179 @@ import * as THREE from 'three';
 import {
   SITE, ROT_Y, ESTATE_Y, siteToWorld, worldToSite, BUILDINGS, DOORS, ROADS,
   TERRACES, ENTRY_STAIR, COURTYARD, WELL, PERGOLA, BENCHES,
-  FRUIT_TREES, WATER_TOWER, estateBlocked,
+  FRUIT_TREES, WATER_TOWER, DOGHOUSE, estateBlocked,
   estateTopAtSite, estateContains, estateRoomAt, estateFloorAt, slideAlongWalls,
   WALL_T, BUILDING_OPENINGS,
-} from './estate-data.js?v=20261135d';
+} from './estate-data.js?v=20261185';
+import { buildPoodle } from './estate-dog.js?v=20261185';
 
 const TAU = Math.PI * 2;
 const SPHERE = new THREE.SphereGeometry(1, 7, 5);
+
+// ── 狗舍角的 Canvas 程序纹理 ─────────────────────────────────────
+// 搬自外部 artifact「阳光花园里的奶油贵宾犬」的狗屋/乡村小屋/庭院树一套
+// 手绘质感材质。随机只走下面这个固定 seed 的 mulberry32——不碰 buildEstate
+// 的 erng，也不碰 world 的 vrng：纹理是构建期一次性产物，seed 相同每次
+// 构建像素级一致，主世界的森林/云布局一根汗毛都不会动。
+function doghouseRng(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function dogTex(canvas, repeat = false) {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  if (repeat) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+  }
+  return tex;
+}
+
+// 暖木横向木板：底色填充 + 每板木纹贝塞尔 + 板缝压暗/高光
+function dogWoodPlankTexture(size = 512) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#b98854';
+  ctx.fillRect(0, 0, size, size);
+  const rand = doghouseRng(301);
+  const planks = 8;
+  const plankH = size / planks;
+  for (let p = 0; p < planks; p++) {
+    const y0 = p * plankH;
+    const tone = (rand() - 0.5) * 18;
+    ctx.fillStyle = `rgb(${Math.round(186 + tone)}, ${Math.round(136 + tone * 0.8)}, ${Math.round(82 + tone * 0.6)})`;
+    ctx.fillRect(0, y0, size, plankH);
+    for (let i = 0; i < 34; i++) {
+      const ly = y0 + rand() * plankH;
+      ctx.strokeStyle = `rgba(98, 62, 30, ${0.08 + rand() * 0.14})`;
+      ctx.lineWidth = 1 + rand() * 2.2;
+      ctx.beginPath();
+      ctx.moveTo(0, ly);
+      ctx.bezierCurveTo(size * 0.33, ly + (rand() - 0.5) * 5, size * 0.66, ly + (rand() - 0.5) * 5, size, ly);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(72, 46, 22, 0.55)';
+    ctx.fillRect(0, y0, size, 3);
+    ctx.fillStyle = 'rgba(245, 214, 168, 0.25)';
+    ctx.fillRect(0, y0 + 3, size, 2);
+  }
+  return dogTex(canvas, true);
+}
+
+// 深棕爪印标志（狗屋山墙的透明贴片）
+function dogPawPrintTexture(size = 256) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = '#5a3d28';
+  ctx.beginPath();
+  ctx.ellipse(size * 0.5, size * 0.64, size * 0.22, size * 0.17, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const toes = [
+    { x: 0.26, y: 0.42, rx: 0.08, ry: 0.105, rot: -0.35 },
+    { x: 0.42, y: 0.30, rx: 0.085, ry: 0.115, rot: -0.12 },
+    { x: 0.58, y: 0.30, rx: 0.085, ry: 0.115, rot: 0.12 },
+    { x: 0.74, y: 0.42, rx: 0.08, ry: 0.105, rot: 0.35 },
+  ];
+  for (const t of toes) {
+    ctx.save();
+    ctx.translate(size * t.x, size * t.y);
+    ctx.rotate(t.rot);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, size * t.rx, size * t.ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  return dogTex(canvas);
+}
+
+// 瓦片人字顶：交错行圆角瓦 + 瓦缝描边
+function dogShingleTexture(size = 256) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#6c5c52';
+  ctx.fillRect(0, 0, size, size);
+  const rand = doghouseRng(412);
+  const rows = 8;
+  const cols = 6;
+  const rh = size / rows;
+  const cw = size / cols;
+  for (let r = 0; r < rows; r++) {
+    const off = (r % 2) * (cw * 0.5);
+    for (let c = -1; c <= cols; c++) {
+      const x = c * cw + off;
+      const tone = (rand() - 0.5) * 22;
+      ctx.fillStyle = `rgb(${Math.round(112 + tone)}, ${Math.round(96 + tone * 0.85)}, ${Math.round(86 + tone * 0.7)})`;
+      ctx.beginPath();
+      ctx.roundRect(x + 1.5, r * rh + 1.5, cw - 3, rh - 3, 5);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(40, 30, 26, 0.4)';
+      ctx.stroke();
+    }
+  }
+  return dogTex(canvas, true);
+}
+
+// 暖米黄灰泥墙（乡村小屋）：底色 + 大小圆斑揉出抹灰感
+function dogStuccoTexture(size = 512) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#efe2c8';
+  ctx.fillRect(0, 0, size, size);
+  const rand = doghouseRng(718);
+  for (let i = 0; i < 900; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 4 + rand() * 24;
+    const warm = rand() > 0.5 ? '230, 206, 168' : '255, 246, 228';
+    ctx.fillStyle = `rgba(${warm}, ${0.06 + rand() * 0.08})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return dogTex(canvas, true);
+}
+
+// 红陶瓦顶（乡村小屋）：整排圆角瓦 + 深棕缝
+function dogTerracottaTexture(size = 256) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#cf6d44';
+  ctx.fillRect(0, 0, size, size);
+  const rand = doghouseRng(995);
+  for (let y = 0; y < size; y += 24) {
+    for (let x = 0; x < size; x += 22) {
+      const shift = (rand() - 0.5) * 26;
+      ctx.fillStyle = `rgb(${208 + shift}, ${108 + shift * 0.6}, ${68 + shift * 0.4})`;
+      ctx.beginPath();
+      ctx.roundRect(x + 1, y + 1, 20, 22, 4);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(110, 46, 22, 0.35)';
+      ctx.stroke();
+    }
+  }
+  const tex = dogTex(canvas, true);
+  tex.repeat.set(3, 2);
+  return tex;
+}
 
 export function buildEstate({ H, MAT, outlineMat, rng }) {
   const root = new THREE.Group();
@@ -1022,6 +1188,286 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     }
   }
 
+  // 泰迪狗的每帧动画入口与根节点（调机位读朝向用），buildDoghouseCorner 里赋值
+  let poodleTickRef = null;
+  let poodleRootRef = null;
+  let poodleRef = null;
+
+  // ── 狗舍角（东墙外裙边）：木狗屋 + 乡村小屋 + 绿荫树 + 门前雏菊 ──
+  // 搬自外部 artifact 的三个构件，合进一个容器贴着裙边放。不进顶点色批次——
+  // 这组东西靠 CanvasTexture 吃饭（木板/爪印/瓦片/灰泥墙/陶瓦），批次只有
+  // 顶点色一个通道。随机全走模块级固定 seed 的 doghouseRng，erng 一次不抽：
+  // 放在 buildEstateTrees/buildPlaques 之后调用，也不会把既有布局挪位。
+  // 位置/碰撞/净空数据都在 estate-data 的 DOGHOUSE 里，这里只读不改。
+  function buildDoghouseCorner() {
+    const container = new THREE.Group();
+    container.position.set(
+      DOGHOUSE.cx, groundAtSite(DOGHOUSE.cx, DOGHOUSE.cy), DOGHOUSE.cy,
+    );
+    container.rotation.y = -Math.PI / 2;      // 正面（原 +Z）朝西，面向院墙
+
+    // 木狗屋：水平木板墙、瓦片人字顶、拱形门洞、山墙爪印、门前踏石
+    {
+      const group = new THREE.Group();
+      const woodMat = new THREE.MeshStandardMaterial({ map: dogWoodPlankTexture(512), roughness: 0.85 });
+      const darkWoodMat = new THREE.MeshStandardMaterial({ color: '#7a5434', roughness: 0.88 });
+      const roofMat = new THREE.MeshStandardMaterial({ map: dogShingleTexture(256), roughness: 0.82 });
+      const voidMat = new THREE.MeshStandardMaterial({ color: '#241810', roughness: 0.98 });
+
+      const body = new THREE.Mesh(new THREE.BoxGeometry(2.55, 2.0, 2.8), woodMat);
+      body.position.y = 1.0;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+
+      const gableShape = new THREE.Shape();
+      gableShape.moveTo(-1.28, 0);
+      gableShape.lineTo(1.28, 0);
+      gableShape.lineTo(0, 1.18);
+      gableShape.closePath();
+      const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 2.8, bevelEnabled: false });
+      gableGeo.translate(0, 0, -1.4);
+      const gable = new THREE.Mesh(gableGeo, woodMat);
+      gable.position.y = 2.0;
+      gable.castShadow = true;
+      group.add(gable);
+
+      const roofSlopeGeo = new THREE.BoxGeometry(1.98, 0.14, 3.35);
+      const roofL = new THREE.Mesh(roofSlopeGeo, roofMat);
+      roofL.position.set(-0.76, 2.58, 0);
+      roofL.rotation.z = 0.72;
+      roofL.castShadow = true;
+      group.add(roofL);
+
+      const roofR = new THREE.Mesh(roofSlopeGeo, roofMat);
+      roofR.position.set(0.76, 2.58, 0);
+      roofR.rotation.z = -0.72;
+      roofR.castShadow = true;
+      group.add(roofR);
+
+      const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 3.4), darkWoodMat);
+      ridge.position.set(0, 3.24, 0);
+      group.add(ridge);
+
+      const archShape = new THREE.Shape();
+      archShape.moveTo(-0.56, 0);
+      archShape.lineTo(-0.56, 0.92);
+      archShape.absarc(0, 0.92, 0.56, Math.PI, 0, true);
+      archShape.lineTo(0.56, 0);
+      archShape.closePath();
+      const archDoor = new THREE.Mesh(new THREE.ShapeGeometry(archShape, 20), voidMat);
+      archDoor.position.set(0, 0.04, 1.415);
+      group.add(archDoor);
+
+      const frameMesh = new THREE.Mesh(
+        new THREE.RingGeometry(0.56, 0.67, 20, 1, 0, Math.PI), darkWoodMat);
+      frameMesh.position.set(0, 0.96, 1.425);
+      group.add(frameMesh);
+
+      const pawPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.52, 0.52),
+        new THREE.MeshBasicMaterial({ map: dogPawPrintTexture(256), transparent: true, depthWrite: false }),
+      );
+      pawPlane.position.set(0, 2.18, 1.425);
+      group.add(pawPlane);
+
+      const stone = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.75, 0.82, 0.1, 10),
+        new THREE.MeshStandardMaterial({ color: '#c8bfb0', roughness: 0.92 }),
+      );
+      stone.scale.set(1.2, 1.0, 0.72);
+      stone.position.set(0, 0.04, 1.88);
+      stone.receiveShadow = true;
+      group.add(stone);
+
+      group.position.set(4.05, -0.05, -0.35);
+      group.rotation.y = -0.45;
+      container.add(group);
+    }
+
+    // 乡村小屋：灰泥墙、红陶人字顶、多格蓝窗、铁艺壁灯（几何部分）。
+    // artifact 里壁灯带一盏 PointLight 供昼夜循环调亮度——本作没有昼夜，
+    // 灯罩留着 emissive 微光，点光源就不挂了。
+    {
+      const cottage = new THREE.Group();
+      const wallMat = new THREE.MeshStandardMaterial({ map: dogStuccoTexture(512), roughness: 0.92 });
+      const roofMat = new THREE.MeshStandardMaterial({ map: dogTerracottaTexture(256), roughness: 0.8 });
+      const trimMat = new THREE.MeshStandardMaterial({ color: '#8f7254', roughness: 0.85 });
+      const ironMat = new THREE.MeshStandardMaterial({ color: '#2b2d30', roughness: 0.5, metalness: 0.65 });
+
+      const body = new THREE.Mesh(new THREE.BoxGeometry(9.6, 5.4, 7.2), wallMat);
+      body.position.y = 2.7;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      cottage.add(body);
+
+      const roofShape = new THREE.Shape();
+      roofShape.moveTo(-5.5, 0);
+      roofShape.lineTo(5.5, 0);
+      roofShape.lineTo(0, 2.8);
+      roofShape.closePath();
+      const roofGeo = new THREE.ExtrudeGeometry(roofShape, { depth: 8.2, bevelEnabled: false });
+      roofGeo.translate(0, 0, -4.1);
+      const roof = new THREE.Mesh(roofGeo, roofMat);
+      roof.position.y = 5.3;
+      roof.castShadow = true;
+      cottage.add(roof);
+
+      const windowMat = new THREE.MeshStandardMaterial({
+        color: '#8abce0',
+        emissive: new THREE.Color('#ffaa4a'),
+        emissiveIntensity: 0.05,
+        roughness: 0.16,
+        metalness: 0.45,
+      });
+      const winGroup = new THREE.Group();
+      winGroup.position.set(-0.9, 3.25, 3.63);
+      winGroup.add(new THREE.Mesh(new THREE.PlaneGeometry(2.5, 2.2), windowMat));
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(2.74, 0.12, 0.14), trimMat);
+      topBar.position.y = 1.12;
+      const botBar = new THREE.Mesh(new THREE.BoxGeometry(2.86, 0.16, 0.24), trimMat);
+      botBar.position.y = -1.14;
+      const leftBar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.3, 0.14), trimMat);
+      leftBar.position.x = -1.28;
+      const rightBar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.3, 0.14), trimMat);
+      rightBar.position.x = 1.28;
+      winGroup.add(topBar, botBar, leftBar, rightBar);
+      for (const mx of [-0.42, 0.42]) {
+        const mv = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.2, 0.08), trimMat);
+        mv.position.x = mx;
+        winGroup.add(mv);
+      }
+      for (const my of [-0.36, 0.36]) {
+        const mh = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.06, 0.08), trimMat);
+        mh.position.y = my;
+        winGroup.add(mh);
+      }
+      cottage.add(winGroup);
+
+      const lantern = new THREE.Group();
+      lantern.position.set(1.45, 3.95, 3.66);
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.45, 0.35), ironMat);
+      bracket.position.set(0, 0.15, 0.14);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.22, 6), ironMat);
+      cap.position.set(0, 0.24, 0.32);
+      const lampGlass = new THREE.MeshStandardMaterial({
+        color: '#fff6d8',
+        emissive: new THREE.Color('#ffae42'),
+        emissiveIntensity: 0.15,
+        roughness: 0.25,
+      });
+      const lampBody = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.36, 6), lampGlass);
+      lampBody.position.set(0, -0.02, 0.32);
+      lantern.add(bracket, cap, lampBody);
+      cottage.add(lantern);
+
+      cottage.position.set(2.8, -0.15, -9.2);
+      cottage.rotation.y = -0.26;
+      container.add(cottage);
+    }
+
+    // 绿荫树 + 狗屋门前一撮雏菊。树冠 46 个 icosahedron 叶团走 InstancedMesh
+    // （每团独立色相），和 artifact 同一份参数。
+    {
+      const rand = doghouseRng(4099);
+      const dummy = new THREE.Object3D();
+      const col = new THREE.Color();
+
+      const treeGroup = new THREE.Group();
+      const trunkMat = new THREE.MeshStandardMaterial({ color: '#785a42', roughness: 0.92 });
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.42, 4.6, 10), trunkMat);
+      trunk.position.y = 2.2;
+      trunk.castShadow = true;
+      treeGroup.add(trunk);
+      for (const b of [
+        { pos: [-0.5, 3.8, 0.2], rot: [0.1, 0, 0.65], len: 2.2, r: 0.14 },
+        { pos: [0.55, 4.1, -0.15], rot: [-0.15, 0, -0.58], len: 2.3, r: 0.14 },
+        { pos: [0.1, 4.4, 0.45], rot: [0.55, 0, 0.1], len: 1.9, r: 0.12 },
+      ]) {
+        const bm = new THREE.Mesh(new THREE.CylinderGeometry(b.r * 0.55, b.r, b.len, 8), trunkMat);
+        bm.position.set(...b.pos);
+        bm.rotation.set(...b.rot);
+        treeGroup.add(bm);
+      }
+      const canopyMat = new THREE.MeshStandardMaterial({ roughness: 0.88 });
+      const canopyInst = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.0, 2), canopyMat, 46);
+      canopyInst.castShadow = true;
+      for (let i = 0; i < 46; i++) {
+        const a = rand() * Math.PI * 2;
+        const rad = Math.pow(rand(), 0.6) * 2.8;
+        dummy.position.set(Math.cos(a) * rad, 4.7 + rand() * 2.8, Math.sin(a) * rad);
+        const s = 0.75 + rand() * 0.95;
+        dummy.scale.set(s * 1.15, s * 0.85, s);
+        dummy.rotation.set(rand() * 3, rand() * 3, rand() * 3);
+        dummy.updateMatrix();
+        canopyInst.setMatrixAt(i, dummy.matrix);
+        col.set(rand() < 0.5 ? '#80b84c' : (rand() < 0.8 ? '#a8cc58' : '#5e963c'));
+        canopyInst.setColorAt(i, col);
+      }
+      canopyInst.instanceMatrix.needsUpdate = true;
+      canopyInst.instanceColor.needsUpdate = true;
+      treeGroup.add(canopyInst);
+      treeGroup.position.set(-6.4, -0.1, -4.5);
+      container.add(treeGroup);
+
+      // 雏菊：六瓣圆片 + 黄芯 + 茎，只撒狗屋门前那一撮（第二批散瓣不带——
+      // 它们在 artifact 里铺的是整片草坪，这里墙根有院墙的铺装语言）。
+      const daisyGroup = new THREE.Group();
+      const petalGeo = new THREE.CircleGeometry(0.065, 6);
+      const centerGeo = new THREE.SphereGeometry(0.028, 8, 6);
+      const whiteMat = new THREE.MeshStandardMaterial({ color: '#fffdf7', side: THREE.DoubleSide, roughness: 0.65 });
+      const stemMat = new THREE.MeshStandardMaterial({ color: '#5c9436', roughness: 0.85 });
+      const centerMat = new THREE.MeshStandardMaterial({ color: '#f5b82e', roughness: 0.7 });
+      for (let i = 0; i < 20; i++) {
+        const fx = 2.15 + rand() * 1.45;
+        const fz = 0.1 + rand() * 1.65;
+        const scale = 1.05 + rand() * 0.5;
+        const fl = new THREE.Group();
+        const h = (0.14 + rand() * 0.14) * scale;
+        fl.position.set(fx, 0, fz);
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.01, h, 5), stemMat);
+        stem.position.y = h * 0.5;
+        fl.add(stem);
+        const head = new THREE.Group();
+        head.position.y = h;
+        head.rotation.set(0.35 + (rand() - 0.5) * 0.3, rand() * Math.PI * 2, 0);
+        for (let p = 0; p < 6; p++) {
+          const ang = (p / 6) * Math.PI * 2;
+          const pet = new THREE.Mesh(petalGeo, whiteMat);
+          pet.scale.set(0.55 * scale, 1.15 * scale, 1);
+          pet.position.set(Math.cos(ang) * 0.055 * scale, Math.sin(ang) * 0.055 * scale, 0);
+          pet.rotation.z = ang - Math.PI * 0.5;
+          head.add(pet);
+        }
+        const ctr = new THREE.Mesh(centerGeo, centerMat);
+        ctr.scale.setScalar(scale);
+        head.add(ctr);
+        fl.add(head);
+        daisyGroup.add(fl);
+      }
+      container.add(daisyGroup);
+    }
+
+    // 泰迪狗：狗屋门前空地上站着看门（estate-dog.js，Shell Fur + 毛片）。
+    // 朝向/行走/吃喝全由狗的状态机接管——这里只摆容器位置和缩放，facing
+    // 作为初始朝向传入。tick 与交互入口存到闭包，buildEstate 返回对象经
+    // poodleTick（每帧）/ poodlePick（点击 raycast）暴露给 main.js。
+    const poodle = buildPoodle({
+      facing: DOGHOUSE.poodle.facing,
+      home: { x: DOGHOUSE.poodle.x, z: DOGHOUSE.poodle.z },
+      bowls: DOGHOUSE.poodle.bowls,
+    });
+    poodle.root.position.set(DOGHOUSE.poodle.x, 0, DOGHOUSE.poodle.z);
+    poodle.root.scale.setScalar(DOGHOUSE.poodle.s);
+    container.add(poodle.root);
+    container.add(poodle.bowls);
+    poodleTickRef = poodle.tick;
+    poodleRootRef = poodle.root;
+    poodleRef = poodle;
+
+    root.add(container);
+  }
+
   buildPlatforms();
   buildRetainingWalls();
   buildGates();
@@ -1032,6 +1478,7 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
   buildCourtyard();
   buildEstateTrees();
   buildPlaques();
+  buildDoghouseCorner();
 
   H.setClass(CLS.stone);
   const mesh = H.finish(B, MAT.v, 1.0015, outlineMat);
@@ -1062,5 +1509,25 @@ export function buildEstate({ H, MAT, outlineMat, rng }) {
     doors: DOORS,
     roads: ROADS,
     groundY: ESTATE_Y,
+    poodleRoot: poodleRootRef,
+    poodleTick: (t, dt) => { if (poodleTickRef) poodleTickRef(t, dt); },
+    // 调试/探针口：读狗状态机当前状态（idle|walk|eat|water|trick）
+    poodleState: () => poodleRef?.getState?.() ?? null,
+    // 点击狗/碗的判定入口：main.js 把射线递进来，命中狗触发把戏、命中
+    // 碗触发走去吃/喝；返回 true 表示吃掉了这次点击（不再判点鸟）。
+    poodlePick: (ray) => {
+      if (!poodleRef) return false;
+      const hitDog = ray.intersectObject(poodleRootRef, true);
+      if (hitDog.length) {
+        poodleRef.click();
+        return true;
+      }
+      const hitBowl = ray.intersectObject(poodleRef.bowls, true);
+      if (hitBowl.length) {
+        poodleRef.feedAt(hitBowl[0].object.userData.bowl === 'food' ? 'food' : 'water');
+        return true;
+      }
+      return false;
+    },
   };
 }

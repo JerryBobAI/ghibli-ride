@@ -29,7 +29,7 @@ import { createWeatherFX } from './weather-fx.js?v=20261125e';
 import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261119a';
 // 琴房书桌（popup-books 书房的入口）：只要 site 坐标和交互半径，纯数据
 // 模块直接 import，不经过 world.estate（那要到构建完才有）。
-import { BOOK_DESK, SITE_CENTER } from './estate-data.js?v=20261135d';
+import { BOOK_DESK, SITE_CENTER } from './estate-data.js?v=20261185';
 import {
   CAPTURE_ROUTES, CINE_PRE_SEC, routeDur, speedAt, flightSecAt, viewFor,
   SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL,
@@ -9169,6 +9169,18 @@ boot(
       if (performance.now() - downT > 450) return;
       // 右键永远不是「点击」：那是平移手势的起点
       if (e.button === 2) return;
+      // 狗舍角的泰迪狗与它的粮盆水盆：单击狗 = 随机把戏 + 汪汪 + 心心，
+      // 单击碗 = 走去吃/喝。判在点鸟之前，命中即吃掉这次点击（狗在庄园
+      // 墙角，鸟同像素重叠的概率远小于「玩家就在狗跟前」）。
+      if (world.estate?.poodlePick) {
+        const rect = dom.getBoundingClientRect();
+        _ndc.set(
+          ((e.clientX - rect.left) / rect.width) * 2 - 1,
+          -((e.clientY - rect.top) / rect.height) * 2 + 1,
+        );
+        ray.setFromCamera(_ndc, camera);
+        if (world.estate.poodlePick(ray)) return;
+      }
       const part = hitPart(e);
       // 点空白不再进自由视野（2026-11-16 用户裁决：单击图面不切换视角）。
       // 视角只由右上「跟随 / 自由」按钮、I / O 键和设置页的视角入口改。
@@ -9731,6 +9743,8 @@ boot(
       // 主角位置喂给草坪「拨草」：heroTick 同时推进拖尾缓冲——走过
       // 的痕迹停留 ~2s 缓慢弹回，不是瞬时消失
       world.heroTick(bird.position, dt);
+      // 狗舍角的泰迪狗：呼吸/摇尾/耳拂，时间轴与主世界 uTime 同源
+      if (world.estate) world.estate.poodleTick?.(t, dt);
       // 驱动的插值时钟也吃 dt：截图路径 dt=0 时参数原地不动，
       // URL 组合已经直接进了构造函数，所以首帧就是目标帧。
       applyClimate(climate.update(dt));
