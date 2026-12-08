@@ -6,6 +6,8 @@
 变形，不会瞬移；手动飞横向外，松手后按「离哪条圈最近」接环，飞得越远越可能接上
 大圈，而不是被硬拉回小圈。
 可以俯冲、降落院子（压到最低净空也能就地落脚）、自由机位，也可以随时换季 / 换天气 / 换光照。
+在线玩：[onemac.fun/game/ghibli-ride/](https://onemac.fun/game/ghibli-ride/) ｜ 档案页：[onemac.fun/works/ghibli-ride/](https://onemac.fun/works/ghibli-ride/)
+
 
 一圈固定 64s，所以各环地速不同：城堡圈 ≈123 m/s、湖圈 ≈114 m/s、庭院圈 ≈55 m/s、
 大圈 ≈196 m/s、超大圈 ≈251 m/s。
