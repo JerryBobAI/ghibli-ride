@@ -6,6 +6,8 @@
 // dur（秒）与 pace（相对该环巡航地速的倍率）决定，形状由 speed 曲线给。
 // hero 是海报帧在成片里的秒数。
 
+import { t } from './i18n.js?v=20261201a';
+
 export const CINE_PRE_SEC = 3;   // 点击路线后的倒计时 / 预滚
 export const CINE_DUR_SEC = 10;  // 成片默认时长（每条路线可用 dur 覆盖）
 
@@ -89,9 +91,9 @@ export function flightSecAt(entry, tSec) {
 
 // 气候标签的唯一来源：主界面胶囊 / toast 与路线卡角标共用，避免两处文案
 // 各改各的。main.js 直接从本模块 import。
-export const SEASON_LABEL = Object.freeze({ spring: '春', summer: '夏', autumn: '秋', winter: '冬' });
-export const WEATHER_LABEL = Object.freeze({ clear: '晴', overcast: '阴', rain: '雨', snow: '雪' });
-export const LIGHT_LABEL = Object.freeze({ afternoon: '午后', golden: '黄金时刻' });
+export const SEASON_LABEL = Object.freeze({ spring: t('春'), summer: t('夏'), autumn: t('秋'), winter: t('冬') });
+export const WEATHER_LABEL = Object.freeze({ clear: t('晴'), overcast: t('阴'), rain: t('雨'), snow: t('雪') });
+export const LIGHT_LABEL = Object.freeze({ afternoon: t('午后'), golden: t('黄金时刻') });
 
 const route = (def) => Object.freeze({
   dur: CINE_DUR_SEC,
@@ -129,8 +131,8 @@ export function viewFor(entry, aspect) {
 export const CAPTURE_ROUTES = Object.freeze([
   route({
     id: 'castle-morning',
-    name: '晨光绕堡',
-    blurb: '贴着城堡草地圈东侧滑过，主堡和远山一起入画',
+    name: t('晨光绕堡'),
+    blurb: t('贴着城堡草地圈东侧滑过，主堡和远山一起入画'),
     ring: 0,
     u: 0.965,
     hero: 4.8,
@@ -144,8 +146,8 @@ export const CAPTURE_ROUTES = Object.freeze([
   }),
   route({
     id: 'outer-castle',
-    name: '远堡湖光',
-    blurb: '大圈南段回望远堡，湖面与草甸一路铺到天边',
+    name: t('远堡湖光'),
+    blurb: t('大圈南段回望远堡，湖面与草甸一路铺到天边'),
     ring: 2,
     u: 0.44,
     hero: 5.4,
@@ -159,8 +161,8 @@ export const CAPTURE_ROUTES = Object.freeze([
   }),
   route({
     id: 'castle-lift',
-    name: '云隙光抬头',
-    blurb: '镜头抬向太阳，主堡守在左侧，光扇铺满上半屏',
+    name: t('云隙光抬头'),
+    blurb: t('镜头抬向太阳，主堡守在左侧，光扇铺满上半屏'),
     ring: 0,
     u: 0.808,
     hero: 5.0,
@@ -175,8 +177,8 @@ export const CAPTURE_ROUTES = Object.freeze([
   }),
   route({
     id: 'lake-low',
-    name: '湖面低飞',
-    blurb: '压着湖面低飞，水光从机腹下掠过，城堡在左前方地平线上',
+    name: t('湖面低飞'),
+    blurb: t('压着湖面低飞，水光从机腹下掠过，城堡在左前方地平线上'),
     ring: 1,
     // 起点 u=0.85 在湖的西侧水面；hero 5.4s 时正飞在湖心上方
     u: 0.85,
@@ -197,8 +199,8 @@ export const CAPTURE_ROUTES = Object.freeze([
   }),
   route({
     id: 'winter-loop',
-    name: '雪原绕堡',
-    blurb: '冬季绕城堡草地圈，雪原一路铺到山脚',
+    name: t('雪原绕堡'),
+    blurb: t('冬季绕城堡草地圈，雪原一路铺到山脚'),
     ring: 0,
     u: 0.25,
     hero: 4.8,
@@ -212,8 +214,8 @@ export const CAPTURE_ROUTES = Object.freeze([
   }),
   route({
     id: 'lake-golden',
-    name: '金湖回望',
-    blurb: '黄昏里越过秋林回望主堡，湖光在右侧铺开',
+    name: t('金湖回望'),
+    blurb: t('黄昏里越过秋林回望主堡，湖光在右侧铺开'),
     ring: 1,
     // 起点 u=0.90 在湖的西北角；hero 5.0s 时正回头朝东南看
     u: 0.9,
@@ -231,8 +233,8 @@ export const CAPTURE_ROUTES = Object.freeze([
   }),
   route({
     id: 'castle-rain',
-    name: '春雨绕堡',
-    blurb: '雨幕里贴着城堡滑过，屋檐、村道和远湖一起入画',
+    name: t('春雨绕堡'),
+    blurb: t('雨幕里贴着城堡滑过，屋檐、村道和远湖一起入画'),
     ring: 0,
     u: 0.95,
     hero: 4.4,
@@ -246,8 +248,8 @@ export const CAPTURE_ROUTES = Object.freeze([
   }),
   route({
     id: 'outer-ridge',
-    name: '湖湾远山',
-    blurb: '大圈北段掠过湖湾，草甸一路铺到城堡脚下',
+    name: t('湖湾远山'),
+    blurb: t('大圈北段掠过湖湾，草甸一路铺到城堡脚下'),
     ring: 2,
     u: 0.06,
     hero: 5.0,

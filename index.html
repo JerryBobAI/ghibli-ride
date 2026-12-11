@@ -87,7 +87,7 @@
      自动播放策略只允许用户手势后出声，所以它同时是「轻触起飞」的入口：
      点一下 → 起风 + 五声音阶钟琴 + 和声垫，场景就绪后带过场淡出。
      ?shot / ?nosplash 跳过（见 head 里的 splash-skip）。 -->
-<div class="splash" id="splash" role="dialog" aria-label="飞越吉卜力城堡 · 启动页">
+<div class="splash" id="splash" role="dialog" aria-label="飞越吉卜力城堡 · 启动页" data-en-aria="A Flight Over the Ghibli Castle · Splash">
   <div class="splash-sky" aria-hidden="true">
     <div class="splash-stars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div class="splash-sun"></div>
@@ -155,16 +155,16 @@
   </div>
   <div class="splash-ui">
     <p class="splash-kicker">GHIBLI RIDE · A FLIGHT OVER THE CASTLE</p>
-    <h1 class="splash-title" aria-label="飞越吉卜力城堡"><span style="--i:0">飞</span><span style="--i:1">越</span><span style="--i:2">吉</span><span style="--i:3">卜</span><span style="--i:4">力</span><span style="--i:5">城</span><span style="--i:6">堡</span></h1>
-    <p class="splash-lead">风起了，云正在让路</p>
+    <h1 class="splash-title" aria-label="飞越吉卜力城堡" data-en-chars="Flight over the Ghibli Castle"><span style="--i:0">飞</span><span style="--i:1">越</span><span style="--i:2">吉</span><span style="--i:3">卜</span><span style="--i:4">力</span><span style="--i:5">城</span><span style="--i:6">堡</span></h1>
+    <p class="splash-lead" data-en="The wind is rising — the clouds are making way">风起了，云正在让路</p>
     <button class="splash-start" id="splash-start" type="button">
       <span class="splash-start-glow" aria-hidden="true"></span>
-      <span class="splash-start-label">轻触起飞</span>
-      <span class="splash-start-note">开启声音 · 建议戴耳机</span>
+      <span class="splash-start-label" data-en="Tap to take off">轻触起飞</span>
+      <span class="splash-start-note" data-en="Sound on · headphones recommended">开启声音 · 建议戴耳机</span>
     </button>
     <div class="splash-meta">
       <span class="splash-progress" aria-hidden="true"><i></i></span>
-      <span class="splash-status" id="splash-status">正在铺开山谷与云</span>
+      <span class="splash-status" id="splash-status" data-en="Unfolding the valley and clouds">正在铺开山谷与云</span>
     </div>
   </div>
 </div>
@@ -174,30 +174,30 @@
      ?shot / ?nosplash / ?route / ?pose 与水下世界都不显示（main.js 判 enabled）。
      卡片里的按钮和列表由 src/lib/intro.js 接管，列表内容按数据生成。 -->
 <div class="mode-gate" id="mode-gate" hidden>
-  <div class="mg-card" role="dialog" aria-modal="false" aria-label="选择飞行方式">
+  <div class="mg-card" role="dialog" aria-modal="false" aria-label="选择飞行方式" data-en-aria="Choose how to fly">
     <p class="mg-kicker">GHIBLI RIDE</p>
-    <h2 class="mg-title">今天想怎么飞</h2>
+    <h2 class="mg-title" data-en="How shall we fly today?">今天想怎么飞</h2>
     <div class="mg-list" id="mg-list">
       <button class="mg-opt" type="button" data-mode="free">
         <span class="mg-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3.4 11.2 20.6 4l-3.1 16.5-5.1-4.9-3.2 3.2-.6-5.4 8.4-6.3-9.6 4.7z"/></svg></span>
-        <b>自由飞</b>
-        <span>从城堡上空起手，想去哪就去哪</span>
+        <b data-en="Free flight">自由飞</b>
+        <span data-en="Start above the castle and go anywhere">从城堡上空起手，想去哪就去哪</span>
       </button>
       <button class="mg-opt" type="button" data-mode="route">
         <span class="mg-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="5.4" cy="18.2" r="2.1"/><circle cx="18.6" cy="5.8" r="2.1"/><path d="M7.2 16.8c2.4-2.4 3.6-5.2 5.4-7.2 1.4-1.6 3-2.6 4.5-3.2" stroke-dasharray="2.4 2.4"/></svg></span>
-        <b>沿航线</b>
-        <span>接上一条精选航线，机位和天象都摆好</span>
+        <b data-en="Follow a route">沿航线</b>
+        <span data-en="Join a curated route — camera and sky all set">接上一条精选航线，机位和天象都摆好</span>
       </button>
       <button class="mg-opt" type="button" data-mode="place">
         <span class="mg-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-6.4-5.6-6.4-10.4a6.4 6.4 0 1 1 12.8 0C18.4 15.4 12 21 12 21z"/><circle cx="12" cy="10.4" r="2.3"/></svg></span>
-        <b>去某地</b>
-        <span>落到地标旁边，镜头正对着它</span>
+        <b data-en="Visit a place">去某地</b>
+        <span data-en="Land beside a landmark, camera framing it">落到地标旁边，镜头正对着它</span>
       </button>
     </div>
     <div class="mg-sub" id="mg-sub" hidden></div>
     <div class="mg-foot">
-      <button class="mg-back" id="mg-back" type="button" hidden>返回</button>
-      <span class="mg-hint">Esc 直接自由飞</span>
+      <button class="mg-back" id="mg-back" type="button" hidden data-en="Back">返回</button>
+      <span class="mg-hint" data-en="Esc for free flight">Esc 直接自由飞</span>
     </div>
   </div>
 </div>
@@ -206,16 +206,16 @@
 <!-- 落地结算卡：不再随降落自动弹，入口是设置 → 存档 → 今日里点某一趟。
      打开后 7 秒自动收起，Esc 也能关。 -->
 <div class="journal-pop" id="journal-pop" hidden aria-live="polite">
-  <p class="jp-k">今日飞行 · 第 <b id="jp-n">1</b> 趟</p>
+  <p class="jp-k" data-en-html='Today · flight <b id="jp-n">1</b>'>今日飞行 · 第 <b id="jp-n">1</b> 趟</p>
   <div class="jp-grid">
-    <span><i>里程</i><b id="jp-dist">—</b></span>
-    <span><i>时长</i><b id="jp-sec">—</b></span>
-    <span><i>最高</i><b id="jp-alt">—</b></span>
+    <span><i data-en="Distance">里程</i><b id="jp-dist">—</b></span>
+    <span><i data-en="Time">时长</i><b id="jp-sec">—</b></span>
+    <span><i data-en="Top">最高</i><b id="jp-alt">—</b></span>
   </div>
   <p class="jp-cli" id="jp-cli"></p>
   <p class="jp-places" id="jp-places" hidden></p>
   <p class="jp-stamps" id="jp-stamps" hidden></p>
-  <button class="jp-open" id="jp-open" type="button">查看日志</button>
+  <button class="jp-open" id="jp-open" type="button" data-en="Open log">查看日志</button>
 </div>
 <!-- 右上角一行：视角切换（跟随 → 第一视角 → 自由）→ 模式 → 设置。
      视角切换常驻，用文字标当前模式；点图面不再切换视角（2026-11-16 用户裁决），
@@ -231,22 +231,22 @@
        设置面板从这一行下面展开，所以盖不住它。红方块随手结束。 -->
   <div class="rec-bar" id="rec-bar" hidden>
     <span class="rec-dot" aria-hidden="true"></span>
-    <span class="rec-txt">录屏中</span>
+    <span class="rec-txt" data-en="Recording">录屏中</span>
     <span class="rec-clock" id="rec-clock">0:00</span>
-    <button class="rec-stop" id="rec-stop" type="button" aria-label="停止录屏">
+    <button class="rec-stop" id="rec-stop" type="button" aria-label="停止录屏" data-en-aria="Stop recording">
       <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="1" y="1" width="8" height="8" rx="1.2"/></svg>
     </button>
   </div>
-  <button class="hud-btn hud-follow" id="follow-btn" type="button" aria-pressed="true" aria-label="视角：跟随大鸟（点按切到第一视角）">
-    <span class="ico ico-follow" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.4"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6"/></svg></span><span class="ico ico-pov" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 12S6.2 5.6 12 5.6 21.4 12 21.4 12 17.8 18.4 12 18.4 2.6 12 2.6 12Z"/><circle cx="12" cy="12" r="3.1"/></svg></span><span class="ico ico-free" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><path d="M9.4 5.6 12 3l2.6 2.6M9.4 18.4 12 21l2.6-2.6M5.6 9.4 3 12l2.6 2.6M18.4 9.4 21 12l-2.6 2.6"/></svg></span><span class="lbl" id="follow-lbl">跟随</span>
+  <button class="hud-btn hud-follow" id="follow-btn" type="button" aria-pressed="true" aria-label="视角：跟随大鸟（点按切到第一视角）" data-en-aria="View: follow the bird (tap for first-person)">
+    <span class="ico ico-follow" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.4"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6"/></svg></span><span class="ico ico-pov" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 12S6.2 5.6 12 5.6 21.4 12 21.4 12 17.8 18.4 12 18.4 2.6 12 2.6 12Z"/><circle cx="12" cy="12" r="3.1"/></svg></span><span class="ico ico-free" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><path d="M9.4 5.6 12 3l2.6 2.6M9.4 18.4 12 21l2.6-2.6M5.6 9.4 3 12l2.6 2.6M18.4 9.4 21 12l-2.6 2.6"/></svg></span><span class="lbl" id="follow-lbl" data-en="Follow">跟随</span>
   </button>
   <!-- 模式：重新弹开场卡（自由飞 / 沿航线 / 去某地），不刷新页面。
        飞行日志不再占这一行，入口在设置「存档」页。 -->
-  <button class="hud-btn" id="mode-btn" type="button" aria-haspopup="dialog" aria-label="重新选择飞行模式：自由飞 / 沿航线 / 去某地">
-    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="m15.4 8.6-2.1 4.7-4.7 2.1 2.1-4.7z"/></svg></span><span class="lbl">模式</span>
+  <button class="hud-btn" id="mode-btn" type="button" aria-haspopup="dialog" aria-label="重新选择飞行模式：自由飞 / 沿航线 / 去某地" data-en-aria="Pick a mode again: free flight / route / a place">
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="m15.4 8.6-2.1 4.7-4.7 2.1 2.1-4.7z"/></svg></span><span class="lbl" data-en="Mode">模式</span>
   </button>
-  <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音 · 视角 · 画面 · 手感 · 存档">
-    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.41 3.45L13.59 3.45L13.55 6.2L15 6.8L16.93 4.83L19.17 7.07L17.2 9L17.8 10.45L20.55 10.41L20.55 13.59L17.8 13.55L17.2 15L19.17 16.93L16.93 19.17L15 17.2L13.55 17.8L13.59 20.55L10.41 20.55L10.45 17.8L9 17.2L7.07 19.17L4.83 16.93L6.8 15L6.2 13.55L3.45 13.59L3.45 10.41L6.2 10.45L6.8 9L4.83 7.07L7.07 4.83L9 6.8L10.45 6.2Z"/><circle cx="12" cy="12" r="3.05"/></svg></span><span class="lbl">设置</span>
+  <button class="hud-btn" id="settings-btn" type="button" aria-expanded="false" aria-controls="sound-panel" aria-label="设置：声音 · 视角 · 画面 · 手感 · 存档" data-en-aria="Settings: sound · view · graphics · feel · data">
+    <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10.41 3.45L13.59 3.45L13.55 6.2L15 6.8L16.93 4.83L19.17 7.07L17.2 9L17.8 10.45L20.55 10.41L20.55 13.59L17.8 13.55L17.2 15L19.17 16.93L16.93 19.17L15 17.2L13.55 17.8L13.59 20.55L10.41 20.55L10.45 17.8L9 17.2L7.07 19.17L4.83 16.93L6.8 15L6.2 13.55L3.45 13.59L3.45 10.41L6.2 10.45L6.8 9L4.83 7.07L7.07 4.83L9 6.8L10.45 6.2Z"/><circle cx="12" cy="12" r="3.05"/></svg></span><span class="lbl" data-en="Settings">设置</span>
   </button>
 </div>
 <!-- 音频带 ?v= 版本号：预览服务器对媒体放行长缓存（见 tools/serve.mjs），
@@ -282,7 +282,7 @@
 </audio>
 <div class="hud hud-title">
   <div class="idx">GHIBLI RIDE OVER THE CASTLE</div>
-  <h1>飞越吉卜力城堡</h1>
+  <h1 data-en="Over the Ghibli Castle">飞越吉卜力城堡</h1>
 </div>
 <!-- 右下角常驻只有两颗：起降 + 说明。说明不再把 20 条键位摊成两行文字——
      那行常驻在画面上像页脚，反而没人读。收成 i 图标，点开/悬停是一张
@@ -290,38 +290,38 @@
 <div class="hud hud-helpbar">
   <!-- 上下鸟：只有落地时才出现（空中没得下）。放在起降左边，
        和它同一排——手机上没有键盘，这是唯一的下鸟入口。 -->
-  <button class="hud-btn hud-mount" id="mount-btn" type="button" aria-label="从大鸟背上下来" hidden>
+  <button class="hud-btn hud-mount" id="mount-btn" type="button" aria-label="从大鸟背上下来" data-en-aria="Climb off the bird" hidden>
     <span class="ico ico-off" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8.6" cy="5.4" r="1.9"/><path d="M8.6 7.9v5.4"/><path d="M5.8 19.8l2.8-6.5 2.8 6.5"/><path d="M17.4 6.6v8.2"/><path d="M14.9 12.2l2.5 2.6 2.5-2.6"/></svg></span>
     <span class="ico ico-on" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8.6" cy="5.4" r="1.9"/><path d="M8.6 7.9v5.4"/><path d="M5.8 19.8l2.8-6.5 2.8 6.5"/><path d="M17.4 14.8V6.6"/><path d="M14.9 9.2l2.5-2.6 2.5 2.6"/></svg></span>
-    <span class="lbl">下鸟</span>
+    <span class="lbl" data-en="Dismount">下鸟</span>
   </button>
-  <button class="hud-btn hud-rest" id="land-btn" type="button" aria-label="降落" aria-expanded="false" aria-controls="land-panel">
+  <button class="hud-btn hud-rest" id="land-btn" type="button" aria-label="降落" aria-expanded="false" aria-controls="land-panel" data-en-aria="Land">
     <span class="ico ico-land" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M5 20h14"/></svg></span>
     <span class="ico ico-takeoff" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20V9"/><path d="M7.5 13.5 12 9l4.5 4.5"/><path d="M5 4h14"/></svg></span>
-    <span class="lbl">降落</span>
+    <span class="lbl" data-en="Land">降落</span>
   </button>
   <!-- 潜水：整页切到 ?sea。两个世界各有一条 tonemap 曲线，合不到一个场景里；
        跳转期间由垂直深潜转场盖住重建（约 2.6s），返回时再释放。 -->
-  <button class="hud-btn hud-dive" id="dive-btn" type="button" aria-label="潜入海底珊瑚礁" title="潜入海底">
+  <button class="hud-btn hud-dive" id="dive-btn" type="button" aria-label="潜入海底珊瑚礁" title="潜入海底" data-en-aria="Dive to the coral reef" data-en-title="Dive into the sea">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 8.2c1.7 0 1.7-1.5 3.4-1.5s1.7 1.5 3.4 1.5 1.7-1.5 3.4-1.5 1.7 1.5 3.4 1.5 1.7-1.5 3.4-1.5"/><path d="M12 10.6v7.6"/><path d="M8.4 14.8 12 18.4l3.6-3.6"/></svg></span>
-    <span class="lbl">潜水</span>
+    <span class="lbl" data-en="Dive">潜水</span>
   </button>
   <!-- 湖庄：整页跳到 como-villa 照片级子世界（独立渲染管线，照片级材质/ blooms
        合不进主世界固定色管线）。与 ?sea 同款单程票：遮罩压满 → releaseWorld
        → replace，落地页自带 splash 与返回钮。 -->
-  <button class="hud-btn hud-como" id="como-btn" type="button" aria-label="走进北湖庄庄园" title="走进湖庄">
+  <button class="hud-btn hud-como" id="como-btn" type="button" aria-label="走进北湖庄庄园" title="走进湖庄" data-en-aria="Walk into Northlake Villa" data-en-title="Visit the villa">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3.5 19.5v-8.3l8.5-5.4 8.5 5.4v8.3"/><path d="M3.5 19.5h17"/><path d="M9.2 19.5v-4.6h5.6v4.6"/><path d="M12 5.8v-2.1"/></svg></span>
-    <span class="lbl">湖庄</span>
+    <span class="lbl" data-en="Villa">湖庄</span>
   </button>
   <!-- 翻书：走到琴房书桌前才出现（main.js 按距离显隐）。翻开的是 popup-books
        书房（iframe 叠加层，本页世界原地挂起，不是 ?sea 那种整页跳转）。 -->
-  <button class="hud-btn hud-book" id="book-btn" type="button" aria-label="翻开书桌上的立体书" hidden>
+  <button class="hud-btn hud-book" id="book-btn" type="button" aria-label="翻开书桌上的立体书" data-en-aria="Open the pop-up book on the desk" hidden>
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 6.4c-1.6-1.5-3.9-2-6.2-2v13c2.3 0 4.6.5 6.2 2 1.6-1.5 3.9-2 6.2-2v-13c-2.3 0-4.6.5-6.2 2z"/><path d="M12 6.4v13"/></svg></span>
-    <span class="lbl">翻开书</span>
+    <span class="lbl" data-en="Book">翻开书</span>
   </button>
-  <button class="hud-btn hud-help" id="help-btn" type="button" aria-expanded="false" aria-controls="help-panel" aria-label="操作说明">
+  <button class="hud-btn hud-help" id="help-btn" type="button" aria-expanded="false" aria-controls="help-panel" aria-label="操作说明" data-en-aria="Controls">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.4" r="0.95" fill="currentColor" stroke="none"/></svg></span>
-    <span class="lbl">操作</span>
+    <span class="lbl" data-en="Help">操作</span>
   </button>
 </div>
 <!-- 书房覆盖层：popup-books 书房目录册整页装进 iframe。打开时主世界渲染
@@ -329,12 +329,12 @@
      没有 ?sea 那种转场/重建，进出都是一层 CSS 淡入淡出。src 首次打开才赋值，
      之后保留：翻到一半合上书，再翻开还在那一页。 -->
 <div class="book-overlay" id="book-overlay" hidden>
-  <iframe class="book-frame" id="book-frame" title="popup-books 书房"></iframe>
+  <iframe class="book-frame" id="book-frame" title="popup-books 书房" data-en-title="popup-books study"></iframe>
   <!-- 占位：popup-books 是 1.3MB 自带全部素材的单页，本地实测要 2.3s 才画出
        第一帧。原来这段等待露的是覆盖层的近黑底，点「翻开书」就是整屏黑一下——
        读起来像崩了。换成书桌木色 + 一行提示，iframe load 后撤掉（main.js 管）。 -->
   <div class="book-loading" id="book-loading">
-    <span class="book-loading-txt">正在翻开书…</span>
+    <span class="book-loading-txt" data-en="Opening the book…">正在翻开书…</span>
   </div>
 </div>
 <!-- 水下世界 HUD：进 ?sea 后 body 带 .is-underwater，飞行那套 HUD 全部隐藏，
@@ -342,86 +342,86 @@
      是平移、QE 是升降，只能瞎试。 -->
 <div class="hud sea-hud" id="sea-hud" hidden>
   <div class="sea-hint" role="note">
-    <span><b>拖动</b>环绕</span>
-    <span><b>⌘ / ⌥ + 双指</b>平移</span>
-    <span><b>滚轮</b>推拉</span>
-    <span><b>W A S D</b>移动</span>
-    <span><b>Q / E</b>升降</span>
+    <span data-en=" orbit"><b data-en="Drag">拖动</b>环绕</span>
+    <span data-en=" pan"><b data-en="⌘ / ⌥ + two fingers">⌘ / ⌥ + 双指</b>平移</span>
+    <span data-en=" to zoom"><b data-en="Scroll">滚轮</b>推拉</span>
+    <span data-en=" move"><b>W A S D</b>移动</span>
+    <span data-en=" rise / sink"><b>Q / E</b>升降</span>
   </div>
-  <button class="hud-btn sea-surface-btn" id="sea-surface-btn" type="button" aria-label="浮出水面，回到天空">
+  <button class="hud-btn sea-surface-btn" id="sea-surface-btn" type="button" aria-label="浮出水面，回到天空" data-en-aria="Surfacing, back to the sky">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 15.6c1.7 0 1.7 1.5 3.4 1.5s1.7-1.5 3.4-1.5 1.7 1.5 3.4 1.5 1.7-1.5 3.4-1.5 1.7 1.5 3.4 1.5"/><path d="M12 12.4V4.2"/><path d="M8.4 7.8 12 4.2l3.6 3.6"/></svg></span>
-    <span class="lbl">浮出水面</span>
+    <span class="lbl" data-en="Surface">浮出水面</span>
   </button>
 </div>
 <!-- 降落点选择：点「降落」时从按钮上方展开。只在空中出现——
      落地/过渡中那颗按钮是起飞/取消，没有选项可言（见 main.js）。 -->
 <div class="hud land-panel" id="land-panel" hidden>
-  <div class="help-head"><b>降落到</b><span>点空白关闭</span></div>
+  <div class="help-head"><b data-en="Land at">降落到</b><span data-en="tap elsewhere to close">点空白关闭</span></div>
   <!-- 选项由 main.js 从 places 动态渲染（含预览图）：城堡/庭院走起降 pad，
        其余地标走「去某地」环上就地落脚。 -->
 </div>
 <div class="hud help-panel" id="help-panel" hidden>
-  <div class="help-head"><b>操作说明</b><span>点击 i 固定 · Esc 关闭</span></div>
+  <div class="help-head"><b data-en="Controls">操作说明</b><span data-en="Tap i to pin · Esc to close">点击 i 固定 · Esc 关闭</span></div>
   <div class="help-body">
     <div class="help-grp">
-      <div class="help-grp-k">驾驶</div>
-      <div class="help-row help-kb"><span class="help-key">W A S D / ↑ ↓ ← →</span><span class="help-dsc">驾驶</span></div>
-      <div class="help-row help-kb"><span class="help-key">Q / E</span><span class="help-dsc">升降</span></div>
-      <div class="help-row help-kb"><span class="help-key">空格</span><span class="help-dsc">俯冲</span></div>
-      <div class="help-row"><span class="help-key">点 / 按住身子</span><span class="help-dsc">加速</span></div>
-      <div class="help-row"><span class="help-key">点翼</span><span class="help-dsc">转弯</span></div>
-      <div class="help-row help-kb"><span class="help-key">⌘ + 双指上下</span><span class="help-dsc">升降</span></div>
-      <div class="help-row help-kb"><span class="help-key">⌘ + 双指左右</span><span class="help-dsc">转向</span></div>
-      <div class="help-row help-kb"><span class="help-key">⌘ + ⇧ + 双指上下</span><span class="help-dsc">油门</span></div>
-      <div class="help-row help-touch"><span class="help-key">左指拖 · 竖</span><span class="help-dsc">升降（推多快爬多快，松手停住）</span></div>
-      <div class="help-row help-touch"><span class="help-key">左指拖 · 横</span><span class="help-dsc">侧翼（压坡转弯）</span></div>
-      <div class="help-row help-touch"><span class="help-key">右指拖</span><span class="help-dsc">转视野</span></div>
-      <div class="help-row help-touch"><span class="help-key">右指长按</span><span class="help-dsc">鼓翼加速（按住；落地后 = 快走）</span></div>
-      <div class="help-row help-touch"><span class="help-key">右指双击</span><span class="help-dsc">收翅减速（三档，最低档再双击展翅）</span></div>
-      <div class="help-row help-touch"><span class="help-key">双手各点一下</span><span class="help-dsc">俯冲</span></div>
-      <div class="help-row help-touch"><span class="help-key">双手各点两下</span><span class="help-dsc">盘旋一周（半径见设置）</span></div>
+      <div class="help-grp-k" data-en="Flying">驾驶</div>
+      <div class="help-row help-kb"><span class="help-key">W A S D / ↑ ↓ ← →</span><span class="help-dsc" data-en="Steer">驾驶</span></div>
+      <div class="help-row help-kb"><span class="help-key">Q / E</span><span class="help-dsc" data-en="Climb / sink">升降</span></div>
+      <div class="help-row help-kb"><span class="help-key">空格</span><span class="help-dsc" data-en="Dive">俯冲</span></div>
+      <div class="help-row"><span class="help-key" data-en="Tap / hold the body">点 / 按住身子</span><span class="help-dsc" data-en="Speed up">加速</span></div>
+      <div class="help-row"><span class="help-key" data-en="Tap a wing">点翼</span><span class="help-dsc" data-en="Turn">转弯</span></div>
+      <div class="help-row help-kb"><span class="help-key">⌘ + 双指上下</span><span class="help-dsc" data-en="Climb / sink">升降</span></div>
+      <div class="help-row help-kb"><span class="help-key">⌘ + 双指左右</span><span class="help-dsc" data-en="Turn">转向</span></div>
+      <div class="help-row help-kb"><span class="help-key">⌘ + ⇧ + 双指上下</span><span class="help-dsc" data-en="Throttle">油门</span></div>
+      <div class="help-row help-touch"><span class="help-key" data-en="Left drag · vertical">左指拖 · 竖</span><span class="help-dsc" data-en="Climb / sink (push further = faster; stops on release)">升降（推多快爬多快，松手停住）</span></div>
+      <div class="help-row help-touch"><span class="help-key" data-en="Left drag · sideways">左指拖 · 横</span><span class="help-dsc" data-en="Bank (lean into turns)">侧翼（压坡转弯）</span></div>
+      <div class="help-row help-touch"><span class="help-key" data-en="Right drag">右指拖</span><span class="help-dsc" data-en="Look around">转视野</span></div>
+      <div class="help-row help-touch"><span class="help-key" data-en="Right hold">右指长按</span><span class="help-dsc" data-en="Flap for speed (hold; after landing = brisk walk)">鼓翼加速（按住；落地后 = 快走）</span></div>
+      <div class="help-row help-touch"><span class="help-key" data-en="Right double-tap">右指双击</span><span class="help-dsc" data-en="Fold wings to slow (3 gears; double-tap again at the last to unfold)">收翅减速（三档，最低档再双击展翅）</span></div>
+      <div class="help-row help-touch"><span class="help-key" data-en="One tap with each hand">双手各点一下</span><span class="help-dsc" data-en="Dive">俯冲</span></div>
+      <div class="help-row help-touch"><span class="help-key" data-en="Double-tap with each hand">双手各点两下</span><span class="help-dsc" data-en="One full circle (radius in Settings)">盘旋一周（半径见设置）</span></div>
     </div>
     <div class="help-grp">
-      <div class="help-grp-k">视角</div>
-      <div class="help-row help-kb"><span class="help-key">拖动</span><span class="help-dsc">转视野</span></div>
-      <div class="help-row help-kb"><span class="help-key">捏合 / 滚轮</span><span class="help-dsc">变焦</span></div>
-      <div class="help-row help-touch"><span class="help-key">双指捏合</span><span class="help-dsc">变焦</span></div>
-      <div class="help-row help-kb"><span class="help-key">右上「跟随 / 第一视角 / 自由」</span><span class="help-dsc">三态循环切换视角（点图面不切换）</span></div>
-      <div class="help-row help-touch"><span class="help-key">右上准星 / 眼睛图标</span><span class="help-dsc">三态循环：跟随 → 第一视角 → 自由（点图面不切换）</span></div>
-      <div class="help-row help-kb"><span class="help-key">WASD / QE</span><span class="help-dsc">自由视野：镜头前后左右 · 升降</span></div>
-      <div class="help-row help-kb"><span class="help-key">I / O</span><span class="help-dsc">跟随 / 自由视野</span></div>
-      <div class="help-row help-kb"><span class="help-key">R</span><span class="help-dsc">视角复位</span></div>
+      <div class="help-grp-k" data-en="View">视角</div>
+      <div class="help-row help-kb"><span class="help-key" data-en="Drag">拖动</span><span class="help-dsc" data-en="Look around">转视野</span></div>
+      <div class="help-row help-kb"><span class="help-key" data-en="Pinch / scroll">捏合 / 滚轮</span><span class="help-dsc" data-en="Zoom">变焦</span></div>
+      <div class="help-row help-touch"><span class="help-key" data-en="Two-finger pinch">双指捏合</span><span class="help-dsc">变焦</span></div>
+      <div class="help-row help-kb"><span class="help-key" data-en="Top-right “Follow / POV / Free”">右上「跟随 / 第一视角 / 自由」</span><span class="help-dsc" data-en="Cycles the view (tapping the canvas doesn't)">三态循环切换视角（点图面不切换）</span></div>
+      <div class="help-row help-touch"><span class="help-key" data-en="Top-right crosshair / eye icon">右上准星 / 眼睛图标</span><span class="help-dsc" data-en="Cycles Follow → POV → Free (tapping the canvas doesn't)">三态循环：跟随 → 第一视角 → 自由（点图面不切换）</span></div>
+      <div class="help-row help-kb"><span class="help-key">WASD / QE</span><span class="help-dsc" data-en="Free camera: move · rise / sink">自由视野：镜头前后左右 · 升降</span></div>
+      <div class="help-row help-kb"><span class="help-key">I / O</span><span class="help-dsc" data-en="Follow / free camera">跟随 / 自由视野</span></div>
+      <div class="help-row help-kb"><span class="help-key">R</span><span class="help-dsc" data-en="Reset view">视角复位</span></div>
     </div>
     <div class="help-grp">
-      <div class="help-grp-k">起降</div>
-      <div class="help-row help-kb"><span class="help-key">L / T</span><span class="help-dsc">降落 / 起飞</span></div>
-      <div class="help-row help-kb"><span class="help-key">最低净空 + L</span><span class="help-dsc">就地落脚（水面/屋顶除外）</span></div>
-      <div class="help-row help-kb"><span class="help-key">落地后 W A S D</span><span class="help-dsc">走路（⇧ 快走）</span></div>
-      <div class="help-row help-kb"><span class="help-key">F</span><span class="help-dsc">下鸟 / 上鸟（落地后；走近鸟才能上）</span></div>
-      <div class="help-row help-touch"><span class="help-key">压到最低后点「降落」</span><span class="help-dsc">就地落脚（水面/屋顶除外）</span></div>
-      <div class="help-row help-touch"><span class="help-key">落地后 左指拖</span><span class="help-dsc">走路（拖得越远走得越快）</span></div>
-      <div class="help-row"><span class="help-key">右下角按钮</span><span class="help-dsc">降落（城堡 / 庭院）/ 起飞 / 下鸟</span></div>
+      <div class="help-grp-k" data-en="Land &amp; takeoff">起降</div>
+      <div class="help-row help-kb"><span class="help-key">L / T</span><span class="help-dsc" data-en="Land / take off">降落 / 起飞</span></div>
+      <div class="help-row help-kb"><span class="help-key" data-en="Min. clearance + L">最低净空 + L</span><span class="help-dsc" data-en="Set down on the spot (not on water / rooftops)">就地落脚（水面/屋顶除外）</span></div>
+      <div class="help-row help-kb"><span class="help-key" data-en="After landing, W A S D">落地后 W A S D</span><span class="help-dsc" data-en="Walk (⇧ to hurry)">走路（⇧ 快走）</span></div>
+      <div class="help-row help-kb"><span class="help-key">F</span><span class="help-dsc" data-en="Dismount / mount (after landing; walk close to mount)">下鸟 / 上鸟（落地后；走近鸟才能上）</span></div>
+      <div class="help-row help-touch"><span class="help-key" data-en="At minimum height, tap “Land”">压到最低后点「降落」</span><span class="help-dsc" data-en="Set down on the spot (not on water / rooftops)">就地落脚（水面/屋顶除外）</span></div>
+      <div class="help-row help-touch"><span class="help-key" data-en="After landing, left drag">落地后 左指拖</span><span class="help-dsc" data-en="Walk (farther drag = faster)">走路（拖得越远走得越快）</span></div>
+      <div class="help-row"><span class="help-key" data-en="Bottom-right buttons">右下角按钮</span><span class="help-dsc" data-en="Land (castle / courtyard) / take off / dismount">降落（城堡 / 庭院）/ 起飞 / 下鸟</span></div>
     </div>
     <div class="help-grp">
-      <div class="help-grp-k">气候</div>
-      <div class="help-row help-kb"><span class="help-key">1 – 4</span><span class="help-dsc">春 · 夏 · 秋 · 冬</span></div>
-      <div class="help-row help-kb"><span class="help-key">5 / 6</span><span class="help-dsc">换天气 / 换光照</span></div>
-      <div class="help-row"><span class="help-key">左下胶囊</span><span class="help-dsc">气候面板</span></div>
+      <div class="help-grp-k" data-en="Weather">气候</div>
+      <div class="help-row help-kb"><span class="help-key">1 – 4</span><span class="help-dsc" data-en="Spring · Summer · Autumn · Winter">春 · 夏 · 秋 · 冬</span></div>
+      <div class="help-row help-kb"><span class="help-key">5 / 6</span><span class="help-dsc" data-en="Change weather / light">换天气 / 换光照</span></div>
+      <div class="help-row"><span class="help-key" data-en="Bottom-left pill">左下胶囊</span><span class="help-dsc" data-en="Climate panel">气候面板</span></div>
     </div>
     <div class="help-grp">
-      <div class="help-grp-k">面板</div>
-      <div class="help-row help-kb"><span class="help-key">,</span><span class="help-dsc">设置 · 声音 / 视角 / 手感 / 录制</span></div>
-      <div class="help-row help-kb"><span class="help-key">M</span><span class="help-dsc">配乐开关</span></div>
-      <div class="help-row help-touch"><span class="help-key">右上「设置」</span><span class="help-dsc">声音 / 视角 / 手感 / 录制</span></div>
-      <div class="help-row"><span class="help-key">点左上标题</span><span class="help-dsc">性能角标（fps / 帧时长 / 分辨率 / 降档）</span></div>
+      <div class="help-grp-k" data-en="Panels">面板</div>
+      <div class="help-row help-kb"><span class="help-key">,</span><span class="help-dsc" data-en="Settings · sound / view / feel / capture">设置 · 声音 / 视角 / 手感 / 录制</span></div>
+      <div class="help-row help-kb"><span class="help-key">M</span><span class="help-dsc" data-en="Music on / off">配乐开关</span></div>
+      <div class="help-row help-touch"><span class="help-key" data-en="Top-right “Settings”">右上「设置」</span><span class="help-dsc" data-en="Sound / view / feel / capture">声音 / 视角 / 手感 / 录制</span></div>
+      <div class="help-row"><span class="help-key" data-en="Tap the top-left title">点左上标题</span><span class="help-dsc" data-en="Perf badge (fps / frame time / resolution / downshift)">性能角标（fps / 帧时长 / 分辨率 / 降档）</span></div>
     </div>
     <div class="help-grp">
-      <div class="help-grp-k">截图 / 录制</div>
-      <div class="help-row help-kb"><span class="help-key">P</span><span class="help-dsc">截图 · 存到下载目录</span></div>
-      <div class="help-row help-kb"><span class="help-key">P P</span><span class="help-dsc">录屏开始 / 结束 · MP4</span></div>
-      <div class="help-row help-touch"><span class="help-key">设置 · 录制 · 手动</span><span class="help-dsc">截一张图 / 录屏（存到「文件」或相册）</span></div>
-      <div class="help-row"><span class="help-key">右上红方块</span><span class="help-dsc">录屏中随时结束</span></div>
-      <div class="help-row"><span class="help-key">设置 · 录制</span><span class="help-dsc">精选路线 · 8~13 秒成片</span></div>
+      <div class="help-grp-k" data-en="Shots &amp; clips">截图 / 录制</div>
+      <div class="help-row help-kb"><span class="help-key">P</span><span class="help-dsc" data-en="Screenshot · saved to Downloads">截图 · 存到下载目录</span></div>
+      <div class="help-row help-kb"><span class="help-key">P P</span><span class="help-dsc" data-en="Record start / stop · MP4">录屏开始 / 结束 · MP4</span></div>
+      <div class="help-row help-touch"><span class="help-key" data-en="Settings · Capture · Manual">设置 · 录制 · 手动</span><span class="help-dsc" data-en="Screenshot / recording (to Files or Photos)">截一张图 / 录屏（存到「文件」或相册）</span></div>
+      <div class="help-row"><span class="help-key" data-en="Top-right red square">右上红方块</span><span class="help-dsc" data-en="Tap anytime to stop recording">录屏中随时结束</span></div>
+      <div class="help-row"><span class="help-key" data-en="Settings · Capture">设置 · 录制</span><span class="help-dsc" data-en="Curated routes · 8–13 s clips">精选路线 · 8~13 秒成片</span></div>
     </div>
   </div>
 </div>
@@ -430,76 +430,76 @@
      面板从胶囊上方展开（见 .climate-panel）。 -->
 <div class="hud hud-climatebar">
   <button class="hud-climate" id="climate-btn" type="button" aria-expanded="false">
-    <span id="climate-label">☀ 夏 · 晴 · 午后</span>
+    <span id="climate-label" data-en="☀ Summer · Clear · Afternoon">☀ 夏 · 晴 · 午后</span>
   </button>
 </div>
 <div class="hud climate-panel" id="climate-panel" hidden>
-  <div class="cli-row"><span class="cli-k">季节</span>
-    <button data-dim="season" data-value="spring">春</button>
-    <button data-dim="season" data-value="summer">夏</button>
-    <button data-dim="season" data-value="autumn">秋</button>
-    <button data-dim="season" data-value="winter">冬</button>
+  <div class="cli-row"><span class="cli-k" data-en="Season">季节</span>
+    <button data-dim="season" data-value="spring" data-en="Spring">春</button>
+    <button data-dim="season" data-value="summer" data-en="Summer">夏</button>
+    <button data-dim="season" data-value="autumn" data-en="Autumn">秋</button>
+    <button data-dim="season" data-value="winter" data-en="Winter">冬</button>
   </div>
-  <div class="cli-row"><span class="cli-k">天气</span>
-    <button data-dim="weather" data-value="clear">晴</button>
-    <button data-dim="weather" data-value="overcast">阴</button>
-    <button data-dim="weather" data-value="rain">雨</button>
-    <button data-dim="weather" data-value="snow">雪</button>
+  <div class="cli-row"><span class="cli-k" data-en="Weather">天气</span>
+    <button data-dim="weather" data-value="clear" data-en="Clear">晴</button>
+    <button data-dim="weather" data-value="overcast" data-en="Overcast">阴</button>
+    <button data-dim="weather" data-value="rain" data-en="Rain">雨</button>
+    <button data-dim="weather" data-value="snow" data-en="Snow">雪</button>
   </div>
-  <div class="cli-row"><span class="cli-k">光照</span>
-    <button data-dim="light" data-value="afternoon">午后</button>
-    <button data-dim="light" data-value="golden">黄金时刻</button>
+  <div class="cli-row"><span class="cli-k" data-en="Light">光照</span>
+    <button data-dim="light" data-value="afternoon" data-en="Afternoon">午后</button>
+    <button data-dim="light" data-value="golden" data-en="Golden hour">黄金时刻</button>
   </div>
 </div>
 <!-- 设置：五页，顺序 声音 / 视角 / 画面 / 手感 / 存档。手感那页再分三个
      二级页（操控 / 速度与落地 / 镜头与范围）；存档页分今日 / 护照 / 配置。
      全部写在 localStorage 里，进页默认全开——用户关过一次才算「他说不要」。 -->
 <div class="hud sound-panel" id="sound-panel" hidden>
-  <div class="tune-head"><b>设置</b><span id="build-tag">自动记住</span></div>
-  <div class="set-tabs" role="tablist" aria-label="设置分类">
-    <button class="set-tab is-on" id="set-tab-sound" type="button" role="tab" aria-selected="true" aria-controls="set-pane-sound">声音</button>
-    <button class="set-tab" id="set-tab-view" type="button" role="tab" aria-selected="false" aria-controls="set-pane-view">视角</button>
-    <button class="set-tab" id="set-tab-gfx" type="button" role="tab" aria-selected="false" aria-controls="set-pane-gfx">画面</button>
-    <button class="set-tab" id="set-tab-tune" type="button" role="tab" aria-selected="false" aria-controls="set-pane-tune">手感</button>
-    <button class="set-tab" id="set-tab-archive" type="button" role="tab" aria-selected="false" aria-controls="set-pane-archive">存档</button>
+  <div class="tune-head"><b data-en="Settings">设置</b><span id="build-tag" data-en="Auto-saved">自动记住</span></div>
+  <div class="set-tabs" role="tablist" aria-label="设置分类" data-en-aria="Settings sections">
+    <button class="set-tab is-on" id="set-tab-sound" type="button" role="tab" aria-selected="true" aria-controls="set-pane-sound" data-en="Sound">声音</button>
+    <button class="set-tab" id="set-tab-view" type="button" role="tab" aria-selected="false" aria-controls="set-pane-view" data-en="View">视角</button>
+    <button class="set-tab" id="set-tab-gfx" type="button" role="tab" aria-selected="false" aria-controls="set-pane-gfx" data-en="Graphics">画面</button>
+    <button class="set-tab" id="set-tab-tune" type="button" role="tab" aria-selected="false" aria-controls="set-pane-tune" data-en="Feel">手感</button>
+    <button class="set-tab" id="set-tab-archive" type="button" role="tab" aria-selected="false" aria-controls="set-pane-archive" data-en="Data">存档</button>
   </div>
   <div class="set-pane" id="set-pane-sound" role="tabpanel" aria-labelledby="set-tab-sound">
     <div class="sound-body">
       <div class="sound-row">
-        <span class="sound-k">声音总开关</span>
-        <button class="sw" id="sw-master" type="button" role="switch" aria-checked="true" aria-label="声音总开关"></button>
+        <span class="sound-k" data-en="Master sound">声音总开关</span>
+        <button class="sw" id="sw-master" type="button" role="switch" aria-checked="true" aria-label="声音总开关" data-en-aria="Master sound"></button>
       </div>
       <div class="sound-sep"></div>
       <div class="sound-row">
-        <span class="sound-k">背景音乐</span>
-        <button class="sw" id="sw-bgm" type="button" role="switch" aria-checked="true" aria-label="背景音乐"></button>
+        <span class="sound-k" data-en="Music">背景音乐</span>
+        <button class="sw" id="sw-bgm" type="button" role="switch" aria-checked="true" aria-label="背景音乐" data-en-aria="Music"></button>
       </div>
       <div class="sound-row sound-vol">
-        <span class="sound-k">音乐音量</span>
-        <input type="range" id="vol-bgm" min="0" max="1" step="0.05" value="1" aria-label="背景音乐音量">
+        <span class="sound-k" data-en="Music volume">音乐音量</span>
+        <input type="range" id="vol-bgm" min="0" max="1" step="0.05" value="1" aria-label="背景音乐音量" data-en-aria="Music volume">
         <span class="sound-v" id="vol-bgm-v">100%</span>
       </div>
       <div class="sound-sep"></div>
       <div class="sound-row">
-        <span class="sound-k">环境音</span>
-        <button class="sw" id="sw-amb" type="button" role="switch" aria-checked="true" aria-label="环境音"></button>
+        <span class="sound-k" data-en="Ambience">环境音</span>
+        <button class="sw" id="sw-amb" type="button" role="switch" aria-checked="true" aria-label="环境音" data-en-aria="Ambience"></button>
       </div>
       <div class="sound-row sound-vol">
-        <span class="sound-k">环境音量</span>
-        <input type="range" id="vol-amb" min="0" max="1" step="0.05" value="0.55" aria-label="环境音量">
+        <span class="sound-k" data-en="Ambience volume">环境音量</span>
+        <input type="range" id="vol-amb" min="0" max="1" step="0.05" value="0.55" aria-label="环境音量" data-en-aria="Ambience volume">
         <span class="sound-v" id="vol-amb-v">55%</span>
       </div>
       <div class="sound-sep"></div>
       <div class="sound-row">
-        <span class="sound-k">界面音效</span>
-        <button class="sw" id="sw-ui" type="button" role="switch" aria-checked="true" aria-label="界面音效"></button>
+        <span class="sound-k" data-en="UI sounds">界面音效</span>
+        <button class="sw" id="sw-ui" type="button" role="switch" aria-checked="true" aria-label="界面音效" data-en-aria="UI sounds"></button>
       </div>
       <div class="sound-row sound-vol">
-        <span class="sound-k">界面音量</span>
-        <input type="range" id="vol-ui" min="0" max="1" step="0.05" value="0.7" aria-label="界面音效音量">
+        <span class="sound-k" data-en="UI volume">界面音量</span>
+        <input type="range" id="vol-ui" min="0" max="1" step="0.05" value="0.7" aria-label="界面音效音量" data-en-aria="UI sounds volume">
         <span class="sound-v" id="vol-ui-v">70%</span>
       </div>
-      <div class="sound-note">风声跟空速走（带阵风起伏），掠水面有流水声；雨雪跟气候走。界面音效覆盖开关、按钮、页签、面板开合与滑杆，总开关一票否决。</div>
+      <div class="sound-note" data-en="Wind follows airspeed (with gusts); skimming water adds a flowing-water layer; rain and snow follow the climate. UI sounds cover switches, buttons, tabs, panels and sliders — the master switch vetoes all.">风声跟空速走（带阵风起伏），掠水面有流水声；雨雪跟气候走。界面音效覆盖开关、按钮、页签、面板开合与滑杆，总开关一票否决。</div>
     </div>
   </div>
   <!-- 手感页的内容由 main.js 建（24 根滑杆 + 底部说明/重置） -->
@@ -508,21 +508,21 @@
        偏航角（rad，相对于默认那档右后 45°），由 main.js 换算成 viewYaw，
        不在这里算。第一视角不用公转预设，进去时全部熄灭。 -->
   <div class="set-pane set-pane-view" id="set-pane-view" role="tabpanel" aria-labelledby="set-tab-view" hidden>
-    <div class="view-k">镜头</div>
-    <div class="view-opts" role="group" aria-label="镜头模式">
-      <button class="view-opt is-on" type="button" data-view="follow" aria-pressed="true">跟随大鸟</button>
-      <button class="view-opt" type="button" data-view="pov" aria-pressed="false">第一视角</button>
-      <button class="view-opt" type="button" data-view="free" aria-pressed="false">自由视野</button>
+    <div class="view-k" data-en="Camera">镜头</div>
+    <div class="view-opts" role="group" aria-label="镜头模式" data-en-aria="Camera mode">
+      <button class="view-opt is-on" type="button" data-view="follow" aria-pressed="true" data-en="Follow the bird">跟随大鸟</button>
+      <button class="view-opt" type="button" data-view="pov" aria-pressed="false" data-en="First-person">第一视角</button>
+      <button class="view-opt" type="button" data-view="free" aria-pressed="false" data-en="Free camera">自由视野</button>
     </div>
-    <div class="view-k">跟随机位</div>
-    <div class="view-opts view-grid" role="group" aria-label="跟随机位">
-      <button class="view-opt view-wide is-on" type="button" data-yaw="0" aria-pressed="true">默认 · 略偏右后</button>
-      <button class="view-opt" type="button" data-yaw="-0.197" aria-pressed="false">正后方</button>
-      <button class="view-opt" type="button" data-yaw="1.374" aria-pressed="false">右侧方</button>
-      <button class="view-opt" type="button" data-yaw="-1.768" aria-pressed="false">左侧方</button>
-      <button class="view-opt" type="button" data-yaw="2.944" aria-pressed="false">正前方</button>
+    <div class="view-k" data-en="Follow presets">跟随机位</div>
+    <div class="view-opts view-grid" role="group" aria-label="跟随机位" data-en-aria="Follow presets">
+      <button class="view-opt view-wide is-on" type="button" data-yaw="0" aria-pressed="true" data-en="Default · slightly right-rear">默认 · 略偏右后</button>
+      <button class="view-opt" type="button" data-yaw="-0.197" aria-pressed="false" data-en="Dead behind">正后方</button>
+      <button class="view-opt" type="button" data-yaw="1.374" aria-pressed="false" data-en="Right side">右侧方</button>
+      <button class="view-opt" type="button" data-yaw="-1.768" aria-pressed="false" data-en="Left side">左侧方</button>
+      <button class="view-opt" type="button" data-yaw="2.944" aria-pressed="false" data-en="Dead ahead">正前方</button>
     </div>
-    <div class="sound-note">机位跟着这个预设走，刷新后仍记得。拖动 / 双指只是临时环顾（不改预设），R 回到预设。第一视角骑乘时就在骑手头顶、靠广角撑开视野（鸟颈和鸟头从下沿升起入画；人自己那具身体和身下的鞍垫都不画）。嫌鸟头大就去「手感 → 镜头与范围」调「第一视角后撤 / 广角」——撤得远、视野大，鸟头就小；「第一视角高度」管鸟背和双翼进画多少。三根都只影响第一视角。第一视角里点图面不再给加速 / 转弯（眼睛就在鸟身上，屏幕上点哪儿都是它自己），转向用 A / D 或触屏左手拖。转弯时像骑手靠身体找平衡——地平线只跟着歪三成、振翅起伏只跟四分之一，不晕；步行时就是骑手眼睛的高度，公转预设不适用，拖拽同样只是临时环顾。自由视野里驾驶键改开镜头：WASD 前后左右、QE 升降、Shift 加速（⌥ + 拖拽同效）；鸟交给自动驾驶接着飞。</div>
+    <div class="sound-note" data-en="The camera follows this preset and remembers it across reloads; drag / pinch is a temporary look-around and R returns to it. In first-person you sit at the rider's head with a wide FOV holding the view (the bird's neck and head rise into frame from the bottom edge; the rider's body and saddle pad aren't drawn). If the head feels big, go to Feel → Camera &amp; range and raise “POV eye setback / wide angle” — farther and wider makes the head smaller; “POV eye rise” sets how much back and wings show. The three sliders only affect first-person. Tapping the canvas no longer speeds or turns there (your eye is on the bird — every point on screen is it); steer with A / D or a left-hand drag. In turns the rider balances with their body: the horizon leans only 30% and the wingbeat bob a quarter, so it doesn't sway. On foot it's the rider's eye height; orbit presets don't apply and drag is still a temporary look-around. In free camera the driving keys move the camera instead — WASD, Q/E rise &amp; sink, Shift to speed (⌥ + drag does the same) — while the bird flies on autopilot.">机位跟着这个预设走，刷新后仍记得。拖动 / 双指只是临时环顾（不改预设），R 回到预设。第一视角骑乘时就在骑手头顶、靠广角撑开视野（鸟颈和鸟头从下沿升起入画；人自己那具身体和身下的鞍垫都不画）。嫌鸟头大就去「手感 → 镜头与范围」调「第一视角后撤 / 广角」——撤得远、视野大，鸟头就小；「第一视角高度」管鸟背和双翼进画多少。三根都只影响第一视角。第一视角里点图面不再给加速 / 转弯（眼睛就在鸟身上，屏幕上点哪儿都是它自己），转向用 A / D 或触屏左手拖。转弯时像骑手靠身体找平衡——地平线只跟着歪三成、振翅起伏只跟四分之一，不晕；步行时就是骑手眼睛的高度，公转预设不适用，拖拽同样只是临时环顾。自由视野里驾驶键改开镜头：WASD 前后左右、QE 升降、Shift 加速（⌥ + 拖拽同效）；鸟交给自动驾驶接着飞。</div>
   </div>
   <!-- 画面页：院子草 + 录制。院子草是全场最贵的一笔静态内容（22.5 万实例 /
        29MB 顶点缓冲 / 构建几秒），而只有贴地走或落在院子里才看得见——手机
@@ -531,45 +531,45 @@
        按钮文字由 main.js 按录屏状态改（开始录屏 / 停止录屏），路线卡也由
        main.js 按 capture-routes.js 的数据建。 -->
   <div class="set-pane" id="set-pane-gfx" role="tabpanel" aria-labelledby="set-tab-gfx" hidden>
-    <div class="view-k">画质</div>
+    <div class="view-k" data-en="Quality">画质</div>
     <div class="sound-row">
-      <span class="sound-k">院子草</span>
-      <button class="sw" id="sw-grass" type="button" role="switch" aria-checked="false" aria-label="院子草"></button>
+      <span class="sound-k" data-en="Yard grass">院子草</span>
+      <button class="sw" id="sw-grass" type="button" role="switch" aria-checked="false" aria-label="院子草" data-en-aria="Yard grass"></button>
     </div>
-    <div class="sound-note">城墙里的真草叶。只有贴地走或落在院子里才看得见，高空会自动撤掉。关掉时整片草坪连构建都不做——省下约 29MB 顶点数据与几秒加载时间。手机默认关、桌面默认开。</div>
+    <div class="sound-note" data-en="Real grass blades inside the walls. Only visible down low — walking the ground or standing in the yard — it folds away up high. Off means the whole lawn isn't even built, saving about 29 MB of vertex data and a few seconds of load. Phones default off, desktops on.">城墙里的真草叶。只有贴地走或落在院子里才看得见，高空会自动撤掉。关掉时整片草坪连构建都不做——省下约 29MB 顶点数据与几秒加载时间。手机默认关、桌面默认开。</div>
     <div class="sound-sep"></div>
-    <div class="view-k">手动</div>
+    <div class="view-k" data-en="Manual">手动</div>
     <div class="view-opts">
-      <button class="view-opt" id="cap-shot" type="button">截一张图</button>
-      <button class="view-opt" id="cap-rec" type="button">开始录屏</button>
+      <button class="view-opt" id="cap-shot" type="button" data-en="Screenshot">截一张图</button>
+      <button class="view-opt" id="cap-rec" type="button" data-en="Start recording">开始录屏</button>
     </div>
-    <div class="view-k">精选路线 · 每条自带节奏</div>
+    <div class="view-k" data-en="Curated routes · each with its own pace">精选路线 · 每条自带节奏</div>
     <div class="cap-routes" id="cap-routes"></div>
-    <div class="sound-note">点一条路线：3 秒倒计时后瞬移到起点，自动录 8~13 秒（每条时长与速度节奏不同），并在预设高光时刻抓一张海报帧。竖屏下每条路线会换成对应机位（横竖屏构图不同）；录制时航线速度固定 1×，不受设置里的倍率影响；录制期间驾驶与视角锁定，Esc 或右上红方块可提前结束。截库存 PNG、录屏存 MP4（设备不支持时退回 WebM），都落到「下载」目录。</div>
+    <div class="sound-note" data-en="Tap a route: after a 3-second countdown you jump to its start and the shot records 8–13 s automatically (each route has its own length and pace), grabbing a poster frame at the scripted highlight. In portrait each route switches to its portrait camera (framing differs by orientation); route speed is locked at 1× while recording, ignoring your multiplier; driving and view are locked — Esc or the top-right red square ends early. Stills save as PNG and clips as MP4 (WebM where unsupported), all into Downloads.">点一条路线：3 秒倒计时后瞬移到起点，自动录 8~13 秒（每条时长与速度节奏不同），并在预设高光时刻抓一张海报帧。竖屏下每条路线会换成对应机位（横竖屏构图不同）；录制时航线速度固定 1×，不受设置里的倍率影响；录制期间驾驶与视角锁定，Esc 或右上红方块可提前结束。截库存 PNG、录屏存 MP4（设备不支持时退回 WebM），都落到「下载」目录。</div>
   </div>
   <!-- 存档页：三个子页签——今日流水 / 旅行护照 / 配置文件。
        日志内容由 journal-ui.js 现算现画；配置把几组 localStorage 设置整包
        导出 / 导入（换设备、换端口、重装主屏图标之后不必重调滑杆）。 -->
   <div class="set-pane set-pane-archive" id="set-pane-archive" role="tabpanel" aria-labelledby="set-tab-archive" hidden>
-    <div class="set-tabs set-tabs-sub" role="tablist" aria-label="存档分类">
-      <button class="set-tab is-on" id="ja-today" type="button" role="tab" aria-selected="true" aria-controls="j-today">今日</button>
-      <button class="set-tab" id="ja-pass" type="button" role="tab" aria-selected="false" aria-controls="j-pass">护照</button>
-      <button class="set-tab" id="ja-cfg" type="button" role="tab" aria-selected="false" aria-controls="j-cfg">配置</button>
+    <div class="set-tabs set-tabs-sub" role="tablist" aria-label="存档分类" data-en-aria="Data sections">
+      <button class="set-tab is-on" id="ja-today" type="button" role="tab" aria-selected="true" aria-controls="j-today" data-en="Today">今日</button>
+      <button class="set-tab" id="ja-pass" type="button" role="tab" aria-selected="false" aria-controls="j-pass" data-en="Passport">护照</button>
+      <button class="set-tab" id="ja-cfg" type="button" role="tab" aria-selected="false" aria-controls="j-cfg" data-en="Backup">配置</button>
     </div>
     <div class="j-body" id="j-today" role="tabpanel" aria-labelledby="ja-today"></div>
     <div class="j-body" id="j-pass" role="tabpanel" aria-labelledby="ja-pass" hidden></div>
     <div class="j-body set-pane-cfg" id="j-cfg" role="tabpanel" aria-labelledby="ja-cfg" hidden>
-      <div class="view-k">配置文件</div>
+      <div class="view-k" data-en="Settings file">配置文件</div>
       <div class="view-opts">
-        <button class="view-opt" id="cfg-export" type="button">导出到文件</button>
-        <button class="view-opt" id="cfg-import" type="button">从文件导入</button>
+        <button class="view-opt" id="cfg-export" type="button" data-en="Export to file">导出到文件</button>
+        <button class="view-opt" id="cfg-import" type="button" data-en="Import from file">从文件导入</button>
       </div>
       <div class="view-opts view-cfg-row">
-        <button class="view-opt" id="cfg-copy" type="button">复制配置</button>
+        <button class="view-opt" id="cfg-copy" type="button" data-en="Copy settings">复制配置</button>
       </div>
-      <input class="cfg-file" type="file" id="cfg-file" accept=".json,application/json" aria-label="选择配置文件">
-      <div class="cfg-status" id="cfg-status">还没有导出或导入</div>
-      <div class="sound-note">导出的文件里是五组设置：声音（开关与音量）、视角（镜头模式与机位预设）、画面（院子草）、手感（全部滑杆）、手感页上次停在哪一栏。文件很小，AirDrop / iCloud 传到手机再导入即可。导入会覆盖本机同名设置并自动刷新一次。</div>
+      <input class="cfg-file" type="file" id="cfg-file" accept=".json,application/json" aria-label="选择配置文件" data-en-aria="Choose a settings file">
+      <div class="cfg-status" id="cfg-status" data-en="Nothing exported or imported yet">还没有导出或导入</div>
+      <div class="sound-note" data-en="The exported file holds five setting groups: sound (switches &amp; volumes), view (camera mode &amp; preset), graphics (yard grass), feel (every slider), and which feel section you were last on. It's tiny — AirDrop / iCloud it to the phone and import there. Importing overwrites same-named settings on this device and refreshes the page once.">导出的文件里是五组设置：声音（开关与音量）、视角（镜头模式与机位预设）、画面（院子草）、手感（全部滑杆）、手感页上次停在哪一栏。文件很小，AirDrop / iCloud 传到手机再导入即可。导入会覆盖本机同名设置并自动刷新一次。</div>
     </div>
   </div>
 </div>
@@ -578,24 +578,24 @@
      录进成片。倒计时结束自动消失，录制期间只剩右上录屏条与 Esc。 -->
 <div class="cine-overlay" id="cine-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="cine-name">
   <div class="cine-card">
-    <div class="cine-k" id="cine-k">成片 · 准备中</div>
+    <div class="cine-k" id="cine-k" data-en="Clip · getting ready">成片 · 准备中</div>
     <div class="cine-count" id="cine-count">3</div>
-    <div class="cine-name" id="cine-name">路线名</div>
-    <div class="cine-blurb" id="cine-blurb">亮点说明</div>
-    <button class="cine-cancel" id="cine-cancel" type="button">取消</button>
+    <div class="cine-name" id="cine-name" data-en="Route name">路线名</div>
+    <div class="cine-blurb" id="cine-blurb" data-en="Highlights">亮点说明</div>
+    <button class="cine-cancel" id="cine-cancel" type="button" data-en="Cancel">取消</button>
   </div>
 </div>
 
 <!-- 成片结果卡：录完才出现，分享 / 补存海报帧 / 关闭 -->
 <div class="cap-result" id="cap-result" hidden role="dialog" aria-labelledby="cap-result-title">
   <div class="cap-result-card">
-    <div class="cap-result-title" id="cap-result-title">成片已保存</div>
+    <div class="cap-result-title" id="cap-result-title" data-en="Clip saved">成片已保存</div>
     <div class="cap-result-meta" id="cap-result-meta"></div>
     <div class="cap-result-note" id="cap-result-note"></div>
     <div class="cap-result-acts">
-      <button class="view-opt" id="cap-share" type="button">分享</button>
-      <button class="view-opt" id="cap-save-hero" type="button">保存海报帧</button>
-      <button class="view-opt" id="cap-result-close" type="button">关闭</button>
+      <button class="view-opt" id="cap-share" type="button" data-en="Share">分享</button>
+      <button class="view-opt" id="cap-save-hero" type="button" data-en="Save poster frame">保存海报帧</button>
+      <button class="view-opt" id="cap-result-close" type="button" data-en="Close">关闭</button>
     </div>
   </div>
 </div>
@@ -1988,6 +1988,31 @@ body.is-underwater .climate-panel { display: none !important; }
 }
 </style>
 <script>
+/* ?lang=en：把挂了 data-en / data-en-html / data-en-aria / data-en-title /
+   data-en-chars 的静态文案换成英文（como-villa 同款扫描器 + 逐字标题特例）。
+   中文是默认态：无 ?lang 时整个脚本直接返回，DOM 逐字节不变。 */
+(function () {
+  if (new URLSearchParams(location.search).get('lang') !== 'en') return;
+  document.documentElement.lang = 'en';
+  document.title = 'A Flight Over the Ghibli Castle · three.js';
+  document.querySelector('meta[name="apple-mobile-web-app-title"]')
+    ?.setAttribute('content', 'Sky Ride');
+  for (const el of document.querySelectorAll('[data-en]')) {
+    const tn = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+    if (tn) tn.textContent = el.dataset.en;
+  }
+  for (const el of document.querySelectorAll('[data-en-html]')) el.innerHTML = el.dataset.enHtml;
+  for (const el of document.querySelectorAll('[data-en-chars]')) {
+    // 启动页标题逐字 span（--i 驱动 animation-delay）：按字符重建，空格不塌。
+    el.innerHTML = [...el.dataset.enChars].map((c, i) =>
+      `<span style="--i:${i}">${c === ' ' ? '&nbsp;' : c}</span>`).join('');
+    el.setAttribute('aria-label', el.dataset.enChars);
+  }
+  for (const el of document.querySelectorAll('[data-en-aria]')) el.setAttribute('aria-label', el.dataset.enAria);
+  for (const el of document.querySelectorAll('[data-en-title]')) el.setAttribute('title', el.dataset.enTitle);
+})();
+</script>
+<script>
 /* 启动页：动画 + 声音 + 就绪等待。
    声音按浏览器自动播放策略只能从用户手势里起——所以这里不是「转圈等加载」，
    而是一次「轻触起飞」：手势里建 AudioContext（风 + D 大调琶音 + 低频垫），
@@ -2002,6 +2027,7 @@ body.is-underwater .climate-panel { display: none !important; }
     return;
   }
 
+  const EN = new URLSearchParams(location.search).get('lang') === 'en';
   const startBtn = document.getElementById('splash-start');
   const statusEl = document.getElementById('splash-status');
   const t0 = performance.now();
@@ -2163,7 +2189,7 @@ body.is-underwater .climate-panel { display: none !important; }
     if (ready || finished) return;
     ready = true;
     splash.classList.add('is-ready');
-    setStatus(tapped ? '风已起 · 马上出发' : '山谷已就绪 · 轻触起飞');
+    setStatus(tapped ? (EN ? 'The wind is up · lifting off shortly' : '风已起 · 马上出发') : (EN ? 'The valley is ready · tap to take off' : '山谷已就绪 · 轻触起飞'));
     maybeFinish();
   };
 
@@ -2184,7 +2210,7 @@ body.is-underwater .climate-panel { display: none !important; }
     tapped = true;
     splash.classList.add('is-tapped');
     if (startBtn) startBtn.disabled = true;
-    setStatus(ready ? '风已起 · 马上出发' : '正在铺开山谷与云…');
+    setStatus(ready ? (EN ? 'The wind is up · lifting off shortly' : '风已起 · 马上出发') : (EN ? 'Unfolding the valley and clouds…' : '正在铺开山谷与云…'));
     if (window.__sound?.master !== false) sound.start();
     maybeFinish();
   };
@@ -2202,7 +2228,7 @@ body.is-underwater .climate-panel { display: none !important; }
 
   // 兜底：模块加载失败时启动页不能无限等；文案给个提示，按钮仍可点
   setTimeout(() => {
-    if (!ready && !finished) setStatus('山谷有点大 · 还在铺云…');
+    if (!ready && !finished) setStatus(EN ? 'A big valley · still laying the clouds…' : '山谷有点大 · 还在铺云…');
   }, 12000);
 
   // 给自动化留个把手：真机 QA 可以 __splash.dismiss() 跳过启动页

@@ -8,6 +8,8 @@
 // 跨页面存活靠 sessionStorage：点「潜水」时写一个标记再跳转，落地页读到标记
 // 就把遮罩先铺上（早于第一帧，不会白闪），构建完再把它推走。
 
+import { t } from '../src/lib/i18n.js?v=20261201a';
+
 const KEY = 'ghibli:sea-transition';
 const STYLE_ID = 'sea-transition-style';
 
@@ -225,15 +227,15 @@ function seeded(seed) {
 const COPY = {
   in: {
     kicker: 'GHIBLI RIDE · DESCENT',
-    title: '潜入珊瑚海',
-    lead: '光会先到，回声随后',
-    status: '正在下潜',
+    title: t('潜入珊瑚海'),
+    lead: t('光会先到，回声随后'),
+    status: t('正在下潜'),
   },
   out: {
     kicker: 'GHIBLI RIDE · ASCENT',
-    title: '浮出水面',
-    lead: '风还在，云也没散',
-    status: '正在上浮',
+    title: t('浮出水面'),
+    lead: t('风还在，云也没散'),
+    status: t('正在上浮'),
   },
 };
 
@@ -333,7 +335,7 @@ export function createDiveTransition(dir = 'in', opts = {}) {
     markReady(label) {
       ready = true;
       el.classList.add('is-ready');
-      api.setStage(label || '轻触继续', 1);
+      api.setStage(label || t('轻触继续'), 1);
       return api;
     },
     /** 注册就绪后的点击回调。只保留最后一个。 */

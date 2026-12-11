@@ -6,6 +6,7 @@ import { probeWebGL, showFallback } from './probe.js';
 import { createGovernor } from './quality.js?v=20261134a';
 import { createPerfHud } from './perf.js?v=20261142a';
 import { createPerfTelemetry } from './perf-telemetry.js?v=20261159a';
+import { t } from './i18n.js?v=20261201a';
 import { RNG } from './rng.js';
 import { createNoise } from './noise.js';
 
@@ -21,7 +22,7 @@ export async function boot(options, build) {
     return null;
   }
   if (!probe.hdrOk) {
-    showFallback('浮点渲染目标不可用（需要 EXT_color_buffer_float），无法启用 HDR 管线。');
+    showFallback(t('浮点渲染目标不可用（需要 EXT_color_buffer_float），无法启用 HDR 管线。'));
     return null;
   }
 
@@ -166,7 +167,7 @@ export async function boot(options, build) {
     controller = (await build(ctx)) || {};
   } catch (err) {
     console.error('[build failed]', err);
-    showFallback(`场景构建失败：${err && err.message ? err.message : '未知错误'}`);
+    showFallback(t('场景构建失败：{m}', { m: err && err.message ? err.message : t('未知错误') }));
     return null;
   }
 

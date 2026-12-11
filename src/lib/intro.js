@@ -7,6 +7,7 @@
 // 这里只负责界面与选择结果，不碰飞行器——回调交给 main.js。
 
 import { onKeydown, LAYER } from './keybus.js?v=20261119b';
+import { t } from './i18n.js?v=20261201a';
 
 const SESSION_KEY = 'ghibli-ride.intro.done';
 const GUIDE_KEY = 'ghibli-ride.guide.v1';
@@ -27,14 +28,14 @@ const guideMark = () => {
 const TOUCH_QUERY = '(hover: none) and (pointer: coarse)';
 
 const GUIDE_KB = [
-  'W A S D / 方向键 驾驶 · Q E 升降 · 空格俯冲',
-  '点 / 按住身子加速 · 点翼转弯 · 拖动转视野',
-  'L 降落 · T 起飞 · Esc 暂停 · i 操作说明',
+  t('W A S D / 方向键 驾驶 · Q E 升降 · 空格俯冲'),
+  t('点 / 按住身子加速 · 点翼转弯 · 拖动转视野'),
+  t('L 降落 · T 起飞 · Esc 暂停 · i 操作说明'),
 ];
 const GUIDE_TOUCH = [
-  '左指拖 升降 / 转弯 · 右指拖 转视野',
-  '右指长按加速 · 双击收翅减速',
-  '点「降落」落地 · 落地后左指拖走路',
+  t('左指拖 升降 / 转弯 · 右指拖 转视野'),
+  t('右指长按加速 · 双击收翅减速'),
+  t('点「降落」落地 · 落地后左指拖走路'),
 ];
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => (
@@ -90,7 +91,7 @@ export function createIntro({ routes = [], places = [], ver = 'dev', enabled = t
     list.hidden = true;
     back.hidden = false;
     sub.hidden = false;
-    sub.innerHTML = `<p class="mg-sub-k">选一条航线，从它的机位起手</p>
+    sub.innerHTML = `<p class="mg-sub-k">${t('选一条航线，从它的机位起手')}</p>
       <div class="mg-sub-list">${routes.map((r, i) => `
         <button class="mg-row" type="button" data-route="${esc(r.id)}">
           ${thumb(`assets/routes/${esc(r.id)}.jpg`)}
@@ -112,7 +113,7 @@ export function createIntro({ routes = [], places = [], ver = 'dev', enabled = t
     list.hidden = true;
     back.hidden = false;
     sub.hidden = false;
-    sub.innerHTML = `<p class="mg-sub-k">落在那附近，镜头正对它</p>
+    sub.innerHTML = `<p class="mg-sub-k">${t('落在那附近，镜头正对它')}</p>
       <div class="mg-sub-list">${places.map((p) => `
         <button class="mg-row" type="button" data-place="${esc(p.id)}">
           ${thumb(`assets/landing/${esc(p.id)}.jpg`)}

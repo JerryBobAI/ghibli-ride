@@ -11,6 +11,7 @@ import {
   STAMP_DEFS, STAMP_GROUPS, fmtDist, fmtDur, fmtDurShort,
 } from './journal.js?v=20261119b';
 import { SEASON_LABEL, WEATHER_LABEL, LIGHT_LABEL } from './capture-routes.js?v=20261134n';
+import { t } from './i18n.js?v=20261201a';
 
 const STAMP_BY_ID = new Map(STAMP_DEFS.map((s) => [s.id, s]));
 const CLIMATE = (c) => (c
@@ -52,13 +53,13 @@ export function createJournalUI({ journal } = {}) {
     const pl = document.getElementById('jp-places');
     if (pl) {
       const names = (entry.places || []).map((id) => STAMP_BY_ID.get(id)?.label).filter(Boolean);
-      pl.textContent = names.length ? `去过：${names.join(' · ')}` : '';
+      pl.textContent = names.length ? t('去过：{n}', { n: names.join(' · ') }) : '';
       pl.hidden = !names.length;
     }
     const st = document.getElementById('jp-stamps');
     const names = (entry.stamps || []).map((id) => STAMP_BY_ID.get(id)?.label).filter(Boolean);
     if (names.length) {
-      st.textContent = `新邮戳：${names.join(' · ')}`;
+      st.textContent = t('新邮戳：{n}', { n: names.join(' · ') });
       st.hidden = false;
     } else {
       st.hidden = true;
@@ -79,15 +80,15 @@ export function createJournalUI({ journal } = {}) {
     if (!todayPane) return;
     const sum = journal.todaySummary();
     const head = sum.count
-      ? `${sum.date} · ${sum.count} 趟 · ${fmtDist(sum.dist)} · ${fmtDur(sum.sec)} · 点一趟看结算卡`
-      : `${sum.date} · 今天还没有飞行`;
+      ? t('{date} · {count} 趟 · {dist} · {dur} · 点一趟看结算卡', { date: sum.date, count: sum.count, dist: fmtDist(sum.dist), dur: fmtDur(sum.sec) })
+      : t('{date} · 今天还没有飞行', { date: sum.date });
     // data-i 存的是 entries 里的原始下标（渲染是倒序的，不能拿行号当索引）
     const rows = sum.entries.map((e, i) => {
       const places = (e.places || []).map((id) => STAMP_BY_ID.get(id)?.label).filter(Boolean);
       return `<li class="is-tappable"><button class="j-row" type="button" data-i="${i}"
-          aria-label="看这一趟的结算卡：${esc(e.t)}">
+          aria-label="${esc(t('看这一趟的结算卡：{t}', { t: e.t }))}">
         <b>${esc(e.t)}</b>
-        <span>${fmtDist(e.dist)} · ${fmtDurShort(e.sec)} · 最高 ${Math.round(e.maxAlt)} m</span>
+        <span>${t('{d} · {s} · 最高 {a} m', { d: fmtDist(e.dist), s: fmtDurShort(e.sec), a: Math.round(e.maxAlt) })}</span>
         <i>${esc([CLIMATE(e.climate), places.join(' · ')].filter(Boolean).join(' · '))}</i>
       </button></li>`;
     }).reverse().join('');
@@ -101,7 +102,7 @@ export function createJournalUI({ journal } = {}) {
     const groups = STAMP_GROUPS.map((g) => {
       const chips = STAMP_DEFS.filter((s) => s.group === g.id).map((s) => {
         const day = p.stamps[s.id];
-        return `<span class="j-stamp${day ? ' is-on' : ''}" title="${esc(day || s.hint || '还没点亮')}">
+        return `<span class="j-stamp${day ? ' is-on' : ''}" title="${esc(day || (s.hint && t(s.hint)) || t('还没点亮'))}">
           <b>${esc(s.label)}</b>
           <i>${esc(day || '?')}</i>
         </span>`;
@@ -110,10 +111,10 @@ export function createJournalUI({ journal } = {}) {
     }).join('');
     passPane.innerHTML = `
       <div class="j-totals">
-        <span><i>总里程</i><b>${fmtDist(p.dist)}</b></span>
-        <span><i>总时长</i><b>${fmtDur(p.sec)}</b></span>
-        <span><i>飞行</i><b>${p.flights} 趟</b></span>
-        <span><i>首飞</i><b>${esc(p.since || '—')}</b></span>
+        <span><i>${t('总里程')}</i><b>${fmtDist(p.dist)}</b></span>
+        <span><i>${t('总时长')}</i><b>${fmtDur(p.sec)}</b></span>
+        <span><i>${t('飞行')}</i><b>${t('{c} 趟', { c: p.flights })}</b></span>
+        <span><i>${t('首飞')}</i><b>${esc(p.since || '—')}</b></span>
       </div>${groups}`;
   };
 

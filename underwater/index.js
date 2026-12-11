@@ -7,6 +7,7 @@
 // 模块 import 一律带 ?v=：静态服务器只发 Last-Modified，改水下代码后
 // URL 不变浏览器会吃旧的 ES module。改动下面任一文件就递增这个版本号。
 import * as THREE from 'three';
+import { t } from '../src/lib/i18n.js?v=20261201a';
 import { shared, SURFACE_Y } from './water.js?v=20261118e';
 import { buildSeabed, heightAt } from './seabed.js?v=20261118f';
 import { buildDebris } from './debris.js?v=20261118g';
@@ -92,11 +93,11 @@ export function createSeaWorld({ renderer, onStage = null } = {}) {
 
     layout = colonyLayout();
     bommies = bommieLayout();
-    parts.seabed = await stage('正在铺开海床', 0.12, () => buildSeabed(scene, layout, bommies));
-    parts.bommies = await stage('正在堆叠礁丘', 0.30, () => buildBommies(scene, bommies, { lowMem: LOW_MEM }));
-    parts.reef = await stage('正在长出珊瑚', 0.78, () => buildReef(scene, { lowMem: LOW_MEM }));
-    parts.debris = await stage('正在撒下碎石与贝壳', 0.86, () => buildDebris(scene, layout, { lowMem: LOW_MEM }));
-    await stage('正在注入天光', 0.94, () => {
+    parts.seabed = await stage(t('正在铺开海床'), 0.12, () => buildSeabed(scene, layout, bommies));
+    parts.bommies = await stage(t('正在堆叠礁丘'), 0.30, () => buildBommies(scene, bommies, { lowMem: LOW_MEM }));
+    parts.reef = await stage(t('正在长出珊瑚'), 0.78, () => buildReef(scene, { lowMem: LOW_MEM }));
+    parts.debris = await stage(t('正在撒下碎石与贝壳'), 0.86, () => buildDebris(scene, layout, { lowMem: LOW_MEM }));
+    await stage(t('正在注入天光'), 0.94, () => {
       parts.surface = buildWaterSurface(scene);
       parts.backdrop = buildBackdrop(scene);
       fish = buildFish(scene);
