@@ -6,14 +6,16 @@
 
 // 半径 = 邮戳判定圈：鸟的水平距离进圈就算「到过」。城堡山体大、湖面宽，
 // 所以这两个给的圈明显更宽。
+import { t } from './i18n.js?v=20261201a';
+
 export function makePlaces({ lake, siteCenter, windmill, schloss, eastvale, westglow, northlake }) {
   const list = [
-    { id: 'castle', label: '城堡', blurb: '绕回塔尖，看晨光落在石墙上', x: 0, z: 0, radius: 600 },
-    { id: 'estate', label: '庄园', blurb: '贴着院墙转一圈，看新修的石造庭院', x: siteCenter.x, z: siteCenter.z, radius: 450 },
-    { id: 'lake', label: '湖畔', blurb: '压到水面上方，水线就在翅膀底下', x: lake.x, z: lake.z, radius: 900 },
+    { id: 'castle', label: t('城堡'), blurb: t('绕回塔尖，看晨光落在石墙上'), x: 0, z: 0, radius: 600 },
+    { id: 'estate', label: t('庄园'), blurb: t('贴着院墙转一圈，看新修的石造庭院'), x: siteCenter.x, z: siteCenter.z, radius: 450 },
+    { id: 'lake', label: t('湖畔'), blurb: t('压到水面上方，水线就在翅膀底下'), x: lake.x, z: lake.z, radius: 900 },
   ];
   if (windmill) {
-    list.push({ id: 'windmill', label: '风车田', blurb: '顺着田埂数风车，叶片一直在转', x: windmill.x, z: windmill.z, radius: 450 });
+    list.push({ id: 'windmill', label: t('风车田'), blurb: t('顺着田埂数风车，叶片一直在转'), x: windmill.x, z: windmill.z, radius: 450 });
   }
   // 北湖庄的丘顶白城堡：落点锚在丘前草坡（world.js 给成品坐标，正面朝湖
   // 即朝南），落地仰看城堡正面；塔楼群浮在林线上方。
@@ -23,8 +25,8 @@ export function makePlaces({ lake, siteCenter, windmill, schloss, eastvale, west
   const withFace = (anchor) => (anchor?.face ? { face: anchor.face } : {});
   if (schloss) {
     list.push({
-      id: 'schloss', label: '白城堡',
-      blurb: '落在丘前草坡，仰看塔楼浮在林线上方',
+      id: 'schloss', label: t('白城堡'),
+      blurb: t('落在丘前草坡，仰看塔楼浮在林线上方'),
       x: schloss.x, z: schloss.z, radius: 450,
       ...withFace(schloss),
     });
@@ -34,24 +36,24 @@ export function makePlaces({ lake, siteCenter, windmill, schloss, eastvale, west
   // 会被筛掉，落下来一定踩在草地/田埂上。
   if (eastvale) {
     list.push({
-      id: 'eastvale', label: '东湖村',
-      blurb: '翻进谷地，落在村口的田埂上看小镇',
+      id: 'eastvale', label: t('东湖村'),
+      blurb: t('翻进谷地，落在村口的田埂上看小镇'),
       // 谷心到村口田埂落点段 ~530m，圈窄了邮戳盖不住落点
       x: eastvale.x, z: eastvale.z, radius: 700,
     });
   }
   if (westglow) {
     list.push({
-      id: 'westglow', label: '茜色谷',
-      blurb: '落在丘前草坡上，仰看白城堡的正面',
+      id: 'westglow', label: t('茜色谷'),
+      blurb: t('落在丘前草坡上，仰看白城堡的正面'),
       x: westglow.x, z: westglow.z, radius: 500,
       ...withFace(westglow),
     });
   }
   if (northlake) {
     list.push({
-      id: 'northlake', label: '北汀湖庄',
-      blurb: '绕湖一圈，别墅群与白城堡同框',
+      id: 'northlake', label: t('北汀湖庄'),
+      blurb: t('绕湖一圈，别墅群与白城堡同框'),
       x: northlake.x, z: northlake.z, radius: 700,
       ...withFace(northlake),
     });

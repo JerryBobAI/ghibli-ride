@@ -27,6 +27,7 @@ import { createWeatherFX } from './weather-fx.js?v=20261125e';
 // 世界在构建期就要查 `consumeTransition()`（上浮回来要接满屏遮罩），它只有
 // 12KB 且纯 DOM，早点加载反而省一次瀑布。
 import { createDiveTransition, markTransition, consumeTransition } from './underwater/transition.js?v=20261200';
+import { t } from './src/lib/i18n.js?v=20261201a';
 // 琴房书桌（popup-books 书房的入口）：只要 site 坐标和交互半径，纯数据
 // 模块直接 import，不经过 world.estate（那要到构建完才有）。
 import { BOOK_DESK, SITE_CENTER } from './estate-data.js?v=20261200';
@@ -373,19 +374,19 @@ boot(
         try { return renderer.getContext().isContextLost(); } catch { return true; }
       };
       let ctxLostUI = null;
-      const showCtxLost = (label = '画面被系统回收') => {
+      const showCtxLost = (label = t('画面被系统回收')) => {
         if (leaving || ctxLostUI) return;   // 事件与像素体检可能都来，只铺一张
         const ui = ctxLostUI = createDiveTransition('in', { instant: true });
         ui.show();
         ui.setStage(label, 0.5);
-        ui.markReady('轻触重新下潜');
+        ui.markReady(t('轻触重新下潜'));
         ui.onTap(() => location.reload());
       };
       renderer.domElement?.addEventListener('webglcontextlost', () => { probe('sea-ctxlost'); showCtxLost(); });
       renderer.domElement?.addEventListener('webglcontextrestored', () => { probe('sea-ctxrestored'); showCtxLost(); });
       // 事件不送达的那一半（见 src/lib/canvas-watch.js）：像素判死
       const seaWatch = watchCanvas(renderer, {
-        onDead: (r) => { probe('sea-dead', r); showCtxLost('画面没有画出来'); },
+        onDead: (r) => { probe('sea-dead', r); showCtxLost(t('画面没有画出来')); },
       });
 
       // boot 的 resize / 像素比变化都走 pipeline.setSize，包一层把水下带上
@@ -401,7 +402,7 @@ boot(
         probe('sea-surface');
         const up = createDiveTransition('out');
         up.show();
-        up.setStage('正在上浮', 0.18);
+        up.setStage(t('正在上浮'), 0.18);
         markTransition('out');
         // 必须等遮罩**滑到位**再跳（1.05s 动画 + show() 的双 rAF 起跑）。
         // 早跳到 680ms 会在 62% 处把动画硬切掉：旧页面停在半途，落地页用
@@ -430,7 +431,7 @@ boot(
         }, lead);
       });
 
-      tr.setStage('珊瑚海已就绪', 1);
+      tr.setStage(t('珊瑚海已就绪'), 1);
       // 手动画一帧再推走遮罩：boot 的帧循环在这之后才转起来，
       // 少这一帧就会露出黑底
       sea.render(0);
@@ -438,8 +439,8 @@ boot(
       // 换成重试态，别把一块黑屏当成「加载完成」交出去
       if (!NOTRANS && ctxGone()) {
         probe('sea-lost-after-build');
-        tr.setStage('画面被系统回收', 0.5);
-        tr.markReady('轻触重新下潜');
+        tr.setStage(t('画面被系统回收'), 0.5);
+        tr.markReady(t('轻触重新下潜'));
         tr.onTap(() => location.reload());
       } else {
         probe('sea-ready');
@@ -463,7 +464,7 @@ boot(
     let skyLost = false;
     let upUI = null;          // 上浮那次的遮罩（收到 arrivedFromSea 才建）
     let creepTimer = 0;       // 上浮时细线自己爬的定时器，丢失时要停掉
-    const showSkyLost = (label = '画面被系统回收', info) => {
+    const showSkyLost = (label = t('画面被系统回收'), info) => {
       if (skyLeaving || skyLost) return;
       skyLost = true;
       probe('sky-lost-shown', { label, ...info });
@@ -473,14 +474,14 @@ boot(
       const ui = alive ? upUI : createDiveTransition('in', { instant: true });
       if (!alive) ui.show();
       ui.setStage(label, 0.5);
-      ui.markReady('轻触重新进入');
+      ui.markReady(t('轻触重新进入'));
       ui.onTap(() => location.reload());
     };
     renderer.domElement?.addEventListener('webglcontextlost', () => { probe('sky-ctxlost'); showSkyLost(); });
     // 浏览器自己把上下文恢复回来也一样没救：three 的资源全是旧的，画出来是白屏
     renderer.domElement?.addEventListener('webglcontextrestored', () => { probe('sky-ctxrestored'); showSkyLost(); });
     // 事件不送达的那一半（见 src/lib/canvas-watch.js）：像素判死
-    const skyWatch = watchCanvas(renderer, { onDead: (r) => showSkyLost('画面没有画出来', r) });
+    const skyWatch = watchCanvas(renderer, { onDead: (r) => showSkyLost(t('画面没有画出来'), r) });
     // 构建途中就丢的话，事件已经过去了，补一次现状检查
     try {
       if (renderer.getContext().isContextLost()) showSkyLost();
@@ -492,7 +493,7 @@ boot(
     document.getElementById('dive-btn')?.addEventListener('click', () => {
       const tr = createDiveTransition('in');
       tr.show();
-      tr.setStage('正在下潜', 0.14);
+      tr.setStage(t('正在下潜'), 0.14);
       markTransition('in');
       // 这一页的配乐/风声跟着遮罩一起走：1.1s 内淡到 0，别在跳转那一刻
       // 被文档卸载硬切断（听感上是「咔」一声）。跳转排在 1.16s，
@@ -518,10 +519,10 @@ boot(
     // splash + 顶部返回钮），不走 ?sea 那套 query 握手。
     document.getElementById('como-btn')?.addEventListener('click', () => {
       const tr = createDiveTransition('in', {
-        copy: { kicker: 'GHIBLI RIDE · LAKESIDE', title: '走进湖庄', lead: '崖上有宅，宅前有湖', status: '正在走过' },
+        copy: { kicker: 'GHIBLI RIDE · LAKESIDE', title: t('走进湖庄'), lead: t('崖上有宅，宅前有湖'), status: t('正在走过') },
       });
       tr.show();
-      tr.setStage('正在走过', 0.14);
+      tr.setStage(t('正在走过'), 0.14);
       try { window.__bgm?.fadeOut?.(1100); } catch { /* 没起播过 */ }
       const lead = matchMedia('(prefers-reduced-motion: reduce)').matches ? 520 : 1160;
       setTimeout(() => {
@@ -603,7 +604,7 @@ boot(
     if (arrivedFromSea) {
       const up = upUI = createDiveTransition('out', { instant: true });
       up.show();
-      up.setStage('正在浮出水面', 0.32);
+      up.setStage(t('正在浮出水面'), 0.32);
       // 天空世界的构建（约 2.4s）没有真实进度可报。让细线自己往 0.94 缓慢
       // 爬、越爬越慢（ease-out 逼近），观感是「在动」而不是「卡在 32%」；
       // 就绪时再一口气推满。
@@ -4618,9 +4619,9 @@ boot(
     // model 决定发型三选一（bun 双丸子 / dungaree 披肩+背带 / dress 双马尾+裙）
     // 和下装二选一（裤 / 裙），色值按参考模型的贴图色相配。
     const RIDER_LOOKS = [
-      { name: '丸子', model: 'bun',      tail: 1.0, hair: 0xc96a42, sweater: 0xf0b23e, sweaterD: 0xdda02f, pants: 0x8a6ec4, pantsD: 0x745aae, skirt: 0x4f6f9f, skirtD: 0x3b5680, scarf: 0xd4544a, tie: 0xf0b23e, boot: 0x35333a },
-      { name: '背带', model: 'dungaree', tail: 1.0, hair: 0xc96a42, sweater: 0x40404a, sweaterD: 0x34343d, pants: 0x5b7fc7, pantsD: 0x4d6db2, skirt: 0x4f6f9f, skirtD: 0x3b5680, scarf: 0xb04a36, tie: 0xf0b23e, boot: 0x8a6ec4 },
-      { name: '马尾', model: 'dress',    tail: 1.0, hair: 0x3d322d, sweater: 0xf2dfc8, sweaterD: 0xe8d3b4, pants: 0x8a6ec4, pantsD: 0x745aae, skirt: 0x4f6f9f, skirtD: 0x3b5680, scarf: 0xb04a36, tie: 0xb5503a, boot: 0x6b4a34 },
+      { name: t('丸子'), model: 'bun',      tail: 1.0, hair: 0xc96a42, sweater: 0xf0b23e, sweaterD: 0xdda02f, pants: 0x8a6ec4, pantsD: 0x745aae, skirt: 0x4f6f9f, skirtD: 0x3b5680, scarf: 0xd4544a, tie: 0xf0b23e, boot: 0x35333a },
+      { name: t('背带'), model: 'dungaree', tail: 1.0, hair: 0xc96a42, sweater: 0x40404a, sweaterD: 0x34343d, pants: 0x5b7fc7, pantsD: 0x4d6db2, skirt: 0x4f6f9f, skirtD: 0x3b5680, scarf: 0xb04a36, tie: 0xf0b23e, boot: 0x8a6ec4 },
+      { name: t('马尾'), model: 'dress',    tail: 1.0, hair: 0x3d322d, sweater: 0xf2dfc8, sweaterD: 0xe8d3b4, pants: 0x8a6ec4, pantsD: 0x745aae, skirt: 0x4f6f9f, skirtD: 0x3b5680, scarf: 0xb04a36, tie: 0xb5503a, boot: 0x6b4a34 },
     ];
     const RIDER_LOOK_KEYS = ['hair', 'sweater', 'sweaterD', 'pants', 'pantsD', 'skirt', 'skirtD', 'scarf', 'tie', 'boot'];
     let riderLookIdx = 0;
@@ -5263,95 +5264,95 @@ boot(
     // 不把常量散在原地，是因为「上限能不能再大点」这类反馈每次都要改代码——
     // 一个 localStorage 记住的面板顶得上十轮改代码。
     const TUNE_SPEC = [
-      { k: 'liftUp', label: '飞升上限', min: 80, max: 2000, step: 50, unit: 'm', g: '高度',
-        d: '相对航线还能往上爬多少（E / ⌘+双指上滑）。航线本身在 330~450m，往上 700m 就越过云顶（520m）；想真的钻到云海上面可以一直拉到 2000' },
-      { k: 'liftClear', label: '离地净空', min: 20, max: 220, step: 5, unit: 'm', g: '高度',
-        d: '下降时至少离地多高；调小就能贴着谷底飞' },
-      { k: 'castleCap', label: '城堡上空', min: 80, max: 700, step: 20, unit: 'm', g: '高度',
-        d: '飞到城堡正上方时，额外允许多爬多少（不让鸟撞进塔尖）' },
-      { k: 'throttleMax', label: '油门上限', min: 1.2, max: 6, step: 0.2, unit: '×', g: '速度',
-        d: '按住 ↑ / W 能到几倍速；巡航速度记为 1×' },
-      { k: 'throttleHold', label: '到顶用时', min: 0.5, max: 4, step: 0.1, unit: 's', g: '速度',
-        d: '油门从 1× 涨满到上限要按多久' },
-      { k: 'throttleDrop', label: '松油回落', min: 0.5, max: 3, step: 0.5, unit: 's', g: '速度',
-        d: '松开油门后掉速的快慢。读数＝超出巡航的那部分速度减半要几秒：调大 = 滑翔更久（缓缓减速），调小 = 一松手就回到巡航' },
-      { k: 'glideMin', label: '滑翔最低', min: 0.35, max: 0.9, step: 0.05, unit: '×', g: '速度',
-        d: '右手双击「收翅」的最低倍率；中间还有两档，三档从巡航均分到这个值（默认 0.85 / 0.70 / 0.55）。双击逐档减速，最低档再双击一次就展翅回到巡航' },
-      { k: 'boostMul', label: '点鸟加速', min: 0, max: 4, step: 0.1, unit: '×', g: '速度',
-        d: '点一下 / 按住鸟身那阵子的临时加速幅度' },
+      { k: 'liftUp', label: t('飞升上限'), min: 80, max: 2000, step: 50, unit: 'm', g: t('高度'),
+        d: t('相对航线还能往上爬多少（E / ⌘+双指上滑）。航线本身在 330~450m，往上 700m 就越过云顶（520m）；想真的钻到云海上面可以一直拉到 2000') },
+      { k: 'liftClear', label: t('离地净空'), min: 20, max: 220, step: 5, unit: 'm', g: t('高度'),
+        d: t('下降时至少离地多高；调小就能贴着谷底飞') },
+      { k: 'castleCap', label: t('城堡上空'), min: 80, max: 700, step: 20, unit: 'm', g: t('高度'),
+        d: t('飞到城堡正上方时，额外允许多爬多少（不让鸟撞进塔尖）') },
+      { k: 'throttleMax', label: t('油门上限'), min: 1.2, max: 6, step: 0.2, unit: '×', g: t('速度'),
+        d: t('按住 ↑ / W 能到几倍速；巡航速度记为 1×') },
+      { k: 'throttleHold', label: t('到顶用时'), min: 0.5, max: 4, step: 0.1, unit: 's', g: t('速度'),
+        d: t('油门从 1× 涨满到上限要按多久') },
+      { k: 'throttleDrop', label: t('松油回落'), min: 0.5, max: 3, step: 0.5, unit: 's', g: t('速度'),
+        d: t('松开油门后掉速的快慢。读数＝超出巡航的那部分速度减半要几秒：调大 = 滑翔更久（缓缓减速），调小 = 一松手就回到巡航') },
+      { k: 'glideMin', label: t('滑翔最低'), min: 0.35, max: 0.9, step: 0.05, unit: '×', g: t('速度'),
+        d: t('右手双击「收翅」的最低倍率；中间还有两档，三档从巡航均分到这个值（默认 0.85 / 0.70 / 0.55）。双击逐档减速，最低档再双击一次就展翅回到巡航') },
+      { k: 'boostMul', label: t('点鸟加速'), min: 0, max: 4, step: 0.1, unit: '×', g: t('速度'),
+        d: t('点一下 / 按住鸟身那阵子的临时加速幅度') },
       // 总倍率：一圈秒数 = 64 ÷ 它，各环同比缩放，「长环快、短环慢」的关系不动。
       // 倍率本身太抽象，说明行里挂各环的现时速（见 lapInfo）。
-      { k: 'lapScale', label: '航线速度', min: 0.5, max: 2, step: 0.05, unit: '×', g: '速度',
+      { k: 'lapScale', label: t('航线速度'), min: 0.5, max: 2, step: 0.05, unit: '×', g: t('速度'),
         fmt: (v) => `×${(+v).toFixed(2)}`,
         live: () => lapInfo(),
-        d: '各环一起缩放，长环仍快；改完立刻生效' },
-      { k: 'bank', label: '转向坡度', min: 0.2, max: 1.2, step: 0.02, unit: 'rad', g: '转向',
-        d: '满舵时鸟身侧倾多少；倾得越多，转弯越像滑翔' },
-      { k: 'yawRate', label: '转向速率', min: 0.3, max: 2.5, step: 0.05, unit: 'rad/s', g: '转向',
-        d: '满舵时每秒转多少。1.15 ≈ 5.5 秒转一整圈' },
-      { k: 'hold', label: '松手保持', min: 0, max: 6, step: 0.5, unit: 's', g: '转向',
-        d: '松手后航向原样保持多久；0 = 立刻开始回正（会有磁吸感）' },
-      { k: 'recover', label: '回正强度', min: 0.05, max: 1.5, step: 0.05, unit: '', g: '转向',
+        d: t('各环一起缩放，长环仍快；改完立刻生效') },
+      { k: 'bank', label: t('转向坡度'), min: 0.2, max: 1.2, step: 0.02, unit: 'rad', g: t('转向'),
+        d: t('满舵时鸟身侧倾多少；倾得越多，转弯越像滑翔') },
+      { k: 'yawRate', label: t('转向速率'), min: 0.3, max: 2.5, step: 0.05, unit: 'rad/s', g: t('转向'),
+        d: t('满舵时每秒转多少。1.15 ≈ 5.5 秒转一整圈') },
+      { k: 'hold', label: t('松手保持'), min: 0, max: 6, step: 0.5, unit: 's', g: t('转向'),
+        d: t('松手后航向原样保持多久；0 = 立刻开始回正（会有磁吸感）') },
+      { k: 'recover', label: t('回正强度'), min: 0.05, max: 1.5, step: 0.05, unit: '', g: t('转向'),
         // 读数换算成秒：滑杆存的是回正速率 λ 的加成（代码里 lam = 0.06 + recover·far），
         // 那个数没人看得懂；换成「偏航 900m 时把偏航拉回一半要几秒」就直观了。
-        d: '松手 2.5s 后，机头往航线拐回来的力度（只拐机头、不搬位置）。读数＝偏航到 900m 时把偏航拉回一半要几秒，往右拉更快；350m 以内几乎不动（固定 11.6s 半衰）' },
-      { k: 'wingTurn', label: '点翼转弯', min: 0, max: 120, step: 2, unit: 'm', g: '转向',
-        d: '点一下翅膀那一次侧移的幅度；26m 以下巡航上就读不出来了' },
-      { k: 'orbitRadius', label: '盘旋半径', min: 120, max: 1500, step: 20, unit: 'm', g: '转向',
-        d: '触屏「双手各点两下」自动绕一圈的半径：圆心在机头右侧，绕满 360° 回到航线。半径越大圈越大、也绕得越久；速度沿用当前空速' },
-      { k: 'diveAngle', label: '俯冲角度', min: 4, max: 55, step: 1, unit: '°', g: '俯冲',
-        d: '机头压下去多少度，航迹就按这个角往下扎（两者是同一个数，不再各说各的）。掉高不单独设——它由角度和时长算出来' },
-      { k: 'diveDur', label: '俯冲时长', min: 0.7, max: 8, step: 0.5, unit: 's', g: '俯冲',
-        d: '一次俯冲的真实秒数：前一半扎下去、后一半拉回来。角度不变，拉得越长掉得越深、冲得越远' },
-      { k: 'diveBoost', label: '俯冲提速', min: 0, max: 3, step: 0.1, unit: '×', g: '俯冲',
-        d: '俯冲最深那一刻最多再快几倍。它同时管「视野张开」和「前冲距离」，是速度感的读数' },
-      { k: 'landSpeed', label: '降落速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
-        d: '进场航线按这个速度折算时长：调小 = 慢慢绕过去（镜头更长），调大 = 一头扎下来' },
-      { k: 'takeoffSpeed', label: '起飞速度', min: 60, max: 400, step: 10, unit: ' m/s', g: '起降',
-        d: '起飞时长 ≈ 航程 ÷ (0.4 × 这个值)：默认 80 约 10 秒缓缓爬回航线，调大 = 蹿上去，调小 = 更慢' },
-      { k: 'walkSpeed', label: '走路速度', min: 1.5, max: 20, step: 0.5, unit: ' m/s', g: '走路',
-        d: `${MOBILE ? '落地后左指拖走多快（拖得越远越快，右手长按再 ×2）' : '落地后按方向键走多快（⇧ 快走 ×2）'}；起飞后不起作用。5 以下像散步，10 以上是快步跑` },
-      { k: 'walkRange', label: '草地可走', min: 10, max: 600, step: 25, unit: ' m', g: '走路',
-        d: '就地落脚后，以落点为圆心能走多远；走路速度调高时把它一起放大才跑得开。落在台面上走的是城堡院子里的环形空地（不受这一项管）' },
-      { k: 'fovMin', label: '最近变焦', min: 2, max: 30, step: 1, unit: '°', g: '镜头',
-        d: `${MOBILE ? '双指捏合' : '捏合 / 滚轮'}能拉到多近；数值是视角，越小越近` },
-      { k: 'fovMax', label: '最广视角', min: 55, max: 120, step: 2, unit: '°', g: '镜头',
-        d: '捏合 / 滚轮平时能撑到多广；加速时的额外张角见下一行' },
-      { k: 'fovThr', label: '加速张角', min: 0, max: 40, step: 1, unit: '°', g: '镜头',
-        d: '满油门 / 点鸟加速时视野在基准上再张开多少，这是速度感的主要来源；0 = 不张开' },
+        d: t('松手 2.5s 后，机头往航线拐回来的力度（只拐机头、不搬位置）。读数＝偏航到 900m 时把偏航拉回一半要几秒，往右拉更快；350m 以内几乎不动（固定 11.6s 半衰）') },
+      { k: 'wingTurn', label: t('点翼转弯'), min: 0, max: 120, step: 2, unit: 'm', g: t('转向'),
+        d: t('点一下翅膀那一次侧移的幅度；26m 以下巡航上就读不出来了') },
+      { k: 'orbitRadius', label: t('盘旋半径'), min: 120, max: 1500, step: 20, unit: 'm', g: t('转向'),
+        d: t('触屏「双手各点两下」自动绕一圈的半径：圆心在机头右侧，绕满 360° 回到航线。半径越大圈越大、也绕得越久；速度沿用当前空速') },
+      { k: 'diveAngle', label: t('俯冲角度'), min: 4, max: 55, step: 1, unit: '°', g: t('俯冲'),
+        d: t('机头压下去多少度，航迹就按这个角往下扎（两者是同一个数，不再各说各的）。掉高不单独设——它由角度和时长算出来') },
+      { k: 'diveDur', label: t('俯冲时长'), min: 0.7, max: 8, step: 0.5, unit: 's', g: t('俯冲'),
+        d: t('一次俯冲的真实秒数：前一半扎下去、后一半拉回来。角度不变，拉得越长掉得越深、冲得越远') },
+      { k: 'diveBoost', label: t('俯冲提速'), min: 0, max: 3, step: 0.1, unit: '×', g: t('俯冲'),
+        d: t('俯冲最深那一刻最多再快几倍。它同时管「视野张开」和「前冲距离」，是速度感的读数') },
+      { k: 'landSpeed', label: t('降落速度'), min: 60, max: 400, step: 10, unit: ' m/s', g: t('起降'),
+        d: t('进场航线按这个速度折算时长：调小 = 慢慢绕过去（镜头更长），调大 = 一头扎下来') },
+      { k: 'takeoffSpeed', label: t('起飞速度'), min: 60, max: 400, step: 10, unit: ' m/s', g: t('起降'),
+        d: t('起飞时长 ≈ 航程 ÷ (0.4 × 这个值)：默认 80 约 10 秒缓缓爬回航线，调大 = 蹿上去，调小 = 更慢') },
+      { k: 'walkSpeed', label: t('走路速度'), min: 1.5, max: 20, step: 0.5, unit: ' m/s', g: t('走路'),
+        d: t(`${MOBILE ? '落地后左指拖走多快（拖得越远越快，右手长按再 ×2）' : '落地后按方向键走多快（⇧ 快走 ×2）'}；起飞后不起作用。5 以下像散步，10 以上是快步跑`) },
+      { k: 'walkRange', label: t('草地可走'), min: 10, max: 600, step: 25, unit: ' m', g: t('走路'),
+        d: t('就地落脚后，以落点为圆心能走多远；走路速度调高时把它一起放大才跑得开。落在台面上走的是城堡院子里的环形空地（不受这一项管）') },
+      { k: 'fovMin', label: t('最近变焦'), min: 2, max: 30, step: 1, unit: '°', g: t('镜头'),
+        d: t(`${MOBILE ? '双指捏合' : '捏合 / 滚轮'}能拉到多近；数值是视角，越小越近`) },
+      { k: 'fovMax', label: t('最广视角'), min: 55, max: 120, step: 2, unit: '°', g: t('镜头'),
+        d: t('捏合 / 滚轮平时能撑到多广；加速时的额外张角见下一行') },
+      { k: 'fovThr', label: t('加速张角'), min: 0, max: 40, step: 1, unit: '°', g: t('镜头'),
+        d: t('满油门 / 点鸟加速时视野在基准上再张开多少，这是速度感的主要来源；0 = 不张开') },
       // 第一视角三根滑杆：眼位 = 骑手真实眼位 + 抬高 + 沿鸟背后撤，视野单独一档。
       // 只影响「第一视角」模式，跟随机位、自由视野都不读这三个数。
-      { k: 'povFov', label: '第一视角广角', min: 50, max: 120, step: 2, unit: '°', g: '镜头',
-        d: '第一视角骑乘时的视野角度，和上面「最广视角」互不干扰。越大鸟头越小、世界越铺开；110° 以上画面边缘开始有鱼眼拉伸' },
-      { k: 'povRise', label: '第一视角高度', min: 0, max: 4, step: 0.1, unit: ' m', g: '镜头',
-        d: '眼位在骑手头顶再抬高多少。抬高后鸟背和双翼更进画，鸟头往下移' },
-      { k: 'povBack', label: '第一视角后撤', min: 0, max: 6, step: 0.1, unit: ' m', g: '镜头',
-        d: '眼位沿鸟背往后撤多少。撤得越远鸟头越小、越像「骑具在下方」；鞍垫在第一视角里本来就不画，撤多远都不会露出坐垫' },
+      { k: 'povFov', label: t('第一视角广角'), min: 50, max: 120, step: 2, unit: '°', g: t('镜头'),
+        d: t('第一视角骑乘时的视野角度，和上面「最广视角」互不干扰。越大鸟头越小、世界越铺开；110° 以上画面边缘开始有鱼眼拉伸') },
+      { k: 'povRise', label: t('第一视角高度'), min: 0, max: 4, step: 0.1, unit: ' m', g: t('镜头'),
+        d: t('眼位在骑手头顶再抬高多少。抬高后鸟背和双翼更进画，鸟头往下移') },
+      { k: 'povBack', label: t('第一视角后撤'), min: 0, max: 6, step: 0.1, unit: ' m', g: t('镜头'),
+        d: t('眼位沿鸟背往后撤多少。撤得越远鸟头越小、越像「骑具在下方」；鞍垫在第一视角里本来就不画，撤多远都不会露出坐垫') },
       // 光圈按摄影的 f 值给：数字越小、孔越大、虚化越强。内部统一换算成
       // 1/N 的强度系数（薄透镜的弥散圆 ∝ 1/N），默认 f/2.8 就是之前那档 1×。
-      { k: 'aperture', label: '虚化光圈', min: 1, max: 22, step: 0.6, unit: '', g: '镜头',
+      { k: 'aperture', label: t('虚化光圈'), min: 1, max: 22, step: 0.6, unit: '', g: t('镜头'),
         fmt: (v) => `f/${(+v).toFixed(1)}`,
-        d: '跟随大鸟时背景虚化的强度，按光圈读数走：f/1 最虚（只剩鸟是实的），f/22 基本全清晰；默认 f/2.8。自由视野不受影响' },
-      { k: 'lookBack', label: '环顾归位', min: 0, max: 6, step: 0.5, unit: 's', g: '镜头',
-        d: '拖动 / 双指环顾后停手多久，镜头开始自动转回设置页选的那个机位；0 = 不自动归位，只按 R 回正' },
-      { k: 'lookBackDur', label: '归位时长', min: 0.5, max: 8, step: 0.5, unit: 's', g: '镜头',
-        d: '自动归位这段转场要花多久（按走到 95% 算）：调长像自然回眸，调短像松手弹回去。归位开关在上面那行' },
-      { k: 'radius', label: '飞行边界', min: 600, max: 4600, step: 100, unit: 'm', g: '范围',
-        d: '离世界中心最远能飞多远。近山脚约 2600，默认 4000 可以翻过近山脊进山外的谷地；飞得进山体时鸟会被山托高，不会穿石头' },
-      { k: 'ridgeClear', label: '山体净空', min: 5, max: 130, step: 5, unit: 'm', g: '范围',
-        d: '贴近近山时，鸟至少比山面高出多少米；调小能贴山脊飞，调大则更早被托起来' },
-      { k: 'castleClear', label: '建筑净空', min: 4, max: 60, step: 2, unit: 'm', g: '范围',
-        d: '飞过城堡（主堡/角塔/城墙）时至少留多高；压到 4m 就是贴着塔尖掠过（鸟不会穿模，只是贴得近）' },
-      { k: 'freeMaxY', label: '机位最高', min: 200, max: 10000, step: 100, unit: 'm', g: '范围',
-        d: '切到自由视野后，自由相机能升到多高。高空看云海时可以拉到几千；太大不会自动用，得自己推' },
-      { k: 'freeMaxR', label: '机位最远', min: 500, max: 4800, step: 100, unit: 'm', g: '范围',
-        d: '切到自由视野后，自由相机能离世界中心多远。默认跟飞行边界同量级，飞过山脊后也能跟出去看谷地' },
-      { k: 'edgeSoft', label: '软边界', min: 100, max: 900, step: 50, unit: 'm', g: '范围',
-        d: '离飞行边界还有多远开始减速。往外飞的速度逐米变慢，是「空气变稠」的提示；左右转向和沿边飞不受影响' },
-      { k: 'edgeDrag', label: '边界减速', min: 0, max: 0.95, step: 0.05, unit: '×', g: '范围',
-        d: '顶到软边界最外圈时，往外飞的速度被削掉多少（0.85 = 只剩 15%）。只削外飞方向，横向不受影响' },
-      { k: 'edgeTurn', label: '边界导流', min: 0, max: 0.8, step: 0.05, unit: 'rad/s', g: '范围',
-        d: '真顶到边界、且没按转向键时，沿山边带开的转向速度（1.2s 内渐入）。按着 A/D 时完全不接管' },
+        d: t('跟随大鸟时背景虚化的强度，按光圈读数走：f/1 最虚（只剩鸟是实的），f/22 基本全清晰；默认 f/2.8。自由视野不受影响') },
+      { k: 'lookBack', label: t('环顾归位'), min: 0, max: 6, step: 0.5, unit: 's', g: t('镜头'),
+        d: t('拖动 / 双指环顾后停手多久，镜头开始自动转回设置页选的那个机位；0 = 不自动归位，只按 R 回正') },
+      { k: 'lookBackDur', label: t('归位时长'), min: 0.5, max: 8, step: 0.5, unit: 's', g: t('镜头'),
+        d: t('自动归位这段转场要花多久（按走到 95% 算）：调长像自然回眸，调短像松手弹回去。归位开关在上面那行') },
+      { k: 'radius', label: t('飞行边界'), min: 600, max: 4600, step: 100, unit: 'm', g: t('范围'),
+        d: t('离世界中心最远能飞多远。近山脚约 2600，默认 4000 可以翻过近山脊进山外的谷地；飞得进山体时鸟会被山托高，不会穿石头') },
+      { k: 'ridgeClear', label: t('山体净空'), min: 5, max: 130, step: 5, unit: 'm', g: t('范围'),
+        d: t('贴近近山时，鸟至少比山面高出多少米；调小能贴山脊飞，调大则更早被托起来') },
+      { k: 'castleClear', label: t('建筑净空'), min: 4, max: 60, step: 2, unit: 'm', g: t('范围'),
+        d: t('飞过城堡（主堡/角塔/城墙）时至少留多高；压到 4m 就是贴着塔尖掠过（鸟不会穿模，只是贴得近）') },
+      { k: 'freeMaxY', label: t('机位最高'), min: 200, max: 10000, step: 100, unit: 'm', g: t('范围'),
+        d: t('切到自由视野后，自由相机能升到多高。高空看云海时可以拉到几千；太大不会自动用，得自己推') },
+      { k: 'freeMaxR', label: t('机位最远'), min: 500, max: 4800, step: 100, unit: 'm', g: t('范围'),
+        d: t('切到自由视野后，自由相机能离世界中心多远。默认跟飞行边界同量级，飞过山脊后也能跟出去看谷地') },
+      { k: 'edgeSoft', label: t('软边界'), min: 100, max: 900, step: 50, unit: 'm', g: t('范围'),
+        d: t('离飞行边界还有多远开始减速。往外飞的速度逐米变慢，是「空气变稠」的提示；左右转向和沿边飞不受影响') },
+      { k: 'edgeDrag', label: t('边界减速'), min: 0, max: 0.95, step: 0.05, unit: '×', g: t('范围'),
+        d: t('顶到软边界最外圈时，往外飞的速度被削掉多少（0.85 = 只剩 15%）。只削外飞方向，横向不受影响') },
+      { k: 'edgeTurn', label: t('边界导流'), min: 0, max: 0.8, step: 0.05, unit: 'rad/s', g: t('范围'),
+        d: t('真顶到边界、且没按转向键时，沿山边带开的转向速度（1.2s 内渐入）。按着 A/D 时完全不接管') },
     ];
     // 手感页分三个子页，按「多久会去改一次」排：操控（最常用）在前，
     // 速度与落地、镜头与范围在后。滑杆自己的 g 只在页内做小标题，不兼任
@@ -5359,14 +5360,14 @@ boot(
     // 就够。速度组放「速度与落地」：油门 / 航线倍率 / 起降 / 走路都是同一类
     // 「多久走多远」的心智，留在操控页会让那页 18 根滑杆长得没法用。
     const TUNE_CATS = [
-      { k: 'air', label: '操控' },
-      { k: 'ground', label: '速度与落地' },
-      { k: 'lens', label: '镜头与范围' },
+      { k: 'air', label: t('操控') },
+      { k: 'ground', label: t('速度与落地') },
+      { k: 'lens', label: t('镜头与范围') },
     ];
     const TUNE_CAT_OF = {
-      高度: 'air', 转向: 'air', 俯冲: 'air',
-      速度: 'ground', 走路: 'ground', 起降: 'ground',
-      镜头: 'lens', 范围: 'lens',
+      [t('高度')]: 'air', [t('转向')]: 'air', [t('俯冲')]: 'air',
+      [t('速度')]: 'ground', [t('走路')]: 'ground', [t('起降')]: 'ground',
+      [t('镜头')]: 'lens', [t('范围')]: 'lens',
     };
     const TUNE_CAT_KEY = 'ghibli-ride.tune.cat';
     const TUNE_DEF = {
@@ -5529,9 +5530,11 @@ boot(
     const diveSpeed = () => lapSpeedBase() * (1 + TUNING.diveBoost * 0.5);
     const diveDropWanted = () => Math.tan(THREE.MathUtils.degToRad(TUNING.diveAngle))
       * diveSpeed() * TUNING.diveDur * DIVE_SPLIT;
-    const diveInfo = () => '这一段：下扎 '
-      + `${TUNING.diveAngle.toFixed(0)}° · 掉 ${diveDropWanted().toFixed(0)}m · 前冲约 `
-      + `${Math.round(lapSpeedBase() * TUNING.diveDur * (1 + TUNING.diveBoost * 0.5))}m`;
+    const diveInfo = () => t('这一段：下扎 {a}° · 掉 {d}m · 前冲约 {f}m', {
+      a: TUNING.diveAngle.toFixed(0),
+      d: diveDropWanted().toFixed(0),
+      f: Math.round(lapSpeedBase() * TUNING.diveDur * (1 + TUNING.diveBoost * 0.5)),
+    });
     const syncTuneRow = (row, spec) => {
       const v = TUNING[spec.k];
       row.input.value = String(v);
@@ -5579,7 +5582,7 @@ boot(
       const catBar = document.createElement('div');
       catBar.className = 'tune-cats';
       catBar.setAttribute('role', 'tablist');
-      catBar.setAttribute('aria-label', '手感分类');
+      catBar.setAttribute('aria-label', t('手感分类'));
       const bodies = {};
       const catBtns = {};
       for (const c of TUNE_CATS) {
@@ -5619,7 +5622,7 @@ boot(
       // 标签一长就换行，18 行面板会高到推不动。鼠标悬停和拖动时都更新。
       const note = document.createElement('div');
       note.className = 'tune-note';
-      note.textContent = '拖动任意滑杆，这里说明它在管什么';
+      note.textContent = t('拖动任意滑杆，这里说明它在管什么');
       const rows = {};
       const lastG = {};
       for (const spec of TUNE_SPEC) {
@@ -5654,7 +5657,7 @@ boot(
         const showNote = () => {
           if (!spec.d) return;
           note.textContent = spec.d
-            + (spec.g === '俯冲' ? ' · ' + diveInfo() : '')
+            + (spec.g === t('俯冲') ? ' · ' + diveInfo() : '')
             + (spec.live ? ' · ' + spec.live() : '');
         };
         row.addEventListener('pointerenter', showNote);
@@ -5662,7 +5665,7 @@ boot(
         // 指针离开就把说明还成那句提示：鼠标已经指到别处了，底部还挂着
         // 上一行的说明，读起来就是「它到底在说哪一根」。
         row.addEventListener('pointerleave', () => {
-          note.textContent = '拖动任意滑杆，这里说明它在管什么';
+          note.textContent = t('拖动任意滑杆，这里说明它在管什么');
         });
         input.addEventListener('input', () => {
           applyTune(spec.k, +input.value);
@@ -5678,23 +5681,23 @@ boot(
       const foot = document.createElement('div');
       foot.className = 'tune-foot';
       const bReset = document.createElement('button');
-      bReset.type = 'button'; bReset.textContent = '重置默认';
+      bReset.type = 'button'; bReset.textContent = t('重置默认');
       bReset.addEventListener('click', () => {
         Object.assign(TUNING, TUNE_DEF);
         for (const [key, rec] of Object.entries(rows)) syncTuneRow(rec, TUNE_SPEC.find(x => x.k === key));
         tuningSave();
-        toast('手感已重置');
+        toast(t('手感已重置'));
       });
       const bCopy = document.createElement('button');
-      bCopy.type = 'button'; bCopy.textContent = '复制参数';
+      bCopy.type = 'button'; bCopy.textContent = t('复制参数');
       bCopy.addEventListener('click', async () => {
         const json = JSON.stringify(TUNING, null, 2);
         try {
           await navigator.clipboard.writeText(json);
-          toast('参数已复制');
+          toast(t('参数已复制'));
         } catch {
           // 无 https / 无权限时的兜底：把 JSON 直接弹进提示里，至少能抄
-          console.log(json); toast('复制失败，参数已打印到控制台');
+          console.log(json); toast(t('复制失败，参数已打印到控制台'));
         }
       });
       foot.append(bReset, bCopy);
@@ -6041,8 +6044,8 @@ boot(
       const lb = mountBtn.querySelector('.lbl');
       // 字面用「下鸟 / 上鸟」：和旁边的「降落 / 起飞」分开念，
       // 否则两行都读作起降动作，看着像同一件事的两颗按钮。
-      if (lb) lb.textContent = mounted ? '下鸟' : '上鸟';
-      mountBtn.setAttribute('aria-label', mounted ? '从大鸟背上下来' : '回到大鸟背上');
+      if (lb) lb.textContent = mounted ? t('下鸟') : t('上鸟');
+      mountBtn.setAttribute('aria-label', mounted ? t('从大鸟背上下来') : t('回到大鸟背上'));
       mountBtn.classList.toggle('is-away', !mounted);
     };
     // ── 上下鸟的过场 ──────────────────────────────────────────────
@@ -6084,7 +6087,7 @@ boot(
         groundWalkInit = true;
         groundStrideW = 0;
         groundCamAz = null;
-        toast('上鸟 · 起飞吧');
+        toast(t('上鸟 · 起飞吧'));
         // 玩家在过场里按过「起飞」：上完鸟立刻起。放到下一拍再切相位——
         // 这一帧还在走路积分里，同一帧切 ascend 会把两套积分混在一起。
         if (takeoffPending) {
@@ -6099,7 +6102,7 @@ boot(
         setRiderPose(1);
         mounted = false;
         groundCamAz = null;        // 机位重新接方位，别从鸟那边甩过来
-        toast('下鸟 · 方向键走走 · F 上鸟');
+        toast(t('下鸟 · 方向键走走 · F 上鸟'));
       }
       syncMountBtn();
     };
@@ -6140,7 +6143,7 @@ boot(
 
       if (!mounted) return false;
       if (mountTween) return false;
-      if (restPhase !== 'ground') { toast('先落地才能下鸟'); return false; }
+      if (restPhase !== 'ground') { toast(t('先落地才能下鸟')); return false; }
       // 鸟停在当前站位：手动走路已经初始化过就沿用它，没初始化过
       // （刚落地的自动碎步）就用鸟此刻的位置接住。
       const yaw = groundWalkYaw || groundYaw || Math.atan2(-_gFwd.x, -_gFwd.z);
@@ -6181,7 +6184,7 @@ boot(
     const remount = () => {
       if (mounted) return false;
       if (mountTween) return false;
-      if (restPhase !== 'ground') { toast('先落地才能上鸟'); return false; }
+      if (restPhase !== 'ground') { toast(t('先落地才能上鸟')); return false; }
       // 判定用水平距离：鸟的原点在肚子里，人的根在脚底，差一截不影响「够不够近」。
       // 但「鸟在哪」必须读下鸟时钉住的站位：ground 相里飞行积分每帧先把
       // bird.position 写到巡航航线上，走路代码之后才钉回 birdPark——自动
@@ -6204,7 +6207,7 @@ boot(
             -(autoMountTarget.z - groundPos.z));
         }
         groundManual = true;
-        toast(`走过去上鸟 · ${Math.round(Math.hypot(dx, dz))}m`);
+        toast(t('走过去上鸟 · {d}m', { d: Math.round(Math.hypot(dx, dz)) }));
         return true;
       }
       // 围巾等上鸟走完（finishMount）再露出来——人还在地上时它已经挂在
@@ -6702,8 +6705,8 @@ boot(
         const lb = landBtn.querySelector('.lbl');
         // 两个字：按钮挪到右下角以后，和 i 图标同一行，长文案会把那颗圆图标挤走。
         // 「降落」已经说清了动作，「休息」是结果，不是这一个按钮在干的事。
-        if (lb) lb.textContent = up ? '起飞' : '降落';
-        landBtn.setAttribute('aria-label', up ? '起飞' : '降落');
+        if (lb) lb.textContent = up ? t('起飞') : t('降落');
+        landBtn.setAttribute('aria-label', up ? t('起飞') : t('降落'));
       }
       // 上下鸟按钮跟着相位走：只有 ground 才露出来
       syncMountBtn();
@@ -6752,12 +6755,12 @@ boot(
         restW = 0;
         restLen = buildEstateLandRoute();
         setRest('descend', THREE.MathUtils.clamp(restLen / TUNING.landSpeed, 2.5, 20));
-        toast(`${label} · 环绕庄园进场`);
+        toast(t('{label} · 环绕庄园进场', { label }));
         return;
       }
       if (target === 'estate') {
         // 没有庄园（世界构建失败）：退回城堡，别把按钮点成哑的。
-        toast('这座世界没有庄园 · 落回起降架');
+        toast(t('这座世界没有庄园 · 落回起降架'));
       }
       if (groundFree) {
         restLen = buildDropRoute(opts.at || null);
@@ -6786,7 +6789,7 @@ boot(
           // 跳转落地的可走范围跟着地标走：落点离镇心/丘前几百米，
           // walkRange 默认 160m 的圆域会把人挡在半路（读作「隐形墙」）。
           if (opts.inPlace) walkRangeK = 650;
-          toast(`${label} · 就地落脚（离地 ${Math.round(clear)}m）`);
+          toast(t('{label} · 就地落脚（离地 {c}m）', { label, c: Math.round(clear) }));
           return;
         }
         groundFree = false;
@@ -6803,11 +6806,11 @@ boot(
       // 时长按航程给：在湖边按和贴着城堡按，不该是同一段 5 秒
       restW = 0;
       setRest('descend', THREE.MathUtils.clamp(restLen / TUNING.landSpeed, 2.5, 20));
-      toast(`${label} · 环绕城堡进场`);
+      toast(t('{label} · 环绕城堡进场', { label }));
     };
     const startLand = () => {
       if (restPhase !== 'air') return;
-      beginLanding('降落');
+      beginLanding(t('降落'));
     };
     const startTakeoff = () => {
       if (restPhase !== 'ground') return;
@@ -6903,7 +6906,7 @@ boot(
       // 比正常起飞快一档（0.5 vs 0.4）：取消是个「算了」的动作，读起来该
       // 比起飞利索。下限 4s / 上限 18s 同理。
       setRest('ascend', THREE.MathUtils.clamp(restLen / (TUNING.takeoffSpeed * 0.5), 4, 18));
-      toast('取消降落 · 拉起回巡航');
+      toast(t('取消降落 · 拉起回巡航'));
     };
     // 取消起飞 = 就地掉头落回台面。走专门的台面回收航线（见
     // buildPadReturnRoute），不借环绕进场——那条会先爬到 288 再绕圈，
@@ -6927,7 +6930,7 @@ boot(
       // 回程短（台面就在脚下 25~120m），按航程/120 会一秒扎到底；这里给一档
       // 固定的收降速度（60m/s），落起来是「收住」而不是「砸下来」。
       setRest('descend', THREE.MathUtils.clamp(restLen / 60, 1.5, 6));
-      toast('取消起飞 · 落回台面');
+      toast(t('取消起飞 · 落回台面'));
     };
     // 过渡中途按一下 = 给这一段掉头。三条过渡共用这一份，按钮 / 点画布 /
     // 点鸟 / L 键全都走它，免得四处各写一份、语义漂开。
@@ -6937,7 +6940,7 @@ boot(
         if (ascendOrigin === 'ground') cancelTakeoff();
         // 「取消降落 · 拉起回巡航」爬升途中再按：重新降落。这一段的按钮显示
         // 的就是「降落」（见 setRest），按下必须真的落，否则图标在骗人。
-        else beginLanding('降落');
+        else beginLanding(t('降落'));
       }
     };
     const toggleRest = () => {
@@ -7060,9 +7063,9 @@ boot(
         bookLoading.hidden = bookFrameReady;
         clearTimeout(bookSlowTimer);
         if (!bookFrameReady) {
-          if (bookLoadingTxt) bookLoadingTxt.textContent = '正在翻开书…';
+          if (bookLoadingTxt) bookLoadingTxt.textContent = t('正在翻开书…');
           bookSlowTimer = setTimeout(() => {
-            if (!bookFrameReady && bookLoadingTxt) bookLoadingTxt.textContent = '书房加载较慢，请稍候…';
+            if (!bookFrameReady && bookLoadingTxt) bookLoadingTxt.textContent = t('书房加载较慢，请稍候…');
           }, 4000);
           clearTimeout(bookPollTimer);
           bookPollTimer = setTimeout(pollBookFrame, 120);
@@ -7133,8 +7136,8 @@ boot(
     if (landActs) {
       landActs.className = 'land-acts';
       landActs.append(
-        mkLandAct('route', '回这条航线', '起飞并汇入巡游航线'),
-        mkLandAct('sky', '升空俯瞰', '起飞后拉到最高空悬停，随时接管'),
+        mkLandAct('route', t('回这条航线'), t('起飞并汇入巡游航线')),
+        mkLandAct('sky', t('升空俯瞰'), t('起飞后拉到最高空悬停，随时接管')),
       );
     }
     // 空中态动作组：「回到原位」= 落回升空前的那块地面。忘了自己在哪个
@@ -7143,14 +7146,14 @@ boot(
     const landBack = landPanel ? document.createElement('div') : null;
     if (landBack) {
       landBack.className = 'land-acts';
-      landBack.append(mkLandAct('back', '回到原位', '落回起飞前的那块地面，肯定不会错'));
+      landBack.append(mkLandAct('back', t('回到原位'), t('落回起飞前的那块地面，肯定不会错')));
     }
     // 打开面板时按相位换标题 / 增删动作组：空中「降落到」，地面「起飞到」。
     const syncLandPanel = () => {
       if (!landPanel) return;
       const ground = restPhase === 'ground';
       const title = landPanel.querySelector('.help-head b');
-      if (title) title.textContent = ground ? '起飞到' : '降落到';
+      if (title) title.textContent = ground ? t('起飞到') : t('降落到');
       const head = landPanel.querySelector('.help-head');
       if (ground && landActs && !landActs.isConnected) {
         landPanel.insertBefore(landActs, head ? head.nextSibling : landPanel.firstChild);
@@ -7173,7 +7176,7 @@ boot(
       if (b.dataset.act === 'sky') { skyAfterTakeoff = true; toggleRest(); return; }
       // 空中动作项：回到原位（升空前的落点，机头朝向一并还原）
       if (b.dataset.act === 'back') {
-        beginLanding('回到原位', 'castle', { inPlace: true, at: skyFromGround });
+        beginLanding(t('回到原位'), 'castle', { inPlace: true, at: skyFromGround });
         return;
       }
       // 地面点目的地 = 「起飞直接去」：复用 jumpToPlace 的传送 + 缓降，
@@ -7190,7 +7193,7 @@ boot(
         if (p) jumpToPlace(p);
         return;
       }
-      beginLanding('降落', b.dataset.pad);
+      beginLanding(t('降落'), b.dataset.pad);
     });
     landBtn?.addEventListener('click', () => {
       // 地面也弹面板（起飞到哪：回航线 / 升空 / 某个地标）；descend / ascend
@@ -7325,10 +7328,10 @@ boot(
         a.click();
         a.remove();
         lastCapture = { kind: 'png', name, bytes: Math.round(url.length * 0.75), at: Date.now() };
-        toast(`截图已保存 · ${name}`);
+        toast(t('截图已保存 · {n}', { n: name }));
       } catch (err) {
         console.warn('[shot]', err);
-        toast('截图失败');
+        toast(t('截图失败'));
       }
     };
     // 路线成片的海报帧：到 hero 秒后在 render 之后的同一个任务里抓。
@@ -7377,13 +7380,13 @@ boot(
 
     const startRec = (opts = {}) => {
       if (recorder) return false;
-      if (!dom.captureStream || !window.MediaRecorder) { toast('这台设备不支持录屏'); return false; }
+      if (!dom.captureStream || !window.MediaRecorder) { toast(t('这台设备不支持录屏')); return false; }
       // 必须在 captureStream 之前定分辨率：捕获流的分辨率在轨道建立时就定了
       pinRecQuality();
       let stream;
       // 请求 30 而不是 60：手机实际只渲染到 13~15fps，请求 60 只是让捕获
       // 通路多做一倍的无用帧读取（iOS 上每条捕获轨都要读回画布）。
-      try { stream = dom.captureStream(30); } catch { toast('录屏不可用'); unpinRecQuality(); return false; }
+      try { stream = dom.captureStream(30); } catch { toast(t('录屏不可用')); unpinRecQuality(); return false; }
       recOpts = opts;
       recBase = opts.base || null;
       heroDataUrl = null;
@@ -7457,7 +7460,7 @@ boot(
         // 一条都不声明也要录：让浏览器自己挑默认容器
         try { recorder = new MediaRecorder(recStream); } catch {
           recOpts = null; recBase = null; heroAt = 0;
-          toast('录屏不可用'); unpinRecQuality(); return false;
+          toast(t('录屏不可用')); unpinRecQuality(); return false;
         }
       }
       const isMp4 = (mime || recorder.mimeType || '').startsWith('video/mp4');
@@ -7506,12 +7509,12 @@ boot(
               }
             }
             toast(optsNow?.route
-              ? `${optsNow.route.name} · 成片已保存 · ${w}×${h} · ${recFps}fps`
-              : `录屏已保存 · ${name} · ${w}×${h} · ${recFps}fps`);
-          } else toast('录屏为空');
+              ? t('{name} · 成片已保存 · {wh} · {fps}fps', { name: optsNow.route.name, wh: `${w}×${h}`, fps: recFps })
+              : t('录屏已保存 · {n} · {wh} · {fps}fps', { n: name, wh: `${w}×${h}`, fps: recFps }));
+          } else toast(t('录屏为空'));
         } catch (err) {
           console.warn('[rec] onstop', err);
-          toast('录屏保存失败');
+          toast(t('录屏保存失败'));
         } finally {
           // **只停画轨**：画轨是这次 captureStream(30) 现开的，停了不伤人；音轨
           // 是 __ambience 那张图里那条常驻的 MediaStreamAudioDestinationNode
@@ -7548,8 +7551,8 @@ boot(
       }
       const res = `${w}×${h}`;
       toast(opts.route
-        ? `${opts.route.name} · 录制中 ${res} · ${routeDur(opts.route)} 秒后自动结束`
-        : `录屏开始 ${res} · ${isMp4 ? 'MP4' : 'WebM'}${hasAudio ? ' · 含声音' : ''} · 点右上红方块结束`);
+        ? t('{name} · 录制中 {wh} · {dur} 秒后自动结束', { name: opts.route.name, wh: res, dur: routeDur(opts.route) })
+        : t('录屏开始 {wh} · {fmt}{audio} · 点右上红方块结束', { wh: res, fmt: isMp4 ? 'MP4' : 'WebM', audio: hasAudio ? t(' · 含声音') : '' }));
       return true;
     };
     const stopRec = () => {
@@ -7715,15 +7718,15 @@ boot(
       // 话整段进场都按「落地机位」摆镜头，起飞该有的空中机位全没了。
       if (restPhase === 'ground') restW = 0;
       // 庄园有固定庭院落点，走它自己的进场；其余就地落脚。
-      if (place.id === 'estate') beginLanding('降落', 'estate');
-      else beginLanding('降落', 'castle', { inPlace: true });
+      if (place.id === 'estate') beginLanding(t('降落'), 'estate');
+      else beginLanding(t('降落'), 'castle', { inPlace: true });
       return true;
     };
 
     const showCineOverlay = (route) => {
       if (!cineOverlay) return;
       const k = document.getElementById('cine-k');
-      if (k) k.textContent = `${routeDur(route)} 秒成片 · 准备中`;
+      if (k) k.textContent = t('{d} 秒成片 · 准备中', { d: routeDur(route) });
       cineName.textContent = route.name;
       cineBlurb.textContent = route.blurb;
       cineCount.textContent = String(CINE_PRE_SEC);
@@ -7736,13 +7739,13 @@ boot(
       const rc = lastRouteCapture;
       if (!capResult || !cap || !rc) return;
       capResult.hidden = false;
-      capResultTitle.textContent = rc.route ? `${rc.route.name} · 成片已保存` : '录屏已保存';
+      capResultTitle.textContent = rc.route ? t('{name} · 成片已保存', { name: rc.route.name }) : t('录屏已保存');
       const parts = [`${cap.w}×${cap.h}`, `${(cap.bytes / 1048576).toFixed(1)} MB`];
-      if (cap.hero) parts.push('含海报帧');
+      if (cap.hero) parts.push(t('含海报帧'));
       capResultMeta.textContent = parts.join(' · ');
       capResultNote.textContent = rc.heroBlob
-        ? `视频已存到下载目录：${rc.videoName} · 海报帧点「保存海报帧」另存`
-        : `视频已存到下载目录：${rc.videoName} · 未拍到海报帧（提前结束）`;
+        ? t('视频已存到下载目录：{n} · 海报帧点「保存海报帧」另存', { n: rc.videoName })
+        : t('视频已存到下载目录：{n} · 未拍到海报帧（提前结束）', { n: rc.videoName });
       if (capShareBtn) {
         // 桌面浏览器没有文件分享面板（canShare({files}) 为 false），
         // 留着按钮只会是「点了没反应」，干脆不显示。
@@ -7777,13 +7780,13 @@ boot(
       try { name = saveBlob(rc.videoBlob, ext, rc.base, seqSuffix('share', ++shareSaveSeq)); }
       catch (err) { console.warn('[share] save', err); }
       toast(name
-        ? `这个浏览器没有文件分享面板，成片已另存为 ${name}`
-        : '成片已在下载目录');
+        ? t('这个浏览器没有文件分享面板，成片已另存为 {n}', { n: name })
+        : t('成片已在下载目录'));
     };
 
     const shareRouteCapture = async () => {
       const rc = lastRouteCapture;
-      if (!rc?.videoBlob) { toast('还没有可分享的成片'); return; }
+      if (!rc?.videoBlob) { toast(t('还没有可分享的成片')); return; }
       if (!canShareFiles()) { saveRouteFallback(rc); return; }
       let files = [];
       try {
@@ -7873,7 +7876,7 @@ boot(
         // 留下一个和 toast 说法矛盾的文件（onstop 里按 discard 直接丢）。
         if (silent && recOpts) recOpts.discard = true;
         stopRec();
-      } else if (!silent) toast('已取消路线录制');
+      } else if (!silent) toast(t('已取消路线录制'));
       recSync();
     };
 
@@ -7932,13 +7935,13 @@ boot(
     const startRouteCapture = (id) => {
       const route = routeById(id);
       if (!route) return false;
-      if (recorder || cine) { toast('正在录制，先等这一段结束'); return false; }
+      if (recorder || cine) { toast(t('正在录制，先等这一段结束')); return false; }
       if (!dom.captureStream || !window.MediaRecorder) {
-        toast('这台设备不支持录屏，无法录制路线');
+        toast(t('这台设备不支持录屏，无法录制路线'));
         return false;
       }
       if (document.visibilityState !== 'visible') {
-        toast('页面不在前台，先切回来再录');
+        toast(t('页面不在前台，先切回来再录'));
         return false;
       }
       // 收起设置与气候面板：倒计时开始就不该有面板挡在画面前。
@@ -7994,13 +7997,13 @@ boot(
     });
     document.getElementById('cap-save-hero')?.addEventListener('click', async () => {
       const rc = lastRouteCapture;
-      if (!rc?.heroBlob) { toast('这一段没有海报帧（提前结束了）'); return; }
+      if (!rc?.heroBlob) { toast(t('这一段没有海报帧（提前结束了）')); return; }
       try {
         const name = await saveBlobSmart(rc.heroBlob, 'png', rc.base, seqSuffix('hero', ++heroSaveSeq));
-        if (name) toast(`海报帧已保存 · ${name}`);
+        if (name) toast(t('海报帧已保存 · {n}', { n: name }));
       } catch (err) {
         console.warn('[hero] save', err);
-        toast('海报帧保存失败');
+        toast(t('海报帧保存失败'));
       }
     });
     document.getElementById('cap-share')?.addEventListener('click', () => {
@@ -8011,7 +8014,7 @@ boot(
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'hidden' || !cine) return;
       cancelRouteCapture(true);
-      toast('页面切到后台，路线录制已取消');
+      toast(t('页面切到后台，路线录制已取消'));
     });
 
     // 电影锁：录制/倒计时期间吞掉所有游戏键。浏览器组合键放行，免得连
@@ -8098,7 +8101,7 @@ boot(
       // 视角两键：I = 跟随大鸟（收回默认取景，也退出第一视角），
       // O = 自由视野（就地脱离）
       if (e.code === 'KeyI' && !e.repeat) {
-        if (!followCam || povCam) { setFollow(true); toast('跟随镜头 · 大鸟视角'); }
+        if (!followCam || povCam) { setFollow(true); toast(t('跟随镜头 · 大鸟视角')); }
         return;
       }
       if (e.code === 'KeyO' && !e.repeat) { enterFree(); return; }
@@ -8110,7 +8113,7 @@ boot(
         // 只清临时偏移，不动设置里选的预设角：预设只能从设置页改。
         viewYawOff = 0;
         viewPitch = 0;
-        toast('视角复位 · 基准变焦');
+        toast(t('视角复位 · 基准变焦'));
         return;
       }
       // 空格 = 往前俯冲一拍（包络见 update 里的 DIVE_DUR）。
@@ -8454,11 +8457,11 @@ boot(
       followBtn.classList.toggle('is-free', mode === 'free');
       followBtn.classList.toggle('is-pov', mode === 'pov');
       followBtn.setAttribute('aria-label', mode === 'follow'
-        ? '视角：跟随大鸟（点按切到第一视角）'
+        ? t('视角：跟随大鸟（点按切到第一视角）')
         : mode === 'pov'
-          ? '视角：第一视角（点按切到自由视野）'
-          : '视角：自由视野（点按回到跟随）');
-      if (followLbl) followLbl.textContent = mode === 'pov' ? '第一视角' : mode === 'follow' ? '跟随' : '自由';
+          ? t('视角：第一视角（点按切到自由视野）')
+          : t('视角：自由视野（点按回到跟随）'));
+      if (followLbl) followLbl.textContent = mode === 'pov' ? t('第一视角') : mode === 'follow' ? t('跟随') : t('自由');
       // 第一视角的相机就在头骨里：整具身体不画（头组、手臂全挂在 rider 下）。
       // 只裁 near 不够：前臂/掌心离眼位只有 0.7，near=0.5 会把球面切出一个
       // 能透视地形的空心环（低头实测）；回头时躯干那根筒 + 项链会糊满下半屏，
@@ -8503,8 +8506,8 @@ boot(
         // 第一视角里点图面不再给加速/转弯（见 pointerup 的 povCam 门），
         // 所以提示得把「怎么转向」一起说清楚，否则点两下没反应像是坏了。
         toast(matchMedia('(hover: none) and (pointer: coarse)').matches
-          ? '第一视角 · 拖拽环顾 · 左手拖转向'
-          : '第一视角 · 拖拽环顾 · A/D 转向');
+          ? t('第一视角 · 拖拽环顾 · 左手拖转向')
+          : t('第一视角 · 拖拽环顾 · A/D 转向'));
       } else {
         povCam = false;
       }
@@ -8538,13 +8541,13 @@ boot(
       // 提示和「跟随镜头 · 大鸟视角」同颗粒度：触屏上没有 WASD/QE，
       // 只留一句「能拖拽环顾」，桌面才带键盘那两个字母。
       toast(matchMedia('(hover: none) and (pointer: coarse)').matches
-        ? '自由视野 · 拖拽环顾'
-        : '自由视野 · 拖拽环顾 · WASD 前后左右 · QE 升降 · I 回大鸟');
+        ? t('自由视野 · 拖拽环顾')
+        : t('自由视野 · 拖拽环顾 · WASD 前后左右 · QE 升降 · I 回大鸟'));
     };
     followBtn?.addEventListener('click', () => {
       if (!followCam) {
         setFollow(true);
-        toast('跟随镜头 · 大鸟视角');
+        toast(t('跟随镜头 · 大鸟视角'));
       } else if (!povCam) {
         setPov(true);
       } else {
@@ -8643,8 +8646,8 @@ boot(
       // 屏幕上没有速度表，这一下只能靠音高和一行字读出来。
       window.__ambience?.ui?.(glideGear ? 'toggle-off' : 'toggle-on');
       toast(glideGear
-        ? `收翅滑翔 · 第 ${glideGear} 档（×${k.toFixed(2)}）`
-        : '展翅巡航 · ×1.00');
+        ? t('收翅滑翔 · 第 {g} 档（×{k}）', { g: glideGear, k: k.toFixed(2) })
+        : t('展翅巡航 · ×1.00'));
     };
 
     // ── 盘旋彩蛋 ────────────────────────────────────────────────
@@ -8692,7 +8695,7 @@ boot(
         // 机头朝悬停中心：俯视时鸟背在画面正中，朝向就是「地图的上方」
         yaw: Math.atan2(cx - bird.position.x, cz - bird.position.z),
       };
-      toast('飞天 · 拉升到最高空');
+      toast(t('飞天 · 拉升到最高空'));
       return true;
     };
     // 收天：不是立刻复位，先走 down 那一段插值回 from（位置从天空滑回原来
@@ -8708,7 +8711,7 @@ boot(
       skyRide.downYaw = Math.atan2(
         skyRide.from.x - bird.position.x, skyRide.from.z - bird.position.z);
       skyRide.t = 1;
-      toast('收天 · 回到原位');
+      toast(t('收天 · 回到原位'));
     };
 
     const startOrbit = () => {
@@ -8733,7 +8736,7 @@ boot(
       orbit.a = orbit.a0;
       // 彩蛋也要有个「开始了」的回执，不然点完不知道发生了什么。
       window.__ambience?.ui?.('open');
-      toast(`盘旋一周 · 半径 ${Math.round(R)}m`);
+      toast(t('盘旋一周 · 半径 {r}m', { r: Math.round(R) }));
       return true;
     };
     const endOrbit = () => {
@@ -8754,7 +8757,7 @@ boot(
       routePickArmed = true;
       diveAge = 99;
       orbit = null;
-      toast('盘旋结束 · 回到航线');
+      toast(t('盘旋结束 · 回到航线'));
     };
 
     // ── 单击 / 双击 / 双手的仲裁 ────────────────────────────────
@@ -8866,7 +8869,7 @@ boot(
               pt.lp = true; pt.lpX = pt.x; pt.lpY = pt.y;
               boostHold = true;
               window.__ambience?.ui?.('tap');
-              toast(lpPhase === 'descend' ? '加速降落' : '加速起飞');
+              toast(lpPhase === 'descend' ? t('加速降落') : t('加速起飞'));
             }, LP_MS);
           }
           return;
@@ -8886,7 +8889,7 @@ boot(
           pt.lp = true; pt.lpX = pt.x; pt.lpY = pt.y;
           walkFastHold = true;
           window.__ambience?.ui?.('tap');
-          toast('快走');
+          toast(t('快走'));
         }, LP_MS);
         return;
       }
@@ -8912,7 +8915,7 @@ boot(
         pt.lpX = pt.x; pt.lpY = pt.y;
         boostHold = true;
         window.__ambience?.ui?.('tap');
-        toast('鼓翼加速');
+        toast(t('鼓翼加速'));
       }, LP_MS);
     };
     const handleTouchMove = (e) => {
@@ -9638,7 +9641,7 @@ boot(
         // 到顶给一次读数：屏幕上没有速度表，加速的唯一线索是地景流速——
         // 高空那点流速差读不出来，用户只能怀疑「按了半天没反应」。
         if ((kThr > 0 || thrWheel > 0.02) && driveThr >= TUNING.throttleMax - 0.03) {
-          if (!thrTopShown) { thrTopShown = true; toast(`油门到顶 · ×${(+TUNING.throttleMax).toFixed(1)}`); }
+          if (!thrTopShown) { thrTopShown = true; toast(t('油门到顶 · ×{k}', { k: (+TUNING.throttleMax).toFixed(1) })); }
         } else if (!kThr && Math.abs(thrWheel) < 0.02) thrTopShown = false;
         // 时钟先走，再把**这一帧**的航线切线取出来给位移用。
         // 顺序很重要：位移积分和鸟的姿态必须用同一个切线。用上一帧的切线
@@ -10066,7 +10069,7 @@ boot(
           // 鸟瞬移到一两公里外的主世界环上。「回到原位」改走就地缓降，
           // 落回起飞前的原位。悬停中已经按了降落/切视野的（相位不是 air）
           // 只交还，不重开一段。
-          if (noRing && restPhase === 'air') beginLanding('收天', 'castle', { inPlace: true });
+          if (noRing && restPhase === 'air') beginLanding(t('收天'), 'castle', { inPlace: true });
         }
       }
       // 光柱是**远景**现象（见构造那段注释）：从正上方俯视时它们变成满屏
@@ -10103,7 +10106,7 @@ boot(
         if (soft > 0 && e.over > -soft) {
           if (!edgeSoftShown) {
             edgeSoftShown = true;
-            toast(e.valley ? '谷外是更高的山 · 开始减速' : '前面是群山 · 开始减速');
+            toast(e.valley ? t('谷外是更高的山 · 开始减速') : t('前面是群山 · 开始减速'));
           }
         } else if (edgeSoftShown && e.over < -soft - 150) {
           edgeSoftShown = false;               // 退回内圈才重新武装，贴边不反复弹
@@ -10134,10 +10137,10 @@ boot(
           }
           if (!edgeShown) {
             edgeShown = true; edgeTrace.shown++;
-            toast(e.valley ? (e.west ? '到头了 · 秋谷外是更高的山'
-                            : e.north ? '到头了 · 湖庄外是更高的山'
-                            : '到头了 · 谷外是更高的山')
-                           : '到头了 · 前面是群山');
+            toast(e.valley ? (e.west ? t('到头了 · 秋谷外是更高的山')
+                            : e.north ? t('到头了 · 湖庄外是更高的山')
+                            : t('到头了 · 谷外是更高的山'))
+                           : t('到头了 · 前面是群山'));
           }
         } else {
           edgeContact = 0;
@@ -10149,16 +10152,16 @@ boot(
         // 西侧秋谷同理——越过西墙、望见丘顶白城堡时报一次。
         if (!valleyShown && Math.hypot(bird.position.x - BEYOND.x, bird.position.z - BEYOND.z) < 1350) {
           valleyShown = true;
-          toast('翻过山脊 · 东湖村');
+          toast(t('翻过山脊 · 东湖村'));
         }
         if (!westShown && Math.hypot(bird.position.x - BEYOND_W.x, bird.position.z - BEYOND_W.z) < 1300) {
           westShown = true;
-          toast('翻过山脊 · 茜色谷的白城堡');
+          toast(t('翻过山脊 · 茜色谷的白城堡'));
         }
         // 北侧湖庄：越过北墙、隔湖望见庄园别墅时报一次。
         if (!northShown && Math.hypot(bird.position.x - BEYOND_C.x, bird.position.z - BEYOND_C.z) < 1300) {
           northShown = true;
-          toast('翻过山脊 · 北汀湖庄');
+          toast(t('翻过山脊 · 北汀湖庄'));
         }
       }
 
@@ -10309,8 +10312,8 @@ boot(
           setRest('ground', 1);
           // 手机上只有左手摇杆：说「方向键」等于没说，还让人去找键盘
           toast(MOBILE
-            ? '休息中 · 左指拖走路 · 点它叫它起飞'
-            : '休息中 · 方向键走路 · 点它叫它起飞');
+            ? t('休息中 · 左指拖走路 · 点它叫它起飞')
+            : t('休息中 · 方向键走路 · 点它叫它起飞'));
         }
       } else if (restPhase === 'ground') {
         // 落地相机的基向是「架好的摄影机」：不跟鸟的朝向走，永远对着主堡。
@@ -10385,7 +10388,7 @@ boot(
             if (autoCancelT > 0.35) {
               autoMountTarget = null;
               takeoffPending = false;   // 玩家自己接管了走路：排队中的起飞一起取消
-              toast('已取消上鸟');
+              toast(t('已取消上鸟'));
             } else {
               // 跟随 waypoint(路网路径),最后一段=鸟本身;直线模式
               // path=null 目标恒为鸟。中间点 1.4m 内切换,最后段近即完成。
@@ -11955,7 +11958,7 @@ boot(
     const tag = document.getElementById('build-tag');
     const src = document.querySelector('script[src*="main.js"]')?.getAttribute('src') || '';
     const m = /[?&]v=([\w.-]+)/.exec(src);
-    if (tag && m) tag.textContent = `自动记住 · ${m[1]}`;
+    if (tag && m) tag.textContent = t('自动记住 · {v}', { v: m[1] });
   }
   // 设置里五页（声音 / 视角 / 画面 / 手感 / 存档）。手感那一页的行由上面的
   // TUNE 块建好塞进来，这里只负责切 hidden——切 tab 不重建滑杆，也不丢当前
@@ -12015,11 +12018,11 @@ boot(
       const names = handle.list();
       const kEl = document.createElement('div');
       kEl.className = 'view-k';
-      kEl.textContent = '主人翁';
+      kEl.textContent = t('主人翁');
       const opts = document.createElement('div');
       opts.className = 'view-opts';
       opts.setAttribute('role', 'group');
-      opts.setAttribute('aria-label', '主人翁形象');
+      opts.setAttribute('aria-label', t('主人翁形象'));
       const btns = names.map((name, i) => {
         const b = document.createElement('button');
         b.type = 'button';
@@ -12100,7 +12103,7 @@ boot(
   const syncCap = () => {
     const on = !!window.__capture?.recording;
     capRec?.classList.toggle('is-on', on);
-    if (capRec) capRec.textContent = on ? '停止录屏' : '开始录屏';
+    if (capRec) capRec.textContent = on ? t('停止录屏') : t('开始录屏');
     // 录屏 / 路线录制期间路线卡不可点：入口只有「停止」与 Esc。
     const busy = on || !!window.__capture?.locked;
     if (capRoutes) {
@@ -12123,7 +12126,7 @@ boot(
       b.type = 'button';
       b.className = 'cap-route';
       b.dataset.route = r.id;
-      b.setAttribute('aria-label', `录制路线：${r.name}。${r.blurb}`);
+      b.setAttribute('aria-label', t('录制路线：{name}。{blurb}', { name: r.name, blurb: r.blurb }));
       const name = document.createElement('span');
       name.className = 'cap-route-name';
       name.textContent = r.name;
@@ -12209,7 +12212,7 @@ boot(
     const on = !window.__gfx?.grass;
     window.__gfx?.setGrass(on);
     syncGfx();
-    say(on ? '院子草：开（贴地才看得见）' : '院子草：关');
+    say(on ? t('院子草：开（贴地才看得见）') : t('院子草：关'));
   });
   syncGfx();
 
@@ -12259,12 +12262,12 @@ boot(
     const json = JSON.stringify(cfgPayload(), null, 2);
     try {
       await navigator.clipboard.writeText(json);
-      cfgSay(`已复制 ${Object.keys(cfgPayload().settings).length} 组设置到剪贴板`);
-      say('配置已复制');
+      cfgSay(t('已复制 {c} 组设置到剪贴板', { c: Object.keys(cfgPayload().settings).length }));
+      say(t('配置已复制'));
     } catch {
       // 和手感页「复制参数」同一套兜底：至少让人能手动抄
       console.log(json);
-      cfgSay('复制失败（这个环境不给剪贴板），配置已打印到控制台');
+      cfgSay(t('复制失败（这个环境不给剪贴板），配置已打印到控制台'));
     }
   });
   document.getElementById('cfg-export')?.addEventListener('click', () => {
@@ -12276,8 +12279,8 @@ boot(
     a.href = url; a.download = `ghibli-ride-settings-${stamp}.json`;
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
-    cfgSay(`已导出 ghibli-ride-settings-${stamp}.json`);
-    say('配置已导出');
+    cfgSay(t('已导出 ghibli-ride-settings-{s}.json', { s: stamp }));
+    say(t('配置已导出'));
   });
   const cfgFile = document.getElementById('cfg-file');
   document.getElementById('cfg-import')?.addEventListener('click', () => cfgFile?.click());
@@ -12287,10 +12290,10 @@ boot(
     if (!file) return;
     let data;
     try { data = JSON.parse(await file.text()); }
-    catch { cfgSay('这个文件不是 JSON，没有改动任何设置'); return; }
+    catch { cfgSay(t('这个文件不是 JSON，没有改动任何设置')); return; }
     // 兼容两种写法：带外壳的导出文件，或直接是 { sound: …, view: … }
     const set = (data && typeof data.settings === 'object' && data.settings) || data;
-    if (!set || typeof set !== 'object') { cfgSay('文件里没有可识别的设置'); return; }
+    if (!set || typeof set !== 'object') { cfgSay(t('文件里没有可识别的设置')); return; }
     const hit = [];
     for (const [name, key] of Object.entries(CFG_MAP)) {
       if (!(name in set)) continue;
@@ -12299,10 +12302,10 @@ boot(
       try { localStorage.setItem(key, typeof v === 'string' ? v : JSON.stringify(v)); hit.push(name); }
       catch { /* 隐私模式：写不进去就跳过 */ }
     }
-    if (!hit.length) { cfgSay('文件里没有这个游戏的设置项（字段名对不上）'); return; }
-    const names = { sound: '声音', view: '视角', tuning: '手感', tuneCat: '页签', gfx: '画面' };
-    cfgSay(`已导入 ${hit.map((n) => names[n]).join(' / ')}，正在刷新…`);
-    say('设置已导入');
+    if (!hit.length) { cfgSay(t('文件里没有这个游戏的设置项（字段名对不上）')); return; }
+    const names = { sound: t('声音'), view: t('视角'), tuning: t('手感'), tuneCat: t('页签'), gfx: t('画面') };
+    cfgSay(t('已导入 {n}，正在刷新…', { n: hit.map((n) => names[n]).join(' / ') }));
+    say(t('设置已导入'));
     setTimeout(() => location.reload(), 650);
   });
 
@@ -12376,24 +12379,24 @@ boot(
     const on = !S.master;
     window.__sound.set('master', on);
     if (on) window.__ambience?.ui?.('toggle-on');
-    say(on ? '声音 · 开' : '声音 · 全关');
+    say(on ? t('声音 · 开') : t('声音 · 全关'));
   });
   sws.bgm?.addEventListener('click', () => {
     const on = !S.bgm;
     window.__sound.set('bgm', on);
     // 配乐关掉之后风声还在吹：不点名的话就是「关了还有声音」
-    if (!on && S.amb) say('配乐 · 关 · 环境音仍在');
+    if (!on && S.amb) say(t('配乐 · 关 · 环境音仍在'));
   });
   sws.amb?.addEventListener('click', () => {
     const on = !S.amb;
     window.__sound.set('amb', on);
-    say(on ? '环境音 · 开' : (S.bgm ? '环境音 · 关 · 配乐仍在' : '环境音 · 关'));
+    say(on ? t('环境音 · 开') : (S.bgm ? t('环境音 · 关 · 配乐仍在') : t('环境音 · 关')));
   });
   sws.ui?.addEventListener('click', () => {
     const on = !S.ui;
     window.__sound.set('ui', on);
     if (on) window.__ambience?.ui?.('toggle-on');
-    say(on ? '界面音效 · 开' : '界面音效 · 关');
+    say(on ? t('界面音效 · 开') : t('界面音效 · 关'));
   });
   // 34×19 的胶囊在手指下太窄：整行（标签 + 胶囊）都算开关。落在胶囊上的点击
   // 由它自己的监听处理，这里只接管落在标签那一半的。
@@ -12601,9 +12604,9 @@ boot(
       live = v;
       // 配乐按钮已经下了 HUD（开关在设置页），btn 为空时这些只是空操作。
       btn?.setAttribute('aria-pressed', String(v));
-      btn?.setAttribute('aria-label', v ? '配乐：开' : (want ? '配乐：还没放行，点一下播放' : '配乐：关'));
+      btn?.setAttribute('aria-label', v ? t('配乐：开') : (want ? t('配乐：还没放行，点一下播放') : t('配乐：关')));
       btn?.classList.toggle('waiting', !v && want);
-      if (lbl && !btn.disabled) lbl.textContent = '配乐';
+      if (lbl && !btn.disabled) lbl.textContent = t('配乐');
     };
 
     // 起播。play() 必须在手势的同步调用栈里调用，所以它在第一个 await
@@ -12683,10 +12686,10 @@ boot(
 
     el.addEventListener('error', () => {
       // 两个源都不认（或文件缺失）：按钮置灰，别让用户点了没反应
-      btn?.setAttribute('aria-label', '配乐不可用');
+      btn?.setAttribute('aria-label', t('配乐不可用'));
       if (btn) btn.disabled = true;
       btn?.classList.remove('waiting');
-      if (lbl) lbl.textContent = '无配乐';
+      if (lbl) lbl.textContent = t('无配乐');
     });
 
     // 进页就试一次。世界还在建，别抢主线程，等 300ms。
@@ -12758,13 +12761,13 @@ boot(
     const toggleBgm = async () => {
       if (!live) {
         const ok = await tryStart();
-        say(ok ? '配乐 · 开' : '浏览器没放行 · 再点一下试试');
+        say(ok ? t('配乐 · 开') : t('浏览器没放行 · 再点一下试试'));
       } else {
         want = false;
         setLive(false);
         fadeTo(0, 450);
         stopCues(450);
-        say('配乐 · 关');
+        say(t('配乐 · 关'));
         // 等淡出走完再停带子。必须连 want 一起判：0.47s 内又被点开的话，
         // 这一次 pause 会把刚 play() 成功的元素按死在后台，音量淡上来却是静音。
         setTimeout(() => {
@@ -12795,7 +12798,7 @@ boot(
           setLive(false);
           fadeTo(0, 450);
           stopCues(450);
-          say('配乐 · 关');
+          say(t('配乐 · 关'));
           setTimeout(() => {
             if (!live && !want) { el.pause(); running = false; }
           }, 470);
@@ -13580,7 +13583,7 @@ boot(
     const title = document.querySelector('.hud-title');
     if (title) {
       title.setAttribute('role', 'button');
-      title.setAttribute('aria-label', '性能角标');
+      title.setAttribute('aria-label', t('性能角标'));
       title.addEventListener('click', () => window.__demo?.perfHud?.toggle());
     }
   }

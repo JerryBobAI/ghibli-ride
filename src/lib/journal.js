@@ -8,6 +8,8 @@
 //   journal  —— 按本地自然日分桶的流水（今日页）
 //   passport —— 累计与首见邮戳（单一事实源；今日汇总现算，不存第二份）
 
+import { t } from './i18n.js?v=20261201a';
+
 export const JOURNAL_KEY = 'ghibli-ride.journal.v1';
 export const PASSPORT_KEY = 'ghibli-ride.passport.v1';
 export const MAX_DAYS = 30;
@@ -15,26 +17,26 @@ export const MAX_PER_DAY = 20;
 
 // 「首见」邮戳。顺序就是面板里的展示顺序，分组给 UI 画小标题。
 export const STAMP_DEFS = Object.freeze([
-  { id: 'castle', group: 'place', label: '城堡' },
-  { id: 'estate', group: 'place', label: '庄园' },
-  { id: 'lake', group: 'place', label: '湖畔' },
-  { id: 'windmill', group: 'place', label: '风车田' },
-  { id: 'cloud', group: 'alt', label: '云端', hint: '飞到 500m 以上' },
-  { id: 'spring', group: 'season', label: '春' },
-  { id: 'summer', group: 'season', label: '夏' },
-  { id: 'autumn', group: 'season', label: '秋' },
-  { id: 'winter', group: 'season', label: '冬' },
-  { id: 'rain', group: 'weather', label: '雨' },
-  { id: 'snow', group: 'weather', label: '雪' },
-  { id: 'golden', group: 'light', label: '黄金时刻', hint: '切到黄金时刻' },
+  { id: 'castle', group: 'place', label: t('城堡') },
+  { id: 'estate', group: 'place', label: t('庄园') },
+  { id: 'lake', group: 'place', label: t('湖畔') },
+  { id: 'windmill', group: 'place', label: t('风车田') },
+  { id: 'cloud', group: 'alt', label: t('云端'), hint: t('飞到 500m 以上') },
+  { id: 'spring', group: 'season', label: t('春') },
+  { id: 'summer', group: 'season', label: t('夏') },
+  { id: 'autumn', group: 'season', label: t('秋') },
+  { id: 'winter', group: 'season', label: t('冬') },
+  { id: 'rain', group: 'weather', label: t('雨') },
+  { id: 'snow', group: 'weather', label: t('雪') },
+  { id: 'golden', group: 'light', label: t('黄金时刻'), hint: t('切到黄金时刻') },
 ]);
 
 export const STAMP_GROUPS = Object.freeze([
-  { id: 'place', label: '地点' },
-  { id: 'alt', label: '高度' },
-  { id: 'season', label: '季节' },
-  { id: 'weather', label: '天气' },
-  { id: 'light', label: '光照' },
+  { id: 'place', label: t('地点') },
+  { id: 'alt', label: t('高度') },
+  { id: 'season', label: t('季节') },
+  { id: 'weather', label: t('天气') },
+  { id: 'light', label: t('光照') },
 ]);
 
 const STAMP_IDS = new Set(STAMP_DEFS.map((s) => s.id));
@@ -62,17 +64,17 @@ export function fmtDur(sec) {
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const r = s % 60;
-  if (h) return `${h} 小时 ${m} 分`;
-  if (m) return `${m} 分 ${r} 秒`;
-  return `${r} 秒`;
+  if (h) return t('{h} 小时 {m} 分', { h, m });
+  if (m) return t('{m} 分 {r} 秒', { m, r });
+  return t('{r} 秒', { r });
 }
 
 // 结算卡 / 列表里的紧凑写法：1 小时说成 1 小时，不拖一串秒。
 export function fmtDurShort(sec) {
   const s = Math.max(0, Math.round(Number.isFinite(sec) ? sec : 0));
-  if (s >= 3600) return `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`;
-  if (s >= 60) return `${Math.floor(s / 60)} 分`;
-  return `${s} 秒`;
+  if (s >= 3600) return t('{h} 小时 {m} 分', { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) });
+  if (s >= 60) return t('{m} 分', { m: Math.floor(s / 60) });
+  return t('{s} 秒', { s });
 }
 
 // 一帧位移超过这个值就按瞬移处理（开场落点、QA 传送都不该算里程）。

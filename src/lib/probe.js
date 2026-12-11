@@ -1,9 +1,11 @@
 // 技能纪律 5：先探测后构建。WebGL2 → 浮点缓冲完整性逐项探测，失败给品牌化文案，永不白屏。
+import { t } from './i18n.js?v=20261201a';
+
 export function probeWebGL() {
   const canvas = document.createElement('canvas');
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
   if (!gl) {
-    return { ok: false, reason: '这台设备/浏览器没有 WebGL2。' };
+    return { ok: false, reason: t('这台设备/浏览器没有 WebGL2。') };
   }
 
   const halfFloat = !!gl.getExtension('EXT_color_buffer_float');
@@ -48,12 +50,12 @@ export function showFallback(reason) {
   el.innerHTML = `
     <div class="fallback-inner">
       <div class="fallback-mark">10</div>
-      <h2>这台设备暂时跑不动这个场景</h2>
+      <h2>${t('这台设备暂时跑不动这个场景')}</h2>
       <p class="fallback-reason"></p>
-      <a href="./index.html">← 刷新重试</a>
+      <a href="./index.html">${t('← 刷新重试')}</a>
     </div>`;
   el.querySelector('.fallback-reason').textContent =
-    reason || '需要支持 WebGL2 与浮点渲染目标的浏览器。';
+    reason || t('需要支持 WebGL2 与浮点渲染目标的浏览器。');
   document.body.appendChild(el);
   return el;
 }

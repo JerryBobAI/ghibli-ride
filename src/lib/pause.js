@@ -17,6 +17,7 @@
 // （document 冒泡）先拿到事件，否则它先把 BGM 停了，hold() 记不到状态。
 
 import { onKeydown, LAYER } from './keybus.js?v=20261119b';
+import { t } from './i18n.js?v=20261201a';
 
 const STYLE_ID = 'pause-style';
 const CSS = `
@@ -112,13 +113,13 @@ export function createPause({ canPause = () => true, canAutoPause } = {}) {
   root.id = 'pause-fx';
   root.hidden = true;
   root.setAttribute('role', 'dialog');
-  root.setAttribute('aria-label', '已暂停');
+  root.setAttribute('aria-label', t('已暂停'));
   root.innerHTML = `
-    <button class="pause-play" type="button" aria-label="继续飞行">
+    <button class="pause-play" type="button" aria-label="${t('继续飞行')}">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 4.8 19 12 7.5 19.2Z"/></svg>
     </button>
-    <p class="pause-hint">已暂停</p>
-    <p class="pause-sub">点击画面继续</p>`;
+    <p class="pause-hint">${t('已暂停')}</p>
+    <p class="pause-sub">${t('点击画面继续')}</p>`;
   document.body.appendChild(root);
 
   let paused = false;
