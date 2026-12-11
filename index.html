@@ -2003,9 +2003,13 @@ body.is-underwater .climate-panel { display: none !important; }
   }
   for (const el of document.querySelectorAll('[data-en-html]')) el.innerHTML = el.dataset.enHtml;
   for (const el of document.querySelectorAll('[data-en-chars]')) {
-    // 启动页标题逐字 span（--i 驱动 animation-delay）：按字符重建，空格不塌。
-    el.innerHTML = [...el.dataset.enChars].map((c, i) =>
-      `<span style="--i:${i}">${c === ' ' ? '&nbsp;' : c}</span>`).join('');
+    // 启动页标题逐字 span（--i 驱动 animation-delay）。中文逐字；英文按词拆——
+    // span 是 inline-block，之间全是合法断点，逐字符会把单词词内折行
+    // （?lang=en 实锤：Castle 断成 Castl/e）。词 span + 真空格保住逐词浮现，
+    // 断行只发生在词间。
+    const words = el.dataset.enChars.split(' ');
+    let i = 0;
+    el.innerHTML = words.map((w) => `<span style="--i:${i++}">${w}</span>`).join(' ');
     el.setAttribute('aria-label', el.dataset.enChars);
   }
   for (const el of document.querySelectorAll('[data-en-aria]')) el.setAttribute('aria-label', el.dataset.enAria);

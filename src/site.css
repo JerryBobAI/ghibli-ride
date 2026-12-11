@@ -355,6 +355,12 @@ body.capture .hud { display: none !important; }
   animation: splash-char 1.2s cubic-bezier(0.2, 0.75, 0.2, 1) both;
   animation-delay: calc(0.28s + var(--i) * 0.08s);
 }
+/* 英文标题比中文长一截（30 字符 vs 7 字），7.2vw 档会挤爆一行——EN 收字号
+   收字距，一行放下（?lang=en 实锤：78px 下 Castle 词内折行） */
+html[lang="en"] .splash-title {
+  font-size: clamp(30px, 4.6vw, 54px);
+  letter-spacing: 0.06em;
+}
 .splash-lead {
   margin: 20px 0 0;
   font-size: clamp(11px, 1.15vw, 13px);
