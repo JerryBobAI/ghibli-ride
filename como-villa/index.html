@@ -167,50 +167,65 @@
 </head>
 <body>
 <div id="splash">
-  <h1>科莫湖 · 别墅半岛</h1>
-  <p>纯代码重建 · 深色木构、绿屋顶与一池静水</p>
-  <button id="splashGo" type="button">进入</button>
-  <div class="tiny">拖拽转视角 · WASD 走 · Space 环绕 · P 回照片机位</div>
+  <h1 data-en="Como Villa">科莫湖 · 别墅半岛</h1>
+  <p data-en="Rebuilt entirely in code · dark timber, green roofs and a pool of still water">纯代码重建 · 深色木构、绿屋顶与一池静水</p>
+  <button id="splashGo" type="button" data-en="Enter">进入</button>
+  <div class="tiny" data-en="Drag to look · WASD to walk · Space to orbit · P for the photo spot">拖拽转视角 · WASD 走 · Space 环绕 · P 回照片机位</div>
 </div>
 
-<div id="st">构建中…</div>
-<div id="hud">
+<div id="st" data-en="Building…">构建中…</div>
+<div id="hud" data-en-html="<b>Como Villa</b> · drag to look · <span class='k'>W</span><span class='k'>A</span><span class='k'>S</span><span class='k'>D</span> walk · <span class='k'>Q</span><span class='k'>E</span> rise &amp; sink · <span class='k'>Space</span> orbit · <span class='k'>P</span> photo spot">
   <div><b>科莫湖 · 别墅半岛</b> · 拖拽转视角 · <span class="k">W</span><span class="k">A</span><span class="k">S</span><span class="k">D</span> 走 · <span class="k">Q</span><span class="k">E</span> 升降 · <span class="k">Space</span> 环绕 · <span class="k">P</span> 照片机位</div>
 </div>
 
 <div id="pad">
-  <button id="btnOrbit" type="button">环绕</button>
-  <button id="btnPhoto" type="button">照片机位</button>
-  <button id="btnHelp" type="button">说明</button>
+  <button id="btnOrbit" type="button" data-en="Orbit">环绕</button>
+  <button id="btnPhoto" type="button" data-en="Photo spot">照片机位</button>
+  <button id="btnHelp" type="button" data-en="Help">说明</button>
 </div>
 
-<button id="backBtn" type="button">← 返回飞行</button>
+<button id="backBtn" type="button" data-en="← Back to flight">← 返回飞行</button>
 
 <div id="help">
-  <button id="helpClose" type="button">收起说明</button>
-  <h3>自由飞行<span>初始即照片机位</span></h3>
+  <button id="helpClose" type="button" data-en="Close help">收起说明</button>
+  <h3 data-en="Free flight">自由飞行<span data-en="starts at the photo spot">初始即照片机位</span></h3>
   <table>
-    <tr><th>动作</th><th>鼠标 / 触控板</th><th>键盘</th><th>触屏</th></tr>
-    <tr><td>转视角</td><td>左键拖 / 双指滑</td><td>—</td><td>右半屏拖</td></tr>
-    <tr><td>前后左右</td><td>滚轮 / ⌥ + 双指滑</td><td>W A S D</td><td>双指捏合推拉 / 整体拖</td></tr>
-    <tr><td>升降</td><td>⌘ + 滚轮</td><td>Q / E</td><td>左半屏摇杆（竖推）</td></tr>
-    <tr><td>左右平移</td><td>⌘ + 双指横滑</td><td>—</td><td>左半屏摇杆（横推）</td></tr>
-    <tr><td>加速</td><td>—</td><td>Shift（×2.3）</td><td>—</td></tr>
-    <tr><td>环绕转台</td><td>—</td><td>Space</td><td>右上角「环绕」按钮</td></tr>
-    <tr><td>回照片机位</td><td>—</td><td>P</td><td>双手各点一下 / 按钮</td></tr>
+    <tr><th data-en="Action">动作</th><th data-en="Mouse / trackpad">鼠标 / 触控板</th><th data-en="Keyboard">键盘</th><th data-en="Touch">触屏</th></tr>
+    <tr><td data-en="Look around">转视角</td><td data-en="Left-drag / two-finger slide">左键拖 / 双指滑</td><td>—</td><td data-en="Drag right half of screen">右半屏拖</td></tr>
+    <tr><td data-en="Move">前后左右</td><td data-en="Scroll / ⌥ + two-finger slide">滚轮 / ⌥ + 双指滑</td><td>W A S D</td><td data-en="Pinch to dolly / two-finger drag">双指捏合推拉 / 整体拖</td></tr>
+    <tr><td data-en="Rise / sink">升降</td><td data-en="⌘ + scroll">⌘ + 滚轮</td><td>Q / E</td><td data-en="Left-half joystick (push up / down)">左半屏摇杆（竖推）</td></tr>
+    <tr><td data-en="Strafe">左右平移</td><td data-en="⌘ + two-finger horizontal slide">⌘ + 双指横滑</td><td>—</td><td data-en="Left-half joystick (push left / right)">左半屏摇杆（横推）</td></tr>
+    <tr><td data-en="Speed up">加速</td><td>—</td><td data-en="Shift (×2.3)">Shift（×2.3）</td><td>—</td></tr>
+    <tr><td data-en="Orbit turntable">环绕转台</td><td>—</td><td>Space</td><td data-en="“Orbit” button, top right">右上角「环绕」按钮</td></tr>
+    <tr><td data-en="Back to photo spot">回照片机位</td><td>—</td><td>P</td><td data-en="Tap once with each hand / button">双手各点一下 / 按钮</td></tr>
   </table>
-  <h3>环绕转台<span>Space / 按钮开启，绕目标点缓转</span></h3>
+  <h3 data-en="Orbit turntable">环绕转台<span data-en="Space or the button — a slow turn around the target">Space / 按钮开启，绕目标点缓转</span></h3>
   <table>
-    <tr><th>动作</th><th>鼠标 / 触控板</th><th>键盘 / 触屏</th></tr>
-    <tr><td>转方位 / 俯仰</td><td>拖拽 / 双指滑</td><td>右半屏拖</td></tr>
-    <tr><td>推拉距离</td><td>滚轮 / 捏合</td><td>W / S（叠加）</td></tr>
-    <tr><td>升降</td><td>⌘ + 滚轮</td><td>Q E / 左摇杆竖推</td></tr>
-    <tr><td>平移目标点 / 侧移</td><td>⌥ + 滚轮 / 双指整体拖</td><td>A D / 左摇杆横推</td></tr>
-    <tr><td>退出回自由</td><td>再按 Space / 再点按钮</td><td>—</td></tr>
+    <tr><th data-en="Action">动作</th><th data-en="Mouse / trackpad">鼠标 / 触控板</th><th data-en="Keyboard / touch">键盘 / 触屏</th></tr>
+    <tr><td data-en="Yaw / pitch">转方位 / 俯仰</td><td data-en="Drag / two-finger slide">拖拽 / 双指滑</td><td data-en="Drag right half of screen">右半屏拖</td></tr>
+    <tr><td data-en="Dolly">推拉距离</td><td data-en="Scroll / pinch">滚轮 / 捏合</td><td data-en="W / S (combined)">W / S（叠加）</td></tr>
+    <tr><td data-en="Rise / sink">升降</td><td data-en="⌘ + scroll">⌘ + 滚轮</td><td data-en="Q E / left joystick vertical">Q E / 左摇杆竖推</td></tr>
+    <tr><td data-en="Pan target / side-step">平移目标点 / 侧移</td><td data-en="⌥ + scroll / two-finger drag">⌥ + 滚轮 / 双指整体拖</td><td data-en="A D / left joystick horizontal">A D / 左摇杆横推</td></tr>
+    <tr><td data-en="Exit back to free">退出回自由</td><td data-en="Press Space again / tap the button again">再按 Space / 再点按钮</td><td>—</td></tr>
   </table>
-  <div class="foot">触屏按手分：右半屏单指拖 = 转视角；左半屏单指拖 = 摇杆（横推侧移、竖推升降）；同侧双指 = 捏合推拉 + 整体拖平移；两手各一指 = 各干各的。照片机位是原始照片的构图锁定点，按 P / 双手各点一下随时回去。</div>
+  <div class="foot" data-en="Touch controls are split by hand: one finger on the right half of the screen looks around; one finger on the left half is a joystick — sideways to strafe, up / down to rise or sink; two fingers on the same hand pinch to dolly and drag together to pan; a finger on each hand lets both do their own thing. The photo spot is the locked framing of the original photograph — press P or tap once with each hand to return at any time.">触屏按手分：右半屏单指拖 = 转视角；左半屏单指拖 = 摇杆（横推侧移、竖推升降）；同侧双指 = 捏合推拉 + 整体拖平移；两手各一指 = 各干各的。照片机位是原始照片的构图锁定点，按 P / 双手各点一下随时回去。</div>
 </div>
 <script>
+  // ?lang=en → 英文 UI（与站内 quiz/piano 同款 pattern）。三约定：
+  // data-en 只换首个非空文本节点（子元素保留，如 h3 里的 span 各自带 data-en）、
+  // data-en-html 整段重建 innerHTML（底栏 kbd 徽标混排用）、data-en-aria 换 aria-label。
+  // 中文 DOM 结构与文案原样不动，仅 EN 态运行时替换。
+  const IS_EN = new URLSearchParams(location.search).get('lang') === 'en';
+  if (IS_EN) {
+    document.title = 'Como Villa · Lake Como';
+    document.documentElement.lang = 'en';
+    for (const el of document.querySelectorAll('[data-en]')) {
+      const tn = [...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+      if (tn) tn.textContent = el.dataset.en;
+    }
+    for (const el of document.querySelectorAll('[data-en-html]')) el.innerHTML = el.dataset.enHtml;
+    for (const el of document.querySelectorAll('[data-en-aria]')) el.setAttribute('aria-label', el.dataset.enAria);
+  }
   window.onerror = (m, s, l, c, e) => {
     const t = `ERR ${m} @ ${(s||'').split('/').pop()}:${l}` + (e && e.stack ? '\n' + e.stack.split('\n').slice(0,4).join('\n') : '');
     const el = document.getElementById('st');

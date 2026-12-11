@@ -23,6 +23,17 @@ const cleanMode = qs.get('clean') === '1';
 const noSplash = qs.get('nosplash') === '1';
 if (cleanMode) document.body.classList.add('clean');
 
+// ?lang=en 英文 UI（与站内 quiz/piano 同款 pattern）：[中文, 英文] 双语表，
+// 本页 JS 侧文案仅 WebGL 报错与环绕按钮两处；静态 HTML 走 index.html 的 data-en 约定。
+// export 供其他 src 模块未来 import。
+export const IS_EN = qs.get('lang') === 'en';
+export const L = {
+  webgl2: ['需要 WebGL 2', 'WebGL 2 required'],
+  orbit: ['环绕', 'Orbit'],
+  orbitStop: ['停转', 'Stop'],
+};
+export const t = (k) => (IS_EN ? L[k][1] : L[k][0]);
+
 function hideSplash() {
   const sp = document.getElementById('splash');
   if (!sp) return;
@@ -33,7 +44,7 @@ function hideSplash() {
 function boot() {
   const mark = (s) => { if (st) st.textContent = '· ' + s; };
   mark('webgl2');
-  if (!document.createElement('canvas').getContext('webgl2')) throw new Error('需要 WebGL 2');
+  if (!document.createElement('canvas').getContext('webgl2')) throw new Error(t('webgl2'));
 
   const renderer = new THREE.WebGLRenderer({
     antialias: false,
@@ -309,7 +320,7 @@ function buildFlyControls(camera, dom, init) {
   const btnOrbit = document.getElementById('btnOrbit');
   const syncOrbitBtn = () => {
     if (btnOrbit) {
-      btnOrbit.textContent = orbit.on ? '停转' : '环绕';
+      btnOrbit.textContent = orbit.on ? t('orbitStop') : t('orbit');
       btnOrbit.style.opacity = orbit.on ? '' : '0.72';
     }
   };
