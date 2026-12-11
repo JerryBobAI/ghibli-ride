@@ -67,14 +67,22 @@
 </head>
 <body>
 <div id="loader">
-  <h1>星月夜</h1>
+  <h1 data-en="The Starry Night">星月夜</h1>
   <div class="sub">THE STARRY NIGHT</div>
   <div id="barWrap"><div id="bar"></div></div>
-  <div id="loadMsg">准备画布</div>
+  <div id="loadMsg" data-en="Preparing the canvas">准备画布</div>
 </div>
-<div id="title"><div class="t">星月夜</div><div class="s">after Vincent van Gogh · 1889</div></div>
-<div id="hint"><span class="wide">拖拽转视角 · 滚轮前后 · 捏合缩放 · ⌘⌥ 或右键拖平移</span><span class="keys">W A S D / ↑ ↓ ← → 走位 · Q E 升降 · Shift 加速 · 空格 停住呼吸 · R 回默认机位</span><span class="narrow">单指拖转视角 · 双指捏合前后 · 双指拖平移</span></div>
+<div id="title"><div class="t" data-en="The Starry Night">星月夜</div><div class="s">after Vincent van Gogh · 1889</div></div>
+<div id="hint"><span class="wide" data-en="Drag to look · scroll to dolly · pinch to zoom · ⌘⌥ or right-drag to pan">拖拽转视角 · 滚轮前后 · 捏合缩放 · ⌘⌥ 或右键拖平移</span><span class="keys" data-en="W A S D / arrows to move · Q E to rise · Shift to speed up · Space to hold your breath · R to reset the view">W A S D / ↑ ↓ ← → 走位 · Q E 升降 · Shift 加速 · 空格 停住呼吸 · R 回默认机位</span><span class="narrow" data-en="One finger to look · pinch to dolly · two fingers to pan">单指拖转视角 · 双指捏合前后 · 双指拖平移</span></div>
 <div id="err"></div>
+<script>
+  // ?lang=en 时切英文 UI：标题、lang 属性、data-en 标记的静态文案（中文 DOM 结构不动）
+  if (new URLSearchParams(location.search).get('lang') === 'en') {
+    document.title = 'The Starry Night — three.js';
+    document.documentElement.lang = 'en';
+    document.querySelectorAll('[data-en]').forEach((el) => { el.textContent = el.dataset.en; });
+  }
+</script>
 <script>
   window.onerror = (m, s, l) => { document.getElementById('err').textContent += m + ' @' + (s || '').split('/').pop() + ':' + l + '\n'; };
   window.addEventListener('unhandledrejection', (e) => { document.getElementById('err').textContent += 'rejection: ' + e.reason + '\n'; });

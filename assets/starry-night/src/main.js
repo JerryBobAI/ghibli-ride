@@ -10,12 +10,27 @@ import { createPipeline } from './pipeline.js';
 import { CameraRig } from './camera.js';
 
 const params = new URLSearchParams(location.search);
+const IS_EN = params.get('lang') === 'en';
+// UI 文案双语表（字典名不用 L——boot() 里已有 const L = spec.light，模块级 L 会让
+// setProgress 落进暂时性死区直接 ReferenceError）
+const UI = {
+  title: ['星月夜', 'The Starry Night'],
+  webgl2: ['需要 WebGL2。', 'WebGL 2 required.'],
+  halfFloat: ['需要半浮点渲染目标（RGBA16F）。', 'Half-float render targets required (RGBA16F).'],
+  progress0: ['调颜料 · 群青与柠檬黄', 'Mixing paints · ultramarine and lemon yellow'],
+  progress1: ['起稿 · 天上的涡旋', 'Sketching · the swirls in the sky'],
+  progress2: ['铺笔触 · 一刷一刷地走', 'Laying strokes · one brush at a time'],
+  progress3: ['点星与月', 'Placing stars and moon'],
+  progress4: ['做画布肌理', 'Texturing the canvas'],
+  bootFail: ['启动失败：', 'Failed to start: '],
+};
+const t = (k) => (IS_EN ? UI[k][1] : UI[k][0]);
 const $ = (id) => document.getElementById(id);
 
 function fail(msg) {
   const l = $('loader');
   if (l) {
-    l.innerHTML = `<h1 style="letter-spacing:.1em">星月夜</h1>
+    l.innerHTML = `<h1 style="letter-spacing:.1em">${t('title')}</h1>
       <div class="sub" style="max-width:36em;line-height:1.9;letter-spacing:.06em;text-align:center">${msg}</div>`;
   }
   console.error(msg);
@@ -48,8 +63,8 @@ async function boot() {
   renderer.toneMapping = THREE.NoToneMapping;
   document.body.appendChild(renderer.domElement);
 
-  if (!renderer.capabilities.isWebGL2) { fail('需要 WebGL2。'); return; }
-  if (!probeFloatRT(renderer)) { fail('需要半浮点渲染目标（RGBA16F）。'); return; }
+  if (!renderer.capabilities.isWebGL2) { fail(t('webgl2')); return; }
+  if (!probeFloatRT(renderer)) { fail(t('halfFloat')); return; }
 
   const spec = await fetch('./spec.json').then((r) => r.json());
 
@@ -57,11 +72,11 @@ async function boot() {
   const setProgress = (p) => {
     window.__progress = p;
     bar.style.width = `${Math.round(p * 100)}%`;
-    if (p < 0.16) msg.textContent = '调颜料 · 群青与柠檬黄';
-    else if (p < 0.55) msg.textContent = '起稿 · 天上的涡旋';
-    else if (p < 0.78) msg.textContent = '铺笔触 · 一刷一刷地走';
-    else if (p < 0.9) msg.textContent = '点星与月';
-    else msg.textContent = '做画布肌理';
+    if (p < 0.16) msg.textContent = t('progress0');
+    else if (p < 0.55) msg.textContent = t('progress1');
+    else if (p < 0.78) msg.textContent = t('progress2');
+    else if (p < 0.9) msg.textContent = t('progress3');
+    else msg.textContent = t('progress4');
   };
 
   const plate = await paintSkyPlate(spec, setProgress);
@@ -174,4 +189,4 @@ async function boot() {
   window.__ready = true;
 }
 
-boot().catch((e) => fail('启动失败：' + (e?.message || e)));
+boot().catch((e) => fail(t('bootFail') + (e?.message || e)));
