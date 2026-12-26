@@ -8,12 +8,12 @@
 可以俯冲、降落院子（压到最低净空也能就地落脚）、自由机位，也可以随时换季 / 换天气 / 换光照。
 在线玩：[onemac.fun/game/ghibli-ride/](https://onemac.fun/game/ghibli-ride/) ｜ 档案页：[onemac.fun/works/ghibli-ride/](https://onemac.fun/works/ghibli-ride/)
 
-![飞越吉卜力城堡首页，暮色中的城堡和起飞入口](docs/screenshots/home.jpg)
+![从空中俯瞰城堡与田野](docs/screenshots/play.jpg)
 
 <details>
-<summary>从空中俯瞰城堡与田野</summary>
+<summary>查看游戏启动页</summary>
 
-![从空中俯瞰城堡与田野](docs/screenshots/play.jpg)
+![飞越吉卜力城堡首页，暮色中的城堡和起飞入口](docs/screenshots/home.jpg)
 
 </details>
 
