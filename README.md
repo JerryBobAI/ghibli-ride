@@ -8,6 +8,15 @@
 可以俯冲、降落院子（压到最低净空也能就地落脚）、自由机位，也可以随时换季 / 换天气 / 换光照。
 在线玩：[onemac.fun/game/ghibli-ride/](https://onemac.fun/game/ghibli-ride/) ｜ 档案页：[onemac.fun/works/ghibli-ride/](https://onemac.fun/works/ghibli-ride/)
 
+![飞越吉卜力城堡首页，暮色中的城堡和起飞入口](docs/screenshots/home.jpg)
+
+<details>
+<summary>从空中俯瞰城堡与田野</summary>
+
+![从空中俯瞰城堡与田野](docs/screenshots/play.jpg)
+
+</details>
+
 
 一圈固定 64s，所以各环地速不同：城堡圈 ≈123 m/s、湖圈 ≈114 m/s、庭院圈 ≈55 m/s、
 大圈 ≈196 m/s、超大圈 ≈251 m/s。
