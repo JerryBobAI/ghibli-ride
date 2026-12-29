@@ -7,7 +7,7 @@
 <!-- 主屏 Web App：iOS 17.2+ 安装时只复制 Cookie，localStorage 不复制，且只有在
      HTTPS 安全源下存储才被当持久数据。manifest + 这两条 meta 让主屏图标以
      standalone 运行；持久化仍依赖 HTTPS（certs/ + tools/serve-https.mjs）。 -->
-<link rel="manifest" href="./manifest.webmanifest">
+<link rel="manifest" href="./manifest.webmanifest?v=art2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <!-- 状态栏用 black-translucent：画面铺到状态栏底下，状态栏文字走白色。
@@ -24,10 +24,10 @@
 <meta name="theme-color" content="#0b1020">
 <!-- iOS 12+ 按 180×180 取主屏图标。带 ?v= 是为了换图时能绕开 iOS 对这个
      图标 URL 的长期缓存（曾经取失败过一次，就会一直显示「首字」占位图）。 -->
-<link rel="apple-touch-icon" sizes="180x180" href="./assets/icon-180.png?v=20261121">
+<link rel="apple-touch-icon" sizes="180x180" href="./assets/icon-180.png?v=art2">
 <!-- 桌面标签页图标。没有 rel=icon 时 Chrome 会去要 /favicon.ico，而本站没有
      这个文件（服务端 404），控制台每次都留一条红。 -->
-<link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png">
+<link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png?v=art2">
 <script>
   /* 截图 / 自动化模式直接跳过启动页：?shot 由 boot 走锁帧，?nosplash 给脚本用。
      写在 head 里是为了让 .splash 在第一帧之前就 display:none，别截进图里。 */
